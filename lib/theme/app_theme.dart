@@ -35,6 +35,21 @@ class AppColors {
 /// Минимальная высота зон нажатия по SPEC (кнопки, строки списков).
 const double kMinTouchTarget = 48.0;
 
+/// Скругления по визуальному стандарту (AGENTS.md, раздел 4).
+const double kRadiusButton = 8.0;
+const double kRadiusCard = 12.0;
+const double kRadiusBadge = 6.0;
+
+/// Тонкая обводка 1px вместо теней.
+const BorderSide kCardBorderSide = BorderSide(color: AppColors.cardBorder, width: 1);
+
+/// Стандартная декорация карточки: белый фон, обводка 1px, без тени.
+BoxDecoration cardDecoration({double radius = kRadiusCard}) => BoxDecoration(
+      color: AppColors.card,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.fromBorderSide(kCardBorderSide),
+    );
+
 class AppTheme {
   AppTheme._();
 
@@ -79,16 +94,16 @@ class AppTheme {
   static Widget statusBadgeWidget(OrderStatus status, {String? label}) {
     final (bg, text) = statusBadge(status);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(kRadiusBadge),
       ),
       child: Text(
         label ?? status.label,
         style: TextStyle(
           color: text,
-          fontSize: 13,
+          fontSize: 12,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -138,10 +153,16 @@ class AppTheme {
         outline: AppColors.cardBorder,
       ),
       textTheme: textTheme,
+      // Без теней: любые тени отключены на уровне темы.
+      shadowColor: const Color(0x00000000),
+      dividerColor: AppColors.cardBorder,
+      iconTheme: const IconThemeData(color: AppColors.textSecondary, size: 20),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.background,
         foregroundColor: AppColors.textPrimary,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Color(0x00000000),
         centerTitle: false,
         titleTextStyle: TextStyle(
           fontSize: 20,
@@ -152,10 +173,30 @@ class AppTheme {
       cardTheme: CardThemeData(
         color: AppColors.card,
         elevation: 0,
+        shadowColor: const Color(0x00000000),
+        surfaceTintColor: const Color(0x00000000),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: AppColors.cardBorder),
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          side: kCardBorderSide,
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.card,
+        elevation: 0,
+        surfaceTintColor: const Color(0x00000000),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          side: kCardBorderSide,
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: AppColors.card,
+        elevation: 0,
+        surfaceTintColor: const Color(0x00000000),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kRadiusButton),
+          side: kCardBorderSide,
         ),
       ),
       dividerTheme: const DividerThemeData(
@@ -163,60 +204,84 @@ class AppTheme {
         thickness: 1,
         space: 1,
       ),
-      // Крупные зоны нажатия: кнопки не ниже 48px.
+      // Крупные зоны нажатия: кнопки не ниже 48px, скругление 8px, без тени.
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.accent,
           foregroundColor: AppColors.card,
           minimumSize: const Size.fromHeight(kMinTouchTarget),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(kRadiusButton),
+          ),
           elevation: 0,
+          shadowColor: const Color(0x00000000),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.accent,
+          backgroundColor: AppColors.card,
           minimumSize: const Size.fromHeight(kMinTouchTarget),
-          side: const BorderSide(color: AppColors.cardBorder),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          side: kCardBorderSide,
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(kRadiusButton),
+          ),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: AppColors.accent,
           minimumSize: const Size.fromHeight(kMinTouchTarget),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
       ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: AppColors.accent,
         foregroundColor: AppColors.card,
+        elevation: 0,
+        focusElevation: 0,
+        hoverElevation: 0,
+        highlightElevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(kRadiusButton)),
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: AppColors.card,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         constraints: const BoxConstraints(minHeight: kMinTouchTarget),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.cardBorder),
+          borderRadius: BorderRadius.circular(kRadiusButton),
+          borderSide: kCardBorderSide,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.cardBorder),
+          borderRadius: BorderRadius.circular(kRadiusButton),
+          borderSide: kCardBorderSide,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+          borderRadius: BorderRadius.circular(kRadiusButton),
+          borderSide: const BorderSide(color: AppColors.accent, width: 1),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(kRadiusButton),
+          borderSide: const BorderSide(color: AppColors.danger, width: 1),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(kRadiusButton),
+          borderSide: const BorderSide(color: AppColors.danger, width: 1),
         ),
         hintStyle: const TextStyle(color: AppColors.textSecondary),
+        labelStyle: const TextStyle(color: AppColors.textSecondary),
       ),
-      // Строки списков не ниже 48px.
+      // Компактные плотные строки списков, но не ниже 48px.
       listTileTheme: const ListTileThemeData(
-        minVerticalPadding: 12,
+        minVerticalPadding: 4,
         minTileHeight: kMinTouchTarget,
+        visualDensity: VisualDensity.compact,
         iconColor: AppColors.textSecondary,
         textColor: AppColors.textPrimary,
       ),
@@ -227,18 +292,25 @@ class AppTheme {
         type: BottomNavigationBarType.fixed,
         selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
         unselectedLabelStyle: TextStyle(fontSize: 12),
-        elevation: 8,
+        elevation: 0,
       ),
       chipTheme: ChipThemeData(
         backgroundColor: AppColors.background,
-        side: const BorderSide(color: AppColors.cardBorder),
+        side: kCardBorderSide,
         labelStyle: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kRadiusBadge),
+        ),
       ),
       snackBarTheme: const SnackBarThemeData(
         backgroundColor: AppColors.textPrimary,
         contentTextStyle: TextStyle(color: AppColors.card),
         behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(kRadiusButton)),
+        ),
       ),
     );
   }

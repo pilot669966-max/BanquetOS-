@@ -1,3 +1,4 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'cookbook_screen.dart';
@@ -51,23 +52,23 @@ class _MainScreenState extends State<MainScreen> {
         onTap: _onTabTapped,
         items: const [
           BottomNavigationBarItem(
-            icon: Icon(Icons.receipt_long_outlined),
-            activeIcon: Icon(Icons.receipt_long),
+            icon: Icon(LucideIcons.receipt),
+            activeIcon: Icon(LucideIcons.receipt),
             label: 'Заказы',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.menu_book_outlined),
-            activeIcon: Icon(Icons.menu_book),
+            icon: Icon(LucideIcons.bookOpen),
+            activeIcon: Icon(LucideIcons.bookOpen),
             label: 'Кулинарная книга',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.kitchen_outlined),
-            activeIcon: Icon(Icons.kitchen),
+            icon: Icon(LucideIcons.package),
+            activeIcon: Icon(LucideIcons.package),
             label: 'Продукты',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.settings_outlined),
-            activeIcon: Icon(Icons.settings),
+            icon: Icon(LucideIcons.settings),
+            activeIcon: Icon(LucideIcons.settings),
             label: 'Настройки',
           ),
         ],

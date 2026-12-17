@@ -1,3 +1,4 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'placeholder_screen.dart';
@@ -10,7 +11,7 @@ class OrdersScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return const PlaceholderScreen(
       title: 'Заказы',
-      icon: Icons.receipt_long_outlined,
+      icon: LucideIcons.receipt,
       stageNote: 'Список банкетов, смета и список закупки\nбудут реализованы на Этапе 4.',
     );
   }

@@ -1,17 +1,453 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'placeholder_screen.dart';
+import '../data/database_service.dart';
+import '../models/app_settings.dart';
+import '../models/recipe.dart';
+import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
 
-/// Экран 4: «Настройки» — калькулятор маржи, синхронизация (реализация на Этапе 2).
-class SettingsScreen extends StatelessWidget {
+/// Экран 4: «Настройки» — наценки, автопересчёт цен и калькулятор маржи.
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
   @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  late final TextEditingController _baseCtrl;
+  final Map<RecipeCategory, TextEditingController> _categoryCtrls = {};
+  final TextEditingController _costCtrl = TextEditingController();
+  RecipeCategory? _calcCategory;
+  bool _autoRecalc = true;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final settings = DatabaseService.instance.getSettings();
+    _baseCtrl = TextEditingController(text: _formatMarkup(settings.baseMarkupPercent));
+    for (final category in RecipeCategory.values) {
+      final individual = settings.categoryMarkups[category];
+      final ctrl = TextEditingController(
+        text: individual == null ? '' : _formatMarkup(individual),
+      );
+      ctrl.addListener(_onFieldChanged);
+      _categoryCtrls[category] = ctrl;
+    }
+    _autoRecalc = settings.autoRecalcPrices;
+    _baseCtrl.addListener(_onFieldChanged);
+    _costCtrl.addListener(_onFieldChanged);
+  }
+
+  static String _formatMarkup(double value) {
+    if (value == value.roundToDouble()) return value.toStringAsFixed(0);
+    return value.toString().replaceAll('.', ',');
+  }
+
+  void _onFieldChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _baseCtrl.removeListener(_onFieldChanged);
+    _baseCtrl.dispose();
+    for (final ctrl in _categoryCtrls.values) {
+      ctrl.removeListener(_onFieldChanged);
+      ctrl.dispose();
+    }
+    _costCtrl.removeListener(_onFieldChanged);
+    _costCtrl.dispose();
+    super.dispose();
+  }
+
+  double get _baseMarkup => parseDecimal(_baseCtrl.text) ?? 0;
+
+  /// Наценка для калькулятора: индивидуальная по категории или базовая.
+  double _markupForCalculator() {
+    final category = _calcCategory;
+    if (category == null) return _baseMarkup;
+    final parsed = parseDecimal(_categoryCtrls[category]!.text);
+    return parsed ?? _baseMarkup;
+  }
+
+  String? _validateBase(String? value) {
+    final parsed = parseDecimal(value ?? '');
+    if (parsed == null) return 'Укажите процент наценки';
+    if (parsed < 0) return 'Наценка не может быть отрицательной';
+    return null;
+  }
+
+  String? _validateCategory(String? value) {
+    final text = (value ?? '').trim();
+    if (text.isEmpty) return null;
+    final parsed = parseDecimal(text);
+    if (parsed == null || parsed < 0) return 'Число от 0 или пусто';
+    return null;
+  }
+
+  Future<bool> _saveSettings({bool showSnack = true}) async {
+    if (!(_formKey.currentState?.validate() ?? false)) return false;
+    final db = DatabaseService.instance;
+    final base = parseDecimal(_baseCtrl.text)!;
+    final categoryMarkups = <RecipeCategory, double>{};
+    for (final entry in _categoryCtrls.entries) {
+      final text = entry.value.text.trim();
+      if (text.isEmpty) continue;
+      categoryMarkups[entry.key] = parseDecimal(text)!;
+    }
+
+    final settings = db.getSettings()
+      ..baseMarkupPercent = base
+      ..categoryMarkups = categoryMarkups
+      ..autoRecalcPrices = _autoRecalc;
+    await db.saveSettings(settings);
+
+    var recalculated = 0;
+    if (_autoRecalc) {
+      recalculated = await _recalcRecipePrices(settings);
+    }
+
+    if (!mounted) return true;
+    if (showSnack) {
+      final tail = _autoRecalc
+          ? (recalculated > 0
+              ? ' Цены пересчитаны в рецептах: $recalculated.'
+              : ' Рецептов для пересчёта нет.')
+          : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Настройки сохранены.$tail')),
+      );
+    }
+    return true;
+  }
+
+  /// Пересчёт продажных цен всех рецептов по себестоимости и наценке.
+  Future<int> _recalcRecipePrices(AppSettings settings) async {
+    final db = DatabaseService.instance;
+    final products = {for (final p in db.getProducts()) p.id: p};
+    var changed = 0;
+    for (final recipe in db.getRecipes()) {
+      var cost = 0.0;
+      for (final ingredient in recipe.ingredients) {
+        final product = products[ingredient.productId];
+        if (product != null) {
+          cost += product.pricePerKgNetto * ingredient.nettoGrams / 1000;
+        }
+      }
+      final markup = recipe.markupPercentOverride ?? settings.markupFor(recipe.category);
+      final roundedSale = ((cost * (1 + markup / 100)) * 100).roundToDouble() / 100;
+      if ((roundedSale - recipe.salePrice).abs() > 0.00001) {
+        await db.saveRecipe(recipe.copyWith(salePrice: roundedSale));
+        changed++;
+      }
+    }
+    return changed;
+  }
+
+  Future<void> _onSavePressed() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    await _saveSettings();
+    if (mounted) setState(() => _saving = false);
+  }
+
+  Future<void> _onAutoRecalcChanged(bool value) async {
+    setState(() => _autoRecalc = value);
+    final saved = await _saveSettings(showSnack: false);
+    if (!saved && mounted) {
+      setState(() => _autoRecalc = !value);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const PlaceholderScreen(
-      title: 'Настройки',
-      icon: Icons.settings_outlined,
-      stageNote: 'Калькулятор маржи и синхронизация\nбудут реализованы на Этапе 2.',
+    final theme = Theme.of(context);
+    final baseLabel = AppFormats.number(_baseMarkup);
+    final cost = parseDecimal(_costCtrl.text) ?? 0;
+    final markup = _markupForCalculator();
+    final salePrice = cost * (1 + markup / 100);
+    final margin = salePrice - cost;
+    final foodCost = salePrice > 0 ? cost / salePrice * 100 : 0.0;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Настройки')),
+      body: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SettingsCard(
+                title: 'Наценки',
+                children: [
+                  TextFormField(
+                    controller: _baseCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Базовый процент наценки',
+                      suffixText: '%',
+                    ),
+                    validator: _validateBase,
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Наценка по категориям блюд',
+                          style: theme.textTheme.bodySmall!.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'пусто = база',
+                        style: theme.textTheme.bodySmall!.copyWith(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  for (final category in RecipeCategory.values)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 13),
+                              child: Text(
+                                category.label,
+                                style: theme.textTheme.bodyMedium!.copyWith(fontSize: 13.5),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 120,
+                            child: TextFormField(
+                              controller: _categoryCtrls[category],
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(decimal: true),
+                              textAlign: TextAlign.right,
+                              decoration: InputDecoration(
+                                hintText: baseLabel,
+                                suffixText: '%',
+                              ),
+                              validator: _validateCategory,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 4),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _autoRecalc,
+                    onChanged: _onAutoRecalcChanged,
+                    title: Text(
+                      'Автоматически пересчитывать продажные цены',
+                      style: theme.textTheme.bodyMedium!.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'во всех рецептах при изменении наценки',
+                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ElevatedButton.icon(
+                    onPressed: _saving ? null : _onSavePressed,
+                    icon: const Icon(LucideIcons.save, size: 18),
+                    label: Text(_saving ? 'Сохранение…' : 'Сохранить наценки'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _SettingsCard(
+                title: 'Калькулятор маржи',
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _costCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Себестоимость 1 порции',
+                            suffixText: 'BYN',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<RecipeCategory?>(
+                          initialValue: _calcCategory,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Категория'),
+                          items: [
+                            const DropdownMenuItem<RecipeCategory?>(
+                              value: null,
+                              child: Text('Базовая наценка', overflow: TextOverflow.ellipsis),
+                            ),
+                            for (final category in RecipeCategory.values)
+                              DropdownMenuItem<RecipeCategory?>(
+                                value: category,
+                                child: Text(category.label, overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                          onChanged: (value) => setState(() => _calcCategory = value),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: cardDecoration(),
+                    child: Column(
+                      children: [
+                        _CalcRow(label: 'Наценка', value: AppFormats.percent(markup)),
+                        const SizedBox(height: 4),
+                        _CalcRow(
+                          label: 'Продажная цена',
+                          value: AppFormats.money(salePrice),
+                          bold: true,
+                          accent: true,
+                        ),
+                        const Divider(height: 12),
+                        _CalcRow(
+                          label: 'Чистая маржа',
+                          value: AppFormats.money(margin),
+                          bold: true,
+                        ),
+                        const SizedBox(height: 4),
+                        _CalcRow(
+                          label: 'Food-cost',
+                          value: AppFormats.percent(foodCost, decimals: 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Расчёт по текущим значениям наценок выше (до сохранения).',
+                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(LucideIcons.cloud, size: 14, color: AppColors.textSecondary),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'Синхронизация и резервные копии JSON — на Этапе 5.',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      decoration: cardDecoration(),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: theme.textTheme.bodySmall!.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 6),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class _CalcRow extends StatelessWidget {
+  const _CalcRow({
+    required this.label,
+    required this.value,
+    this.bold = false,
+    this.accent = false,
+  });
+
+  final String label;
+  final String value;
+  final bool bold;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: theme.textTheme.bodyMedium!.copyWith(
+              fontSize: 13,
+              fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: AppTheme.number(
+                bold ? AppTheme.total(context) : theme.textTheme.bodyMedium!,
+                bold: bold,
+              ).copyWith(
+                fontSize: bold ? 15 : 13.5,
+                color: accent ? AppColors.accent : AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

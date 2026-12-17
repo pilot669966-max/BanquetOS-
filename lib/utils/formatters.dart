@@ -19,6 +19,27 @@ class AppFormats {
 
   /// Дата в формате ДД.ММ.ГГГГ.
   static String date(DateTime value) => _date.format(value);
+
+  /// Число без лишних нулей, например «15,63».
+  static String number(num value, {int decimals = 2}) {
+    final text = value.toStringAsFixed(decimals);
+    final trimmed = text.contains('.')
+        ? text.replaceFirst(RegExp(r'\.?0+$'), '')
+        : text;
+    return trimmed.replaceAll('.', ',');
+  }
+
+  /// Процент, например «20%» или «12,5%».
+  static String percent(num value, {int decimals = 1}) => '${number(value, decimals: decimals)}%';
+}
+
+/// Парсинг числа из поля ввода: допускает запятую и точку как разделитель.
+double? parseDecimal(String text) {
+  final normalized = text.trim().replaceAll(',', '.').replaceAll(' ', '');
+  if (normalized.isEmpty) return null;
+  final value = double.tryParse(normalized);
+  if (value == null || value.isNaN || value.isInfinite) return null;
+  return value;
 }
 
 /// Генерация уникальных id для записей локальной БД.

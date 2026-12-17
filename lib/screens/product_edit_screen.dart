@@ -1,0 +1,553 @@
+import 'package:lucide_icons/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../data/database_service.dart';
+import '../models/product.dart';
+import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
+
+/// Карточка продукта: ручное добавление/редактирование, брутто/нетто,
+/// авторасчёт % отхода и цены чистого веса нетто, поля КБЖУ.
+class ProductEditScreen extends StatefulWidget {
+  const ProductEditScreen({super.key, this.product});
+
+  final Product? product;
+
+  @override
+  State<ProductEditScreen> createState() => _ProductEditScreenState();
+}
+
+class _ProductEditScreenState extends State<ProductEditScreen> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _priceCtrl;
+  late final TextEditingController _grossCtrl;
+  late final TextEditingController _nettoCtrl;
+  late final TextEditingController _kcalCtrl;
+  late final TextEditingController _proteinCtrl;
+  late final TextEditingController _fatCtrl;
+  late final TextEditingController _carbsCtrl;
+
+  late ProductUnit _unit;
+  late PriceBase _priceBase;
+  bool _saving = false;
+
+  bool get _isEditing => widget.product != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.product;
+    _nameCtrl = TextEditingController(text: p?.name ?? '');
+    _priceCtrl = TextEditingController(
+      text: p == null || p.price == 0 ? '' : _initialNumber(p.price),
+    );
+    _grossCtrl = TextEditingController(text: _initialNumber(p?.grossWeight ?? 1000));
+    _nettoCtrl = TextEditingController(text: _initialNumber(p?.nettoWeight ?? 1000));
+    _kcalCtrl = TextEditingController(text: p == null || p.kcal == 0 ? '' : _initialNumber(p.kcal));
+    _proteinCtrl =
+        TextEditingController(text: p == null || p.protein == 0 ? '' : _initialNumber(p.protein));
+    _fatCtrl = TextEditingController(text: p == null || p.fat == 0 ? '' : _initialNumber(p.fat));
+    _carbsCtrl = TextEditingController(text: p == null || p.carbs == 0 ? '' : _initialNumber(p.carbs));
+    _unit = p?.unit ?? ProductUnit.kilogram;
+    _priceBase = p?.priceBase ?? PriceBase.perKg;
+
+    for (final c in [_priceCtrl, _grossCtrl, _nettoCtrl]) {
+      c.addListener(_recalc);
+    }
+  }
+
+  static String _initialNumber(double value) {
+    if (value == value.roundToDouble()) return value.toStringAsFixed(0);
+    return value.toString().replaceAll('.', ',');
+  }
+
+  void _recalc() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    for (final c in [
+      _nameCtrl,
+      _priceCtrl,
+      _grossCtrl,
+      _nettoCtrl,
+      _kcalCtrl,
+      _proteinCtrl,
+      _fatCtrl,
+      _carbsCtrl,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  double get _gross => parseDecimal(_grossCtrl.text) ?? 0;
+  double get _netto => parseDecimal(_nettoCtrl.text) ?? 0;
+  double get _price => parseDecimal(_priceCtrl.text) ?? 0;
+
+  /// Временный продукт для живого авторасчёта показателей.
+  Product get _preview => Product(
+        id: widget.product?.id ?? '',
+        name: _nameCtrl.text,
+        unit: _unit,
+        grossWeight: _gross,
+        nettoWeight: _netto,
+        price: _price,
+        priceBase: _priceBase,
+      );
+
+  String? _validateNonNegative(String? value) {
+    final text = (value ?? '').trim();
+    if (text.isEmpty) return null;
+    final parsed = parseDecimal(text);
+    if (parsed == null || parsed < 0) return 'Введите число от 0';
+    return null;
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() => _saving = true);
+
+    final existing = widget.product;
+    final product = Product(
+      id: existing?.id ?? newId(),
+      name: _nameCtrl.text.trim(),
+      unit: _unit,
+      grossWeight: _gross,
+      nettoWeight: _netto,
+      price: _price,
+      priceBase: _priceBase,
+      kcal: parseDecimal(_kcalCtrl.text) ?? 0,
+      protein: parseDecimal(_proteinCtrl.text) ?? 0,
+      fat: parseDecimal(_fatCtrl.text) ?? 0,
+      carbs: parseDecimal(_carbsCtrl.text) ?? 0,
+      createdAt: existing?.createdAt,
+    );
+
+    try {
+      await DatabaseService.instance.saveProduct(product);
+      if (!mounted) return;
+      Navigator.of(context).pop('saved');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить продукт')),
+      );
+    }
+  }
+
+  Future<void> _delete() async {
+    final existing = widget.product;
+    if (existing == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить продукт?'),
+        content: Text('«${existing.name}» будет удалён из базы продуктов.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await DatabaseService.instance.deleteProduct(existing.id);
+    if (!mounted) return;
+    Navigator.of(context).pop('deleted');
+  }
+
+  void _showStage5Note(String feature) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('«$feature» будет реализовано на Этапе 5')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final preview = _preview;
+    final weightsValid = _gross > 0 && _netto > 0 && _netto <= _gross;
+    final grossError = _gross <= 0 ? 'Брутто должно быть больше 0' : null;
+    final nettoError = _netto <= 0
+        ? 'Нетто должно быть больше 0'
+        : (_gross > 0 && _netto > _gross
+            ? 'Нетто не может быть больше брутто'
+            : null);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_isEditing ? 'Редактирование продукта' : 'Новый продукт'),
+      ),
+      body: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Section(
+                title: 'Основное',
+                children: [
+                  TextFormField(
+                    controller: _nameCtrl,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      labelText: 'Наименование',
+                      hintText: 'Например, Куриное филе (охлажд.)',
+                    ),
+                    validator: (value) =>
+                        (value ?? '').trim().isEmpty ? 'Укажите наименование' : null,
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<ProductUnit>(
+                    initialValue: _unit,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Единица учёта'),
+                    items: [
+                      for (final unit in ProductUnit.values)
+                        DropdownMenuItem(
+                          value: unit,
+                          child: Text('${unit.label} (${_unitName(unit)})'),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setState(() => _unit = value);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _Section(
+                title: 'Вес и цена',
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _grossCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Вес брутто, г',
+                          ),
+                          validator: (value) {
+                            final parsed = parseDecimal(value ?? '');
+                            if (parsed == null || parsed <= 0) {
+                              return 'Брутто должно быть больше 0';
+                            }
+                            return null;
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _nettoCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Вес нетто, г',
+                          ),
+                          validator: (value) {
+                            final parsed = parseDecimal(value ?? '');
+                            if (parsed == null || parsed <= 0) {
+                              return 'Нетто должно быть больше 0';
+                            }
+                            if (_gross > 0 && parsed > _gross) {
+                              return 'Больше брутто';
+                            }
+                            return null;
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _priceCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Цена',
+                            suffixText: 'BYN',
+                          ),
+                          validator: _validateNonNegative,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<PriceBase>(
+                          initialValue: _priceBase,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Цена за'),
+                          items: [
+                            for (final base in PriceBase.values)
+                              DropdownMenuItem(
+                                value: base,
+                                child: Text(
+                                  base.label,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) setState(() => _priceBase = value);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: cardDecoration(),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _CalcCell(
+                            label: 'Отход',
+                            value: weightsValid
+                                ? AppFormats.percent(preview.wastePercent)
+                                : '—',
+                          ),
+                        ),
+                        Expanded(
+                          child: _CalcCell(
+                            label: 'Брутто за кг',
+                            value: weightsValid
+                                ? AppFormats.money(preview.pricePerKgGross)
+                                : '—',
+                          ),
+                        ),
+                        Expanded(
+                          child: _CalcCell(
+                            label: 'Нетто за кг',
+                            value: weightsValid
+                                ? AppFormats.money(preview.pricePerKgNetto)
+                                : '—',
+                            accent: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!weightsValid &&
+                      (_grossCtrl.text.isNotEmpty || _nettoCtrl.text.isNotEmpty))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        grossError ?? nettoError ?? 'Проверьте вес брутто и нетто',
+                        style: theme.textTheme.bodySmall!.copyWith(color: AppColors.danger),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _Section(
+                title: 'КБЖУ на 100 г',
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                        onPressed: () => _showStage5Note('Сканировать этикетку'),
+                        icon: const Icon(LucideIcons.scanLine, size: 15),
+                        label: const Text('Сканировать этикетку'),
+                      ),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                        onPressed: () => _showStage5Note('Найти КБЖУ в интернете'),
+                        icon: const Icon(LucideIcons.globe, size: 15),
+                        label: const Text('Найти КБЖУ в интернете'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _kcalCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Ккал',
+                            suffixText: 'ккал',
+                          ),
+                          validator: _validateNonNegative,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _proteinCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Белки',
+                            suffixText: 'г',
+                          ),
+                          validator: _validateNonNegative,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _fatCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Жиры',
+                            suffixText: 'г',
+                          ),
+                          validator: _validateNonNegative,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _carbsCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Углеводы',
+                            suffixText: 'г',
+                          ),
+                          validator: _validateNonNegative,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: const Icon(LucideIcons.save, size: 18),
+                label: Text(_saving ? 'Сохранение…' : 'Сохранить'),
+              ),
+              if (_isEditing) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    side: const BorderSide(color: AppColors.cardBorder),
+                  ),
+                  onPressed: _delete,
+                  icon: const Icon(LucideIcons.trash2, size: 17),
+                  label: const Text('Удалить продукт'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _unitName(ProductUnit unit) {
+    switch (unit) {
+      case ProductUnit.gram:
+        return 'граммы';
+      case ProductUnit.kilogram:
+        return 'килограммы';
+      case ProductUnit.milliliter:
+        return 'миллилитры';
+      case ProductUnit.liter:
+        return 'литры';
+      case ProductUnit.piece:
+        return 'штуки';
+    }
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      decoration: cardDecoration(),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: theme.textTheme.bodySmall!.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 6),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class _CalcCell extends StatelessWidget {
+  const _CalcCell({required this.label, required this.value, this.accent = false});
+
+  final String label;
+  final String value;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall!.copyWith(fontSize: 11)),
+        const SizedBox(height: 1),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: AppTheme.number(
+              theme.textTheme.bodyMedium!,
+              bold: true,
+            ).copyWith(
+              fontSize: 12.5,
+              color: accent ? AppColors.accent : AppColors.textPrimary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

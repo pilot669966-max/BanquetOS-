@@ -1,3 +1,4 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'placeholder_screen.dart';
@@ -10,7 +11,7 @@ class CookbookScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return const PlaceholderScreen(
       title: 'Кулинарная книга',
-      icon: Icons.menu_book_outlined,
+      icon: LucideIcons.bookOpen,
       stageNote: 'Рецепты и карточки ТТК с авторасчетом\nбудут реализованы на Этапе 3.',
     );
   }

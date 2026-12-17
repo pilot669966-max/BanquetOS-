@@ -1,17 +1,316 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'placeholder_screen.dart';
+import '../data/database_service.dart';
+import '../models/product.dart';
+import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
+import 'product_edit_screen.dart';
 
-/// Экран 3: «Продукты» — база сырья (реализация на Этапе 2).
-class ProductsScreen extends StatelessWidget {
+/// Экран 3: «Продукты» — база сырья, цены BYN, брутто/нетто и КБЖУ.
+class ProductsScreen extends StatefulWidget {
   const ProductsScreen({super.key});
 
   @override
+  State<ProductsScreen> createState() => _ProductsScreenState();
+}
+
+class _ProductsScreenState extends State<ProductsScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openProductForm([Product? product]) async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => ProductEditScreen(product: product)),
+    );
+    if (!mounted || result == null) return;
+    final message = result == 'deleted'
+        ? 'Продукт удалён'
+        : (product == null ? 'Продукт добавлен' : 'Продукт сохранён');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  void _showStage5Note(String feature) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('«$feature» будет реализовано на Этапе 5')),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const PlaceholderScreen(
-      title: 'Продукты',
-      icon: Icons.kitchen_outlined,
-      stageNote: 'База сырья, брутто/нетто, цены BYN и КБЖУ\nбудут реализованы на Этапе 2.',
+    return Scaffold(
+      appBar: AppBar(title: const Text('Продукты')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _searchController,
+                  onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Поиск продукта',
+                    prefixIcon: const Icon(LucideIcons.search, size: 18),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Очистить',
+                            icon: const Icon(LucideIcons.x, size: 18),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _openProductForm(),
+                    icon: const Icon(LucideIcons.plus, size: 18),
+                    label: const Text('Добавить вручную'),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => _showStage5Note('Сканер чеков и накладных'),
+                        icon: const Icon(LucideIcons.receipt, size: 16),
+                        label: const Text('Сканер чеков'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => _showStage5Note('Импорт из файла'),
+                        icon: const Icon(LucideIcons.fileSpreadsheet, size: 16),
+                        label: const Text('Импорт из файла'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: DatabaseService.instance,
+              builder: (context, _) {
+                final all = DatabaseService.instance.getProducts();
+                final products = _query.isEmpty
+                    ? all
+                    : all
+                        .where((p) => p.name.toLowerCase().contains(_query))
+                        .toList();
+                if (products.isEmpty) {
+                  return _EmptyProducts(hasQuery: _query.isNotEmpty);
+                }
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                      child: Row(
+                        children: [
+                          Text(
+                            'Найдено: ${products.length}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                        itemCount: products.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (context, index) => _ProductRow(
+                          product: products[index],
+                          onTap: () => _openProductForm(products[index]),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyProducts extends StatelessWidget {
+  const _EmptyProducts({required this.hasQuery});
+
+  final bool hasQuery;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(LucideIcons.packageOpen, size: 40, color: AppColors.textSecondary),
+            const SizedBox(height: 8),
+            Text(
+              hasQuery ? 'Ничего не найдено' : 'База продуктов пуста',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              hasQuery
+                  ? 'Проверьте название или очистите поиск.'
+                  : 'Нажмите «Добавить вручную», чтобы внести первое сырьё.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Компактная строка продукта: название, брутто/нетто/отход, КБЖУ и цены.
+class _ProductRow extends StatelessWidget {
+  const _ProductRow({required this.product, required this.onTap});
+
+  final Product product;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final small = theme.textTheme.bodySmall!;
+    return Material(
+      color: AppColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        side: kCardBorderSide,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      product.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium!.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Брутто ${AppFormats.number(product.grossWeight)} г · '
+                      'Нетто ${AppFormats.number(product.nettoWeight)} г · '
+                      'Отход ${AppFormats.percent(product.wastePercent)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 11.5),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      'К ${AppFormats.number(product.kcal, decimals: 1)} · '
+                      'Б ${AppFormats.number(product.protein, decimals: 1)} · '
+                      'Ж ${AppFormats.number(product.fat, decimals: 1)} · '
+                      'У ${AppFormats.number(product.carbs, decimals: 1)} на 100 г',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 112,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (product.hasNoPrice)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.badgeContractBg,
+                          borderRadius: BorderRadius.circular(kRadiusBadge),
+                        ),
+                        child: const Text(
+                          'Не указана цена',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.badgeContractText,
+                          ),
+                        ),
+                      )
+                    else
+                      Text(
+                        AppFormats.money(product.price),
+                        textAlign: TextAlign.right,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.number(
+                          theme.textTheme.bodyMedium!,
+                          bold: true,
+                        ).copyWith(fontSize: 13),
+                      ),
+                    const SizedBox(height: 1),
+                    Text(
+                      product.priceBase.label,
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: small.copyWith(fontSize: 11),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      'Нетто-кг: ${AppFormats.money(product.pricePerKgNetto)}',
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.number(small, bold: true).copyWith(fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
