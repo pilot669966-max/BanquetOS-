@@ -5,7 +5,9 @@ import '../data/database_service.dart';
 import '../models/product.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import 'import/file_import_screen.dart';
 import 'product_edit_screen.dart';
+import 'scanner/receipt_scan_screen.dart';
 
 /// Экран 3: «Продукты» — база сырья, цены BYN, брутто/нетто и КБЖУ.
 class ProductsScreen extends StatefulWidget {
@@ -38,10 +40,22 @@ class _ProductsScreenState extends State<ProductsScreen> {
     );
   }
 
-  void _showStage5Note(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('«$feature» будет реализовано на Этапе 5')),
+  /// Сканер чеков/накладных: фото -> ИИ -> предпросмотр -> база продуктов.
+  Future<void> _openReceiptScanner() async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const ReceiptScanScreen()),
     );
+    if (!mounted || result == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result)));
+  }
+
+  /// Импорт прайсов из PDF/Excel/TXT/CSV с предпросмотром.
+  Future<void> _openFileImport() async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const FileImportScreen()),
+    );
+    if (!mounted || result == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result)));
   }
 
   @override
@@ -90,7 +104,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
-                        onPressed: () => _showStage5Note('Сканер чеков и накладных'),
+                        onPressed: _openReceiptScanner,
                         icon: const Icon(LucideIcons.receipt, size: 16),
                         label: const Text('Сканер чеков'),
                       ),
@@ -101,7 +115,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
-                        onPressed: () => _showStage5Note('Импорт из файла'),
+                        onPressed: _openFileImport,
                         icon: const Icon(LucideIcons.fileSpreadsheet, size: 16),
                         label: const Text('Импорт из файла'),
                       ),

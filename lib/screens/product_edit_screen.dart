@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
 import '../models/product.dart';
+import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import 'scanner/kbju_scan.dart';
 
 /// Карточка продукта: ручное добавление/редактирование, брутто/нетто,
 /// авторасчёт % отхода и цены чистого веса нетто, поля КБЖУ.
@@ -32,6 +34,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   late ProductUnit _unit;
   late PriceBase _priceBase;
   bool _saving = false;
+  bool _kbjuBusy = false;
 
   bool get _isEditing => widget.product != null;
 
@@ -168,10 +171,47 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     Navigator.of(context).pop('deleted');
   }
 
-  void _showStage5Note(String feature) {
+  /// Сканирование этикетки упаковки: фото -> Gemini -> автозаполнение КБЖУ.
+  Future<void> _scanLabel() async {
+    if (_kbjuBusy) return;
+    setState(() => _kbjuBusy = true);
+    final result = await scanLabelFlow(context);
+    if (!mounted) return;
+    setState(() => _kbjuBusy = false);
+    if (result == null) return;
+    _applyKbju(result);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('«$feature» будет реализовано на Этапе 5')),
+      const SnackBar(content: Text('КБЖУ заполнено по этикетке')),
     );
+  }
+
+  /// Поиск КБЖУ в интернете по названию продукта через Gemini.
+  Future<void> _findKbju() async {
+    if (_kbjuBusy) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Сначала укажите название продукта')),
+      );
+      return;
+    }
+    setState(() => _kbjuBusy = true);
+    final result = await findKbjuFlow(context, name);
+    if (!mounted) return;
+    setState(() => _kbjuBusy = false);
+    if (result == null) return;
+    _applyKbju(result);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('КБЖУ заполнено по справочным данным')),
+    );
+  }
+
+  void _applyKbju(KbjuResult result) {
+    _kcalCtrl.text = result.kcal > 0 ? _initialNumber(result.kcal) : '';
+    _proteinCtrl.text = result.protein > 0 ? _initialNumber(result.protein) : '';
+    _fatCtrl.text = result.fat > 0 ? _initialNumber(result.fat) : '';
+    _carbsCtrl.text = result.carbs > 0 ? _initialNumber(result.carbs) : '';
+    setState(() {});
   }
 
   @override
@@ -370,16 +410,16 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                         ),
-                        onPressed: () => _showStage5Note('Сканировать этикетку'),
+                        onPressed: _kbjuBusy ? null : _scanLabel,
                         icon: const Icon(LucideIcons.scanLine, size: 15),
-                        label: const Text('Сканировать этикетку'),
+                        label: const Text('Сканировать этикетку (КБЖУ)'),
                       ),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                         ),
-                        onPressed: () => _showStage5Note('Найти КБЖУ в интернете'),
+                        onPressed: _kbjuBusy ? null : _findKbju,
                         icon: const Icon(LucideIcons.globe, size: 15),
                         label: const Text('Найти КБЖУ в интернете'),
                       ),

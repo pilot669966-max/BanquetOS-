@@ -47,6 +47,12 @@ dependencies:
   lucide_icons: ^0.257.0
   share_plus: ^13.0.0
   pdf: ^3.11.0
+  image_picker: ^1.2.4
+  file_picker: ^13.6.3
+  http: ^1.7.0
+  excel: ^4.0.6
+  spreadsheet_decoder: ^2.3.0
+  flutter_dotenv: ^6.0.2
 
 dev_dependencies:
   flutter_test:
@@ -71,8 +77,10 @@ flutter:
   uses-material-design: true
 
   # Шрифт Roboto (кириллица) для генерации PDF списка закупки.
+  # .env — ключи Gemini/Supabase для ИИ-сканеров и синхронизации (Этап 5).
   assets:
     - assets/fonts/
+    - .env
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

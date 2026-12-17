@@ -6,6 +6,7 @@ import '../models/app_settings.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import 'sync_section.dart';
 
 /// Экран 4: «Настройки» — наценки, автопересчёт цен и калькулятор маржи.
 class SettingsScreen extends StatefulWidget {
@@ -349,20 +350,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(LucideIcons.cloud, size: 14, color: AppColors.textSecondary),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      'Синхронизация и резервные копии JSON — на Этапе 5.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
-                    ),
-                  ),
-                ],
-              ),
+              const SyncSection(),
             ],
           ),
         ),

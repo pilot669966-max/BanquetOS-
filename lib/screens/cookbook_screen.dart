@@ -7,6 +7,7 @@ import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import 'recipe_edit_screen.dart';
+import 'scanner/recipe_scan_screen.dart';
 
 /// Экран 2: «Кулинарная книга» — список рецептов / ТТК с поиском
 /// и фильтром по категориям (SPEC.md, этап 3).
@@ -41,10 +42,13 @@ class _CookbookScreenState extends State<CookbookScreen> {
     );
   }
 
-  void _showStage5Note(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('«$feature» будет реализовано на Этапе 5')),
+  /// Добавление рецепта сканером: фото -> ИИ -> предпросмотр ТТК -> сохранение.
+  Future<void> _openRecipeScanner() async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const RecipeScanScreen()),
     );
+    if (!mounted || result == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result)));
   }
 
   @override
@@ -89,7 +93,7 @@ class _CookbookScreenState extends State<CookbookScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    onPressed: () => _showStage5Note('Добавить рецепт сканером'),
+                    onPressed: _openRecipeScanner,
                     icon: const Icon(LucideIcons.scanLine, size: 16),
                     label: const Text('Добавить рецепт сканером'),
                   ),

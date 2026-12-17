@@ -129,11 +129,93 @@ class DatabaseService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Полный экспорт данных для резервной копии в JSON (Этап 5).
+  /// Полный экспорт данных для резервной копии в JSON и облачной синхронизации.
   Map<String, dynamic> exportAll() => {
         'products': getProducts().map((e) => e.toJson()).toList(),
         'recipes': getRecipes().map((e) => e.toJson()).toList(),
         'orders': getOrders().map((e) => e.toJson()).toList(),
         'settings': getSettings().toJson(),
       };
+
+  /// Нормализация названия для сопоставления продуктов (регистр, ё/е, пробелы).
+  static String normalizeName(String name) => name
+      .toLowerCase()
+      .replaceAll('ё', 'е')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ');
+
+  /// Поиск продукта по названию (точное совпадение после нормализации).
+  Product? findProductByName(String name) {
+    final normalized = normalizeName(name);
+    if (normalized.isEmpty) return null;
+    for (final raw in _products.values) {
+      final product = Product.fromJson(Map<String, dynamic>.from(raw));
+      if (normalizeName(product.name) == normalized) return product;
+    }
+    return null;
+  }
+
+  /// Слияние данных из облака/резервной копии: запись применяется,
+  /// если ее нет локально или удаленная версия новее (по updatedAt).
+  /// Возвращает количество примененных записей.
+  Future<int> mergeAll(Map<String, dynamic> data) async {
+    var applied = 0;
+    applied += _mergeBox(_products, data['products'], Product.fromJson);
+    applied += _mergeBox(_recipes, data['recipes'], Recipe.fromJson);
+    applied += _mergeBox(_orders, data['orders'], BanquetOrder.fromJson);
+
+    final remoteSettings = data['settings'];
+    if (remoteSettings is Map) {
+      final settings = AppSettings.fromJson(Map<String, dynamic>.from(remoteSettings));
+      final local = getSettings();
+      // Время последней синхронизации не откатываем назад.
+      final remoteSync = settings.lastSyncAt;
+      final localSync = local.lastSyncAt;
+      if (remoteSync != null && (localSync == null || remoteSync.isAfter(localSync))) {
+        local.lastSyncAt = remoteSync;
+      }
+      local
+        ..baseMarkupPercent = settings.baseMarkupPercent
+        ..categoryMarkups = settings.categoryMarkups
+        ..autoRecalcPrices = settings.autoRecalcPrices
+        ..syncEnabled = settings.syncEnabled;
+      await _settings.put(_settingsKey, local.toJson());
+      applied++;
+    }
+
+    if (applied > 0) notifyListeners();
+    return applied;
+  }
+
+  int _mergeBox<T>(
+    Box<Map> box,
+    dynamic records,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    if (records is! List) return 0;
+    var applied = 0;
+    final toPut = <String, Map>{};
+    for (final raw in records) {
+      if (raw is! Map) continue;
+      final json = Map<String, dynamic>.from(raw);
+      final id = json['id'] as String?;
+      if (id == null || id.isEmpty) continue;
+      final remoteUpdated = DateTime.tryParse(json['updatedAt'] as String? ?? '');
+      final localRaw = box.get(id);
+      if (localRaw != null) {
+        final localUpdated =
+            DateTime.tryParse(localRaw['updatedAt'] as String? ?? '');
+        if (remoteUpdated == null ||
+            (localUpdated != null && !remoteUpdated.isAfter(localUpdated))) {
+          continue;
+        }
+      }
+      // Проверяем, что запись корректно разбирается моделью.
+      fromJson(json);
+      toPut[id] = json;
+      applied++;
+    }
+    if (toPut.isNotEmpty) box.putAll(toPut);
+    return applied;
+  }
 }
