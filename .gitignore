@@ -1,0 +1,26 @@
+# Секретные ключи и локальные настройки
+.env
+.env.*
+*.jks
+*.keystore
+
+# Системные папки Flutter и Dart (экономия токенов OpenCode)
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Сгенерированные файлы баз данных и кэш
+*.g.dart
+*.freezed.dart
+*.isar
+*.hive
+*.lock
+*.log
+
+# Среды разработки и ОС
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
