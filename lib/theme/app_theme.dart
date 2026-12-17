@@ -1,0 +1,245 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../models/banquet_order.dart';
+
+/// Дизайн-система ChefBook (SPEC.md, раздел 2).
+/// Чистый высококонтрастный минимализм для работы на кухне одной рукой.
+class AppColors {
+  AppColors._();
+
+  // Палитра
+  static const Color background = Color(0xFFF8F9FA); // теплый светло-серый фон экранов
+  static const Color card = Color(0xFFFFFFFF); // карточки — чисто белые
+  static const Color cardBorder = Color(0xFFE2E8F0); // легкая рамка карточек
+  static const Color textPrimary = Color(0xFF1E293B); // глубокий графит
+  static const Color textSecondary = Color(0xFF64748B); // приглушенный сланец
+  static const Color accent = Color(0xFF059669); // изумрудный/шалфейный — главный акцент
+  static const Color accentWarm = Color(0xFFD97706); // теплый терракотовый — доп. акцент
+  static const Color danger = Color(0xFFDC2626); // ошибки / отмена
+
+  // Мягкие фоны пилюль-бейджей статусов
+  static const Color badgeNewBg = Color(0xFFE0F2FE);
+  static const Color badgeNewText = Color(0xFF0369A1);
+  static const Color badgeAgreedBg = Color(0xFFD1FAE5);
+  static const Color badgeAgreedText = Color(0xFF047857);
+  static const Color badgeContractBg = Color(0xFFFEF3C7);
+  static const Color badgeContractText = Color(0xFFB45309);
+  static const Color badgePrepayBg = Color(0xFFEDE9FE);
+  static const Color badgePrepayText = Color(0xFF6D28D9);
+  static const Color badgeEstimateBg = Color(0xFFFFEDD5);
+  static const Color badgeEstimateText = Color(0xFFC2410C);
+  static const Color badgeArchiveBg = Color(0xFFE2E8F0);
+  static const Color badgeArchiveText = Color(0xFF64748B);
+}
+
+/// Минимальная высота зон нажатия по SPEC (кнопки, строки списков).
+const double kMinTouchTarget = 48.0;
+
+class AppTheme {
+  AppTheme._();
+
+  /// Табулярные цифры: столбцы сумм BYN, граммовок и КБЖУ не «прыгают».
+  static const List<FontFeature> tabularFigures = [FontFeature.tabularFigures()];
+
+  /// Стиль для чисел (суммы, граммовки, КБЖУ) поверх базового стиля текста.
+  static TextStyle number(TextStyle base, {bool bold = false}) {
+    return base.copyWith(
+      fontFeatures: tabularFigures,
+      fontWeight: bold ? FontWeight.w700 : base.fontWeight,
+    );
+  }
+
+  /// Итоговые суммы и ключевые показатели — жирные (w700), табулярные.
+  static TextStyle total(BuildContext context) {
+    return number(
+      Theme.of(context).textTheme.titleMedium!,
+      bold: true,
+    );
+  }
+
+  /// Цвета пилюли-бейджа статуса заказа (мягкий фон + контрастный текст).
+  static (Color bg, Color text) statusBadge(OrderStatus status) {
+    switch (status) {
+      case OrderStatus.newOrder:
+        return (AppColors.badgeNewBg, AppColors.badgeNewText);
+      case OrderStatus.menuAgreed:
+        return (AppColors.badgeAgreedBg, AppColors.badgeAgreedText);
+      case OrderStatus.contractSigning:
+        return (AppColors.badgeContractBg, AppColors.badgeContractText);
+      case OrderStatus.prepayment:
+        return (AppColors.badgePrepayBg, AppColors.badgePrepayText);
+      case OrderStatus.estimating:
+        return (AppColors.badgeEstimateBg, AppColors.badgeEstimateText);
+      case OrderStatus.archived:
+        return (AppColors.badgeArchiveBg, AppColors.badgeArchiveText);
+    }
+  }
+
+  /// Виджет-пилюля статуса заказа.
+  static Widget statusBadgeWidget(OrderStatus status, {String? label}) {
+    final (bg, text) = statusBadge(status);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label ?? status.label,
+        style: TextStyle(
+          color: text,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  static ThemeData get light {
+    const textTheme = TextTheme(
+      headlineSmall: TextStyle(
+        fontSize: 24,
+        fontWeight: FontWeight.w700,
+        color: AppColors.textPrimary,
+      ),
+      titleLarge: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        color: AppColors.textPrimary,
+      ),
+      titleMedium: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        color: AppColors.textPrimary,
+      ),
+      bodyLarge: TextStyle(fontSize: 16, color: AppColors.textPrimary),
+      bodyMedium: TextStyle(fontSize: 14, color: AppColors.textPrimary),
+      bodySmall: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+      labelLarge: TextStyle(
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        color: AppColors.card,
+      ),
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      scaffoldBackgroundColor: AppColors.background,
+      colorScheme: const ColorScheme.light(
+        primary: AppColors.accent,
+        onPrimary: AppColors.card,
+        secondary: AppColors.accentWarm,
+        onSecondary: AppColors.card,
+        surface: AppColors.card,
+        onSurface: AppColors.textPrimary,
+        error: AppColors.danger,
+        onError: AppColors.card,
+        outline: AppColors.cardBorder,
+      ),
+      textTheme: textTheme,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: AppColors.background,
+        foregroundColor: AppColors.textPrimary,
+        elevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textPrimary,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: AppColors.card,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: AppColors.cardBorder),
+        ),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: AppColors.cardBorder,
+        thickness: 1,
+        space: 1,
+      ),
+      // Крупные зоны нажатия: кнопки не ниже 48px.
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.accent,
+          foregroundColor: AppColors.card,
+          minimumSize: const Size.fromHeight(kMinTouchTarget),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          elevation: 0,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.accent,
+          minimumSize: const Size.fromHeight(kMinTouchTarget),
+          side: const BorderSide(color: AppColors.cardBorder),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: AppColors.accent,
+          minimumSize: const Size.fromHeight(kMinTouchTarget),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      floatingActionButtonTheme: const FloatingActionButtonThemeData(
+        backgroundColor: AppColors.accent,
+        foregroundColor: AppColors.card,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.card,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        constraints: const BoxConstraints(minHeight: kMinTouchTarget),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.cardBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.cardBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+        ),
+        hintStyle: const TextStyle(color: AppColors.textSecondary),
+      ),
+      // Строки списков не ниже 48px.
+      listTileTheme: const ListTileThemeData(
+        minVerticalPadding: 12,
+        minTileHeight: kMinTouchTarget,
+        iconColor: AppColors.textSecondary,
+        textColor: AppColors.textPrimary,
+      ),
+      bottomNavigationBarTheme: const BottomNavigationBarThemeData(
+        backgroundColor: AppColors.card,
+        selectedItemColor: AppColors.accent,
+        unselectedItemColor: AppColors.textSecondary,
+        type: BottomNavigationBarType.fixed,
+        selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        unselectedLabelStyle: TextStyle(fontSize: 12),
+        elevation: 8,
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: AppColors.background,
+        side: const BorderSide(color: AppColors.cardBorder),
+        labelStyle: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      ),
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: AppColors.textPrimary,
+        contentTextStyle: TextStyle(color: AppColors.card),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+}
