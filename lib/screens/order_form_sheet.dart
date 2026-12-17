@@ -1,0 +1,221 @@
+import 'package:lucide_icons/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../data/database_service.dart';
+import '../models/banquet_order.dart';
+import '../utils/formatters.dart';
+
+/// Форма параметров заказа (bottom-sheet): заказчик, кол-во гостей, дата,
+/// статус, процент/сумма предоплаты. Возвращает true, если заказ сохранён.
+Future<bool> showOrderFormSheet(BuildContext context, {BanquetOrder? order}) async {
+  final result = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => _OrderFormSheet(order: order),
+  );
+  return result ?? false;
+}
+
+class _OrderFormSheet extends StatefulWidget {
+  const _OrderFormSheet({this.order});
+
+  final BanquetOrder? order;
+
+  @override
+  State<_OrderFormSheet> createState() => _OrderFormSheetState();
+}
+
+class _OrderFormSheetState extends State<_OrderFormSheet> {
+  late final TextEditingController _customerCtrl;
+  late final TextEditingController _guestsCtrl;
+  late final TextEditingController _dateCtrl;
+  late final TextEditingController _percentCtrl;
+  late final TextEditingController _amountCtrl;
+  late DateTime _date;
+  late OrderStatus _status;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final order = widget.order;
+    _customerCtrl = TextEditingController(text: order?.customer ?? '');
+    _guestsCtrl = TextEditingController(
+      text: order != null && order.guestCount > 0 ? '${order.guestCount}' : '',
+    );
+    _date = order?.eventDate ?? DateTime.now();
+    _dateCtrl = TextEditingController(text: AppFormats.date(_date));
+    _status = order?.status ?? OrderStatus.newOrder;
+    _percentCtrl = TextEditingController(
+      text: order != null && order.prepaymentPercent > 0
+          ? AppFormats.number(order.prepaymentPercent)
+          : '',
+    );
+    _amountCtrl = TextEditingController(
+      text: order != null && order.prepaymentAmount > 0
+          ? AppFormats.number(order.prepaymentAmount)
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _customerCtrl.dispose();
+    _guestsCtrl.dispose();
+    _dateCtrl.dispose();
+    _percentCtrl.dispose();
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+      helpText: 'Дата мероприятия',
+    );
+    if (picked == null) return;
+    setState(() {
+      _date = picked;
+      _dateCtrl.text = AppFormats.date(picked);
+    });
+  }
+
+  Future<void> _save() async {
+    final customer = _customerCtrl.text.trim();
+    if (customer.isEmpty) {
+      setState(() => _error = 'Укажите заказчика');
+      return;
+    }
+    final guests = int.tryParse(_guestsCtrl.text.trim()) ?? 0;
+    final percent = (parseDecimal(_percentCtrl.text) ?? 0).clamp(0.0, 100.0);
+    final amount = parseDecimal(_amountCtrl.text) ?? 0;
+    final existing = widget.order;
+    final order = existing == null
+        ? BanquetOrder(
+            id: newId(),
+            customer: customer,
+            guestCount: guests,
+            eventDate: _date,
+            status: _status,
+            prepaymentPercent: percent,
+            prepaymentAmount: amount,
+          )
+        : existing.copyWith(
+            customer: customer,
+            guestCount: guests,
+            eventDate: _date,
+            status: _status,
+            prepaymentPercent: percent,
+            prepaymentAmount: amount,
+          );
+    await DatabaseService.instance.saveOrder(order);
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isNew = widget.order == null;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(isNew ? 'Новый заказ' : 'Параметры заказа', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _customerCtrl,
+              autofocus: isNew,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                labelText: 'Заказчик / организация',
+                hintText: 'ООО «БелТехСнаб» (Ковалёв А.В.)',
+                errorText: _error,
+              ),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _guestsCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Кол-во гостей'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _dateCtrl,
+                    readOnly: true,
+                    onTap: _pickDate,
+                    decoration: const InputDecoration(
+                      labelText: 'Дата',
+                      suffixIcon: Icon(LucideIcons.calendar, size: 18),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<OrderStatus>(
+              initialValue: _status,
+              decoration: const InputDecoration(labelText: 'Статус'),
+              items: [
+                for (final status in OrderStatus.values)
+                  DropdownMenuItem(value: status, child: Text(status.label)),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _status = value);
+              },
+            ),
+            if (_status == OrderStatus.prepayment) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _percentCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Предоплата, %'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _amountCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Сумма, BYN (опц.)'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Если указана фиксированная сумма, она имеет приоритет над процентом.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _save,
+                child: Text(isNew ? 'Создать заказ' : 'Сохранить изменения'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

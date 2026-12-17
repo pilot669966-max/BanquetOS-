@@ -31,6 +31,15 @@ class AppFormats {
 
   /// Процент, например «20%» или «12,5%».
   static String percent(num value, {int decimals = 1}) => '${number(value, decimals: decimals)}%';
+
+  /// Склонение: 1 гость, 2 гостя, 5 гостей.
+  static String guests(int n) {
+    final mod10 = n % 10;
+    final mod100 = n % 100;
+    if (mod10 == 1 && mod100 != 11) return '$n гость';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return '$n гостя';
+    return '$n гостей';
+  }
 }
 
 /// Парсинг числа из поля ввода: допускает запятую и точку как разделитель.

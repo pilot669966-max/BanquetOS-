@@ -1,0 +1,255 @@
+import 'dart:io';
+
+import 'package:lucide_icons/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../models/banquet_order.dart';
+import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
+import '../utils/purchase_list.dart';
+import '../utils/purchase_pdf.dart';
+
+/// Сводный экран «Список закупки продуктов» по смете банкета:
+/// продукт — вес брутто — стоимость, итог и экспорт (текст / PDF).
+class PurchaseListScreen extends StatelessWidget {
+  const PurchaseListScreen({super.key, required this.order});
+
+  final BanquetOrder order;
+
+  /// Отправка списка текстом в WhatsApp / Telegram.
+  Future<void> _shareText(BuildContext context, PurchaseList list) async {
+    await SharePlus.instance.share(
+      ShareParams(
+        text: purchaseListText(order, list),
+        subject: 'Список закупки — ${order.customer}',
+      ),
+    );
+  }
+
+  /// Генерация PDF (кириллица, Roboto) и сохранение/отправка файла.
+  Future<void> _savePdf(BuildContext context, PurchaseList list) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final bytes = await buildPurchasePdf(order, list);
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/zakupka_${order.id}.pdf');
+      await file.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          text: 'Список закупки — ${order.customer}',
+          subject: 'Список закупки продуктов',
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Не удалось создать PDF: $e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final list = buildPurchaseList(order);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Список закупки')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  order.customer.isEmpty ? 'Без заказчика' : order.customer,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${AppFormats.date(order.eventDate)} · ${AppFormats.guests(order.guestCount)}',
+                  style: AppTheme.number(theme.textTheme.bodySmall!),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: list.items.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        order.dishes.isEmpty
+                            ? 'Смета пуста — добавьте блюда в заказ.'
+                            : 'Нет ингредиентов для закупки.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                    children: [
+                      if (list.missingRecipeDishes > 0) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.badgeContractBg,
+                            borderRadius: BorderRadius.circular(kRadiusBadge),
+                          ),
+                          child: Text(
+                            'Блюд без ТТК в книге: ${list.missingRecipeDishes}. '
+                            'Их ингредиенты не учтены в закупке.',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.badgeContractText,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      for (var i = 0; i < list.items.length; i++) ...[
+                        _PurchaseRow(index: i + 1, item: list.items[i]),
+                        const SizedBox(height: 6),
+                      ],
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: cardDecoration(),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Итого закупка (${list.items.length} поз.)',
+                                style: theme.textTheme.bodyMedium!
+                                    .copyWith(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            Text(
+                              AppFormats.money(list.totalCost),
+                              style: AppTheme.total(context),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (list.noPriceCount > 0) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Позиций без цены: ${list.noPriceCount} — уточните стоимость.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: list.items.isEmpty ? null : () => _shareText(context, list),
+                  icon: const Icon(LucideIcons.share2, size: 16),
+                  label: const Text('Отправить текстом (WhatsApp / Telegram)'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: list.items.isEmpty ? null : () => _savePdf(context, list),
+                  icon: const Icon(LucideIcons.fileDown, size: 18),
+                  label: const Text('Сохранить в PDF'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Строка закупки: продукт, вес брутто и ориентировочная стоимость.
+class _PurchaseRow extends StatelessWidget {
+  const _PurchaseRow({required this.index, required this.item});
+
+  final int index;
+  final PurchaseItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: cardDecoration(),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$index.',
+            style: AppTheme.number(theme.textTheme.bodySmall!),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium!.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  item.quantityLabel,
+                  style: AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: item.hasPrice
+                ? Text(
+                    AppFormats.money(item.cost),
+                    textAlign: TextAlign.right,
+                    style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                        .copyWith(fontSize: 13),
+                  )
+                : Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.badgeContractBg,
+                      borderRadius: BorderRadius.circular(kRadiusBadge),
+                    ),
+                    child: const Text(
+                      'Не указана цена',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.badgeContractText,
+                      ),
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
