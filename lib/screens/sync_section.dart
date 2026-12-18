@@ -306,16 +306,21 @@ class _SyncSectionState extends State<SyncSection> {
                 ),
                 onSubmitted: (_) => _saveCode(),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text('Автосинхронизация', style: theme.textTheme.bodyMedium),
-                subtitle: Text(
-                  'Загружать изменения в облако через 8 с после правок',
-                  style: small.copyWith(fontSize: 12),
+              // Material-обёртка: карточка красит фон через BoxDecoration,
+              // иначе ink-эффект ListTile не виден (assert в debug).
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text('Автосинхронизация', style: theme.textTheme.bodyMedium),
+                  subtitle: Text(
+                    'Загружать изменения в облако через 8 с после правок',
+                    style: small.copyWith(fontSize: 12),
+                  ),
+                  value: _autoSync,
+                  onChanged: _toggleAutoSync,
                 ),
-                value: _autoSync,
-                onChanged: _toggleAutoSync,
               ),
               Row(
                 children: [

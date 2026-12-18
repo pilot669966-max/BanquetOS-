@@ -290,21 +290,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   const SizedBox(height: 4),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: _autoRecalc,
-                    onChanged: _onAutoRecalcChanged,
-                    title: Text(
-                      'Автоматически пересчитывать продажные цены',
-                      style: theme.textTheme.bodyMedium!.copyWith(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
+                  // Material-обёртка: карточка красит фон через BoxDecoration,
+                  // иначе ink-эффект ListTile не виден (assert в debug).
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _autoRecalc,
+                      onChanged: _onAutoRecalcChanged,
+                      title: Text(
+                        'Автоматически пересчитывать продажные цены',
+                        style: theme.textTheme.bodyMedium!.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    subtitle: Text(
-                      'во всех рецептах при изменении наценки',
-                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                      subtitle: Text(
+                        'во всех рецептах при изменении наценки',
+                        style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),

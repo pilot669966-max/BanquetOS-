@@ -123,8 +123,13 @@ class Recipe {
   DateTime updatedAt;
 
   /// Суммарный вес нетто всех ингредиентов (г на 1 порцию).
-  double get totalNettoGrams =>
-      ingredients.fold(0, (sum, ing) => sum + ing.nettoGrams);
+  double get totalNettoGrams {
+    final value = ingredients.fold<double>(0, (sum, ing) {
+      final grams = ing.nettoGrams;
+      return sum + (grams.isFinite && grams > 0 ? grams : 0);
+    });
+    return value.isFinite ? value : 0;
+  }
 
   Recipe copyWith({
     String? name,

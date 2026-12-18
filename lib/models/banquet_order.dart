@@ -45,10 +45,16 @@ class OrderDish {
   double pricePerPortion;
 
   /// Общий вес (кг) = (выход 1 порции * кол-во порций) / 1000.
-  double get totalWeightKg => yieldGrams * portions / 1000;
+  double get totalWeightKg {
+    final value = yieldGrams * portions / 1000;
+    return value.isFinite ? value : 0;
+  }
 
   /// Сумма (BYN) = цена за 1 порцию * кол-во порций.
-  double get total => pricePerPortion * portions;
+  double get total {
+    final value = pricePerPortion * portions;
+    return value.isFinite ? value : 0;
+  }
 
   Map<String, dynamic> toJson() => {
         'recipeId': recipeId,
@@ -115,17 +121,31 @@ class BanquetOrder {
   DateTime updatedAt;
 
   /// Общий вес банкета (кг).
-  double get totalWeightKg => dishes.fold(0, (sum, d) => sum + d.totalWeightKg);
+  double get totalWeightKg {
+    final value = dishes.fold<double>(0, (sum, d) => sum + d.totalWeightKg);
+    return value.isFinite ? value : 0;
+  }
 
   /// Итоговая сумма банкета (BYN).
-  double get totalAmount => dishes.fold(0, (sum, d) => sum + d.total);
+  double get totalAmount {
+    final value = dishes.fold<double>(0, (sum, d) => sum + d.total);
+    return value.isFinite ? value : 0;
+  }
 
   /// Сумма предоплаты (BYN): фиксированная или процент от итоговой суммы.
-  double get prepaymentSum =>
-      prepaymentAmount > 0 ? prepaymentAmount : totalAmount * prepaymentPercent / 100;
+  double get prepaymentSum {
+    final fixed = prepaymentAmount.isFinite ? prepaymentAmount : 0.0;
+    if (fixed > 0) return fixed;
+    final percent = prepaymentPercent.isFinite ? prepaymentPercent : 0.0;
+    final value = totalAmount * percent / 100;
+    return value.isFinite ? value : 0;
+  }
 
   /// Остаток к оплате (BYN).
-  double get remainder => (totalAmount - prepaymentSum).clamp(0, double.infinity).toDouble();
+  double get remainder {
+    final value = totalAmount - prepaymentSum;
+    return value.isFinite ? value.clamp(0, double.infinity).toDouble() : 0;
+  }
 
   BanquetOrder copyWith({
     String? customer,

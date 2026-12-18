@@ -449,12 +449,24 @@ class _DishCard extends StatelessWidget {
                     const SizedBox(height: 4),
                     Row(
                       children: [
-                        Text('Вес: ${AppFormats.kg(dish.totalWeightKg)}', style: detailsStyle),
-                        const Spacer(),
-                        Text(
-                          'Сумма: ${AppFormats.money(dish.total)}',
-                          style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                              .copyWith(fontSize: 13),
+                        Expanded(
+                          child: Text(
+                            'Вес: ${AppFormats.kg(dish.totalWeightKg)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: detailsStyle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Сумма: ${AppFormats.money(dish.total)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                                .copyWith(fontSize: 13),
+                          ),
                         ),
                       ],
                     ),
