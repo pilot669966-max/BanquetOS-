@@ -78,38 +78,50 @@ class Product {
   /// Признак «Не указана цена» (продукт создан сканером рецепта).
   bool get hasNoPrice => price <= 0;
 
+  static double _finite(double value, [double fallback = 0]) =>
+      value.isFinite ? value : fallback;
+
   /// Процент отхода: (брутто - нетто) / брутто * 100.
   double get wastePercent {
-    if (grossWeight <= 0) return 0;
-    final waste = (grossWeight - nettoWeight) / grossWeight * 100;
+    if (!grossWeight.isFinite || grossWeight <= 0) return 0;
+    final netto = _finite(nettoWeight);
+    final waste = (grossWeight - netto) / grossWeight * 100;
+    if (!waste.isFinite) return 0;
     return waste.clamp(0, 100).toDouble();
   }
 
   /// Коэффициент отхода (нетто -> брутто): брутто / нетто.
   double get wasteFactor {
-    if (nettoWeight <= 0) return 1;
-    return grossWeight / nettoWeight;
+    if (!nettoWeight.isFinite || nettoWeight <= 0) return 1;
+    if (!grossWeight.isFinite || grossWeight < 0) return 1;
+    final factor = grossWeight / nettoWeight;
+    return factor.isFinite && factor > 0 ? factor : 1;
   }
 
   /// Цена 1 кг брутто в BYN (приведение к единой базе).
   double get pricePerKgGross {
+    final safePrice = _finite(price);
     switch (priceBase) {
       case PriceBase.perKg:
-        return price;
+        return safePrice;
       case PriceBase.per100g:
-        return price * 10;
+        return safePrice * 10;
       case PriceBase.perUnit:
         // Для штучных продуктов цена за кг считается через средний вес штуки.
-        if (grossWeight <= 0) return price;
-        return price / (grossWeight / 1000);
+        if (!grossWeight.isFinite || grossWeight <= 0) return safePrice;
+        final perKg = safePrice / (grossWeight / 1000);
+        return perKg.isFinite ? perKg : 0;
     }
   }
 
   /// Стоимость 1 кг чистого веса нетто в BYN (с учетом отхода).
-  double get pricePerKgNetto => pricePerKgGross * wasteFactor;
+  double get pricePerKgNetto => _finite(pricePerKgGross * wasteFactor);
 
   /// Брутто (г) из нетто (г) по коэффициенту отхода продукта.
-  double grossFromNetto(double nettoGrams) => nettoGrams * wasteFactor;
+  double grossFromNetto(double nettoGrams) {
+    final safeNetto = _finite(nettoGrams);
+    return _finite(safeNetto * wasteFactor);
+  }
 
   Product copyWith({
     String? name,

@@ -49,6 +49,7 @@ class _IngredientDraft {
   void dispose() => nettoCtrl.dispose();
 
   static String _formatNumber(double value) {
+    if (!value.isFinite) return '';
     if (value == value.roundToDouble()) return value.toStringAsFixed(0);
     return value.toString().replaceAll('.', ',');
   }
@@ -126,10 +127,17 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
       0, (sum, draft) => sum + draft.product.grossFromNetto(draft.netto));
 
   /// Себестоимость 1 порции (BYN): нетто (кг) × цена 1 кг нетто.
-  double get _cost => _ingredients.fold(
-      0,
-      (sum, draft) =>
-          sum + draft.product.pricePerKgNetto * draft.netto / 1000);
+  double get _cost {
+    var total = 0.0;
+    for (final draft in _ingredients) {
+      final netto = draft.netto;
+      if (!netto.isFinite || netto <= 0) continue;
+      final price = draft.product.pricePerKgNetto;
+      if (!price.isFinite) continue;
+      total += price * netto / 1000;
+    }
+    return total.isFinite ? total : 0;
+  }
 
   /// Выход 1 порции (г): вручную или сумма нетто ингредиентов.
   double get _yield {
@@ -140,20 +148,37 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   double? get _markupOverride => parseDecimal(_markupCtrl.text);
 
   /// Действующая наценка (%): индивидуальная -> категория -> базовая.
-  double _effectiveMarkup(AppSettings settings) =>
-      _markupOverride ?? settings.markupFor(_category);
+  double _effectiveMarkup(AppSettings settings) {
+    final value = _markupOverride ?? settings.markupFor(_category);
+    return value.isFinite ? value : 0;
+  }
+
+  double _salePriceFor(double cost, double markup) {
+    final safeCost = cost.isFinite ? cost : 0.0;
+    final safeMarkup = markup.isFinite ? markup : 0.0;
+    final value = safeCost * (1 + safeMarkup / 100);
+    if (value.isFinite) return value;
+    return 0;
+  }
 
   /// КБЖУ на 1 порцию: сумма по ингредиентам (нетто г / 100 × КБЖУ на 100 г).
   ({double kcal, double protein, double fat, double carbs}) get _portionKbju {
     var kcal = 0.0, protein = 0.0, fat = 0.0, carbs = 0.0;
     for (final draft in _ingredients) {
-      final factor = draft.netto / 100;
+      final netto = draft.netto;
+      if (!netto.isFinite || netto <= 0) continue;
+      final factor = netto / 100;
       kcal += draft.product.kcal * factor;
       protein += draft.product.protein * factor;
       fat += draft.product.fat * factor;
       carbs += draft.product.carbs * factor;
     }
-    return (kcal: kcal, protein: protein, fat: fat, carbs: carbs);
+    return (
+      kcal: kcal.isFinite ? kcal : 0,
+      protein: protein.isFinite ? protein : 0,
+      fat: fat.isFinite ? fat : 0,
+      carbs: carbs.isFinite ? carbs : 0,
+    );
   }
 
   int get _noPriceCount =>
@@ -175,9 +200,11 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   }
 
   Future<void> _changeProduct(int index) async {
+    if (index < 0 || index >= _ingredients.length) return;
     final draft = _ingredients[index];
     final product = await _pickProduct(candidates: draft.candidates);
     if (product == null || !mounted) return;
+    if (!_ingredients.contains(draft)) return;
     setState(() {
       draft.product = product;
       draft.needsClarification = false;
@@ -209,7 +236,10 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
     final settings = DatabaseService.instance.getSettings();
     final markup = _effectiveMarkup(settings);
-    final salePrice = ((_cost * (1 + markup / 100)) * 100).roundToDouble() / 100;
+    final rawSale = _salePriceFor(_cost, markup);
+    final salePrice = (rawSale * 100).isFinite
+        ? (rawSale * 100).roundToDouble() / 100
+        : 0.0;
 
     final existing = widget.recipe;
     final recipe = Recipe(
@@ -237,6 +267,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     try {
       await DatabaseService.instance.saveRecipe(recipe);
       if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
       Navigator.of(context).pop('saved');
     } catch (_) {
       if (!mounted) return;
@@ -268,9 +299,10 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     await DatabaseService.instance.deleteRecipe(existing.id);
     if (!mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     Navigator.of(context).pop('deleted');
   }
 
@@ -281,7 +313,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     final theme = Theme.of(context);
     final settings = DatabaseService.instance.getSettings();
     final markup = _effectiveMarkup(settings);
-    final salePrice = _cost * (1 + markup / 100);
+    final salePrice = _salePriceFor(_cost, markup);
     final portion = _portionKbju;
     final yieldGrams = _yield;
     final per100Factor = yieldGrams > 0 ? 100 / yieldGrams : null;

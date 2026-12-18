@@ -14,51 +14,134 @@ class EditedScanItem {
     required this.name,
     required this.price,
     this.included = true,
-  });
+    PriceBase? priceBase,
+    this.unitWeightGrams,
+  }) : priceBase = priceBase ?? source.priceBase;
 
   final ScannedItem source;
   String name;
   double price;
   bool included;
+
+  /// Выбранная пользователем база цены (за 1 кг или за 1 шт/уп.).
+  final PriceBase priceBase;
+
+  /// Вес одной штуки/упаковки в граммах (из названия или введён вручную).
+  final double? unitWeightGrams;
 }
 
 /// Сохранение подтвержденных позиций в базу продуктов:
 /// существующим обновляется цена, отсутствующие создаются.
+/// Запись в Hive выполняется пакетно одним `putAll`.
 /// Возвращает (обновлено цен, добавлено продуктов).
 Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
   final db = DatabaseService.instance;
+  final existingByName = <String, Product>{};
+  final usedIds = <String>{};
+  for (final product in db.getProducts()) {
+    final key = DatabaseService.normalizeName(product.name);
+    existingByName.putIfAbsent(key, () => product);
+    usedIds.add(product.id);
+  }
+
+  String nextId() {
+    var candidate = newId();
+    var suffix = 1;
+    while (!usedIds.add(candidate)) {
+      candidate = '${newId()}_${suffix++}';
+    }
+    return candidate;
+  }
+
   var updated = 0;
   var added = 0;
+  final toSave = <Product>[];
   for (final row in rows) {
     if (!row.included || row.name.trim().isEmpty) continue;
     final name = row.name.trim();
-    final existing = db.findProductByName(name);
+    final key = DatabaseService.normalizeName(name);
+    final existing = existingByName[key];
+    final safePrice = row.price.isFinite && row.price > 0 ? row.price : 0.0;
     if (existing != null) {
-      await db.saveProduct(existing.copyWith(price: row.price, priceBase: row.source.priceBase));
+      var changed = existing.copyWith(price: safePrice, priceBase: row.priceBase);
+      if (row.priceBase == PriceBase.perKg) {
+        changed = changed.copyWith(
+          unit: ProductUnit.kilogram,
+          grossWeight: 1000,
+          nettoWeight: 1000,
+        );
+      } else {
+        final weight = row.unitWeightGrams;
+        if (weight != null && weight.isFinite && weight > 0) {
+          changed = changed.copyWith(
+            unit: ProductUnit.piece,
+            grossWeight: weight,
+            nettoWeight: weight,
+          );
+        }
+      }
+      existingByName[key] = changed;
+      toSave.add(changed);
       updated++;
     } else {
-      // Вес брутто/нетто по умолчанию 1000 г; для штучных — средний вес штуки.
+      // Вес брутто/нетто по умолчанию 1000 г; для штучных — вес 1 шт.
       var weight = 1000.0;
-      final totalWeight = row.source.totalWeightGrams;
-      if (row.source.unit == ProductUnit.piece &&
-          totalWeight != null &&
-          totalWeight > 0 &&
-          row.source.quantity > 0) {
-        weight = totalWeight / row.source.quantity;
+      if (row.priceBase == PriceBase.perUnit) {
+        final explicit = row.unitWeightGrams;
+        if (explicit != null && explicit.isFinite && explicit > 0) {
+          weight = explicit;
+        } else {
+          final totalWeight = row.source.totalWeightGrams;
+          if (row.source.unit == ProductUnit.piece &&
+              totalWeight != null &&
+              totalWeight.isFinite &&
+              totalWeight > 0 &&
+              row.source.quantity.isFinite &&
+              row.source.quantity > 0) {
+            weight = totalWeight / row.source.quantity;
+          }
+        }
       }
-      await db.saveProduct(Product(
-        id: newId(),
+      if (!weight.isFinite || weight <= 0) weight = 1000.0;
+      final product = Product(
+        id: nextId(),
         name: name,
-        unit: row.source.unit,
+        unit: row.priceBase == PriceBase.perKg ? ProductUnit.kilogram : ProductUnit.piece,
         grossWeight: weight,
         nettoWeight: weight,
-        price: row.price,
-        priceBase: row.source.priceBase,
-      ));
+        price: safePrice,
+        priceBase: row.priceBase,
+      );
+      existingByName[key] = product;
+      toSave.add(product);
       added++;
     }
   }
+  await db.saveProducts(toSave);
   return (updated, added);
+}
+
+/// Короткая подпись единицы для штучных товаров: «за 1 уп.» / «за 1 шт».
+String _pieceUnitLabel(String name) {
+  final lower = name.toLowerCase();
+  if (RegExp(r'(^|[^а-яё])(уп\.?|упак|пачк|пакет|коробк)').hasMatch(lower)) {
+    return 'за 1 уп.';
+  }
+  return 'за 1 шт';
+}
+
+String _formatPrice(double value) => AppFormats.number(value, decimals: 2);
+
+double _quantityInKg(double quantity, ProductUnit unit) {
+  switch (unit) {
+    case ProductUnit.gram:
+    case ProductUnit.milliliter:
+      return quantity / 1000;
+    case ProductUnit.kilogram:
+    case ProductUnit.liter:
+    case ProductUnit.piece:
+      return quantity;
+  }
 }
 
 /// Экран предпросмотра распознанных позиций перед сохранением в базу.
@@ -81,18 +164,12 @@ class ScanItemsPreview extends StatefulWidget {
 
 class _ScanItemsPreviewState extends State<ScanItemsPreview> {
   late final List<_Row> _rows;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
-    _rows = [
-      for (final item in widget.items)
-        _Row(
-          item: item,
-          nameCtrl: TextEditingController(text: item.name),
-          priceCtrl: TextEditingController(text: AppFormats.number(item.priceInBase)),
-        ),
-    ];
+    _rows = [for (final item in widget.items) _Row(item: item)];
   }
 
   @override
@@ -114,16 +191,24 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
   }
 
   Future<void> _save() async {
-    final edited = [
-      for (final row in _rows)
-        EditedScanItem(
-          source: row.item,
-          name: row.nameCtrl.text,
-          price: parseDecimal(row.priceCtrl.text) ?? 0,
-          included: row.included,
-        ),
-    ];
-    await widget.onSave(edited);
+    if (_isSaving || widget.saving) return;
+    setState(() => _isSaving = true);
+    try {
+      final edited = [
+        for (final row in _rows)
+          EditedScanItem(
+            source: row.item,
+            name: row.nameCtrl.text,
+            price: parseDecimal(row.priceCtrl.text) ?? 0,
+            included: row.included,
+            priceBase: row.mode,
+            unitWeightGrams: row.unitWeightGrams,
+          ),
+      ];
+      await widget.onSave(edited);
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -176,9 +261,11 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
           child: SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: widget.saving || _selectedCount == 0 ? null : _save,
+              onPressed: widget.saving || _isSaving || _selectedCount == 0
+                  ? null
+                  : _save,
               icon: const Icon(LucideIcons.save, size: 18),
-              label: Text(widget.saving
+              label: Text(widget.saving || _isSaving
                   ? 'Сохранение…'
                   : 'Сохранить в базу ($_selectedCount)'),
             ),
@@ -193,6 +280,9 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
     final item = row.item;
     final match = DatabaseService.instance.findProductByName(row.nameCtrl.text);
     final price = parseDecimal(row.priceCtrl.text) ?? 0;
+    final unitLabel =
+        row.mode == PriceBase.perKg ? 'за 1 кг' : _pieceUnitLabel(row.nameCtrl.text);
+    final totalQty = row.quantityInMode;
     return Container(
       decoration: cardDecoration(),
       padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
@@ -219,12 +309,15 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                     contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                     constraints: BoxConstraints(minHeight: 36),
                   ),
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) {
+                    row.onNameChanged();
+                    setState(() {});
+                  },
                 ),
                 const SizedBox(height: 3),
                 Text(
                   '${AppFormats.number(item.quantity)} ${item.unit.label} · '
-                  'сумма ${AppFormats.money(price * item.quantity)}',
+                  'сумма ${AppFormats.money(price * totalQty)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTheme.number(small).copyWith(fontSize: 12.5),
@@ -247,22 +340,76 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 92,
-            child: TextFormField(
-              controller: row.priceCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              textAlign: TextAlign.right,
-              style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                  .copyWith(fontSize: 13.5),
-              decoration: InputDecoration(
-                isDense: true,
-                labelText: 'BYN',
-                helperText: item.priceBase.label,
-                helperStyle: small.copyWith(fontSize: 12),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                constraints: const BoxConstraints(minHeight: 36),
-              ),
-              onChanged: (_) => setState(() {}),
+            width: 124,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  controller: row.priceCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                      .copyWith(fontSize: 13.5),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: 'BYN',
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    constraints: const BoxConstraints(minHeight: 36),
+                  ),
+                  onChanged: (_) {
+                    row.onPriceChanged();
+                    setState(() {});
+                  },
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => setState(row.toggleMode),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.badgeAgreedBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                      ),
+                      child: Text(
+                        unitLabel,
+                        style: small.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.badgeAgreedText,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (row.mode == PriceBase.perKg && !row.hasNameWeight) ...[
+                  const SizedBox(height: 4),
+                  TextFormField(
+                    controller: row.weightCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    style: AppTheme.number(theme.textTheme.bodyMedium!)
+                        .copyWith(fontSize: 12.5),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: 'Вес 1 шт (г)',
+                      labelStyle: small.copyWith(fontSize: 12),
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                      constraints: const BoxConstraints(minHeight: 34),
+                    ),
+                    onChanged: (_) {
+                      row.onWeightChanged();
+                      setState(() {});
+                    },
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -272,15 +419,134 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
 }
 
 class _Row {
-  _Row({required this.item, required this.nameCtrl, required this.priceCtrl});
+  _Row({required this.item})
+      : nameCtrl = TextEditingController(text: item.name),
+        priceCtrl = TextEditingController() {
+    final detectedKg = parsePackageWeightKg(item.name);
+    hasNameWeight = detectedKg != null;
+    if (detectedKg != null && detectedKg.isFinite && detectedKg > 0) {
+      unitWeightGrams = detectedKg * 1000;
+    } else if (item.unit == ProductUnit.piece &&
+        item.totalWeightGrams != null &&
+        item.totalWeightGrams!.isFinite &&
+        item.totalWeightGrams! > 0 &&
+        item.quantity.isFinite &&
+        item.quantity > 0) {
+      unitWeightGrams = item.totalWeightGrams! / item.quantity;
+    } else {
+      unitWeightGrams = 1000;
+    }
+    if (!unitWeightGrams.isFinite || unitWeightGrams <= 0) {
+      unitWeightGrams = 1000;
+    }
+    weightCtrl.text = AppFormats.number(unitWeightGrams);
+    mode = item.priceBase == PriceBase.perUnit ? PriceBase.perUnit : PriceBase.perKg;
+    final initialPrice = item.priceBase == PriceBase.per100g
+        ? item.priceInBase * 10
+        : item.priceInBase;
+    piecePrice =
+        mode == PriceBase.perUnit ? initialPrice : initialPrice * unitWeightGrams / 1000;
+    priceCtrl.text = _formatPrice(initialPrice);
+  }
 
   final ScannedItem item;
   final TextEditingController nameCtrl;
   final TextEditingController priceCtrl;
+  final TextEditingController weightCtrl = TextEditingController();
+  late PriceBase mode;
+  double unitWeightGrams = 1000;
+  bool hasNameWeight = false;
+
+  /// Цена за 1 шт/уп., сохраняемая для возврата при обратном переключении.
+  double? piecePrice;
   bool included = true;
+
+  double get unitWeightKg => unitWeightGrams / 1000;
+
+  double get quantityInMode {
+    final qty = item.quantity.isFinite ? item.quantity : 0.0;
+    if (mode == PriceBase.perUnit) {
+      if (item.unit == ProductUnit.piece) return qty;
+      final kg = _quantityInKg(qty, item.unit);
+      return unitWeightKg > 0 ? kg / unitWeightKg : qty;
+    }
+    if (item.unit == ProductUnit.piece) return qty * unitWeightKg;
+    if (item.unit == ProductUnit.gram || item.unit == ProductUnit.milliliter) {
+      return _quantityInKg(qty, item.unit);
+    }
+    return qty;
+  }
+
+  double _kgPriceFromPiece(double piece) {
+    if (!piece.isFinite) return 0;
+    if (unitWeightKg <= 0 || !unitWeightKg.isFinite) return piece;
+    final value = piece / unitWeightKg;
+    return value.isFinite ? value : 0;
+  }
+
+  void toggleMode() {
+    if (mode == PriceBase.perUnit) {
+      mode = PriceBase.perKg;
+      final piece = piecePrice ?? parseDecimal(priceCtrl.text) ?? 0;
+      piecePrice = piece;
+      priceCtrl.text = _formatPrice(_kgPriceFromPiece(piece));
+    } else {
+      mode = PriceBase.perUnit;
+      final piece = piecePrice ??
+          (parseDecimal(priceCtrl.text) ?? 0) * unitWeightGrams / 1000;
+      piecePrice = piece.isFinite ? piece : 0;
+      priceCtrl.text = _formatPrice(piecePrice!);
+    }
+  }
+
+  void onPriceChanged() {
+    final raw = parseDecimal(priceCtrl.text) ?? 0;
+    final value = raw.isFinite ? raw : 0.0;
+    if (mode == PriceBase.perUnit) {
+      piecePrice = value;
+    } else {
+      piecePrice = value * unitWeightGrams / 1000;
+      if (!piecePrice!.isFinite) piecePrice = 0;
+    }
+  }
+
+  void onWeightChanged() {
+    final grams = parseDecimal(weightCtrl.text);
+    if (grams != null && grams.isFinite && grams > 0) {
+      unitWeightGrams = grams;
+      if (mode == PriceBase.perKg && piecePrice != null) {
+        priceCtrl.text = _formatPrice(_kgPriceFromPiece(piecePrice!));
+      }
+    }
+  }
+
+  void onNameChanged() {
+    final detectedKg = parsePackageWeightKg(nameCtrl.text);
+    final hadNameWeight = hasNameWeight;
+    hasNameWeight = detectedKg != null;
+    if (detectedKg != null && detectedKg.isFinite && detectedKg > 0) {
+      final grams = detectedKg * 1000;
+      if ((grams - unitWeightGrams).abs() > 0.0001) {
+        unitWeightGrams = grams;
+        if (mode == PriceBase.perKg && piecePrice != null) {
+          priceCtrl.text = _formatPrice(_kgPriceFromPiece(piecePrice!));
+        }
+      }
+    } else if (hadNameWeight) {
+      final grams = parseDecimal(weightCtrl.text);
+      unitWeightGrams = grams != null && grams.isFinite && grams > 0 ? grams : 1000;
+      if (weightCtrl.text.trim().isEmpty) {
+        weightCtrl.text = AppFormats.number(unitWeightGrams);
+      }
+      if (mode == PriceBase.perKg && piecePrice != null) {
+        priceCtrl.text = _formatPrice(_kgPriceFromPiece(piecePrice!));
+      }
+    }
+  }
 
   void dispose() {
     nameCtrl.dispose();
     priceCtrl.dispose();
+    weightCtrl.dispose();
   }
 }

@@ -10,6 +10,34 @@ double _num(dynamic value) {
   return 0;
 }
 
+/// Регулярное выражение фасовки/объёма в названии товара:
+/// «1000г», «1 кг», «2.5 кг», «500 г», «0,5 л», «250 мл» и т.п.
+final RegExp _packageWeightRe = RegExp(
+  r'(\d+(?:[.,]\d+)?)\s*(кг|kg|грамм(?:ов|а)?|гр|г|g|миллилитр(?:ов|а)?|мл|ml|литр(?:ов|а)?|л|l)(?![а-яёa-z])',
+  caseSensitive: false,
+);
+
+/// Вес/объём одной упаковки в килограммах, извлечённый из названия товара.
+/// Возвращает null, если фасовка в названии не указана.
+/// Для жидкостей 1 л принимается за 1 кг.
+double? parsePackageWeightKg(String name) {
+  for (final match in _packageWeightRe.allMatches(name)) {
+    final value = double.tryParse(match.group(1)!.replaceAll(',', '.'));
+    if (value == null || value <= 0) continue;
+    final unit = match.group(2)!.toLowerCase();
+    if (unit == 'кг' ||
+        unit == 'kg' ||
+        unit == 'л' ||
+        unit == 'l' ||
+        unit.startsWith('литр')) {
+      return value;
+    }
+    // Граммы и миллилитры переводим в килограммы/литры.
+    return value / 1000;
+  }
+  return null;
+}
+
 /// Позиция чека/накладной/прайса, распознанная ИИ (Этап 5).
 class ScannedItem {
   ScannedItem({

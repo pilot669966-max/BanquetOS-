@@ -8,21 +8,26 @@ class AppFormats {
   static final NumberFormat _weight = NumberFormat('#,##0.###', 'ru_RU');
   static final DateFormat _date = DateFormat('dd.MM.yyyy');
 
+  static num _finite(num value) {
+    if (value is double && !value.isFinite) return 0;
+    return value;
+  }
+
   /// Сумма в BYN, например «1 234,50 BYN».
-  static String money(num value) => '${_money.format(value)} BYN';
+  static String money(num value) => '${_money.format(_finite(value))} BYN';
 
   /// Вес в кг, например «12,5 кг».
-  static String kg(num value) => '${_weight.format(value)} кг';
+  static String kg(num value) => '${_weight.format(_finite(value))} кг';
 
   /// Вес в г, например «250 г».
-  static String grams(num value) => '${_weight.format(value)} г';
+  static String grams(num value) => '${_weight.format(_finite(value))} г';
 
   /// Дата в формате ДД.ММ.ГГГГ.
   static String date(DateTime value) => _date.format(value);
 
   /// Число без лишних нулей, например «15,63».
   static String number(num value, {int decimals = 2}) {
-    final text = value.toStringAsFixed(decimals);
+    final text = _finite(value).toStringAsFixed(decimals);
     final trimmed = text.contains('.')
         ? text.replaceFirst(RegExp(r'\.?0+$'), '')
         : text;

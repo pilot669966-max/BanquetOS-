@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -17,6 +18,56 @@ class GeminiException implements Exception {
   String toString() => message;
 }
 
+/// Индексы колонок табличного прайса, определённые ИИ по первым строкам.
+class TableColumns {
+  const TableColumns({
+    this.name,
+    this.unit,
+    this.price,
+    this.quantity,
+    this.weight,
+    this.headerRows = 0,
+    this.weightUnit,
+  });
+
+  final int? name;
+  final int? unit;
+  final int? price;
+  final int? quantity;
+  final int? weight;
+  final int headerRows;
+
+  /// Единица колонки веса: 'g', 'kg' или null.
+  final String? weightUnit;
+
+  factory TableColumns.fromJson(Map<String, dynamic> json) {
+    int? index(dynamic value) {
+      if (value is num) return value.toInt();
+      if (value is String) return int.tryParse(value.trim());
+      return null;
+    }
+
+    final rows = index(json['headerRows']);
+    final hasHeader = json['hasHeader'] == true;
+    final rawUnit = (json['weightUnit']?.toString() ?? '').trim().toLowerCase();
+    String? weightUnit;
+    if (rawUnit.contains('кг') || rawUnit == 'kg') {
+      weightUnit = 'kg';
+    } else if (rawUnit.contains('г') || rawUnit == 'g') {
+      weightUnit = 'g';
+    }
+    return TableColumns(
+      name: index(json['name']),
+      unit: index(json['unit']),
+      price: index(json['price']),
+      quantity: index(json['quantity']),
+      weight: index(json['weight']),
+      headerRows: rows != null && rows >= 0 ? rows : (hasHeader ? 1 : 0),
+      weightUnit: weightUnit,
+    );
+  }
+}
+
 /// Клиент Gemini API (мультимодальные запросы фото/текст/PDF, Этап 5).
 /// Ключ берется из flutter_secure_storage или .env через KeysService.
 class GeminiService {
@@ -30,8 +81,11 @@ class GeminiService {
   /// и возвращает строгий JSON по контракту NormalizationResult.
   static const _normalizeBase = 'https://gemini-proxy.pilot669966.workers.dev/v1beta';
   static const _fallbackModels = ['gemini-3.5-flash-lite'];
-  static const _timeout = Duration(seconds: 120);
-  static const _modelsTimeout = Duration(seconds: 20);
+  /// Таймаут для фото и лёгких текстовых запросов.
+  static const _timeout = Duration(seconds: 25);
+  /// Таймаут для тяжёлых PDF/документов.
+  static const _documentTimeout = Duration(seconds: 45);
+  static const _modelsTimeout = Duration(seconds: 25);
   static const _maxInlineBytes = 15 * 1024 * 1024;
 
   /// Закэшированный упорядоченный список подходящих flash-моделей
@@ -133,6 +187,32 @@ class GeminiService {
           'все товарные позиции с ценами.',
         )),
       ],
+      timeout: _documentTimeout,
+    );
+    return _parseItems(text);
+  }
+
+  /// Прайс/накладная из бинарного Excel (.xls) -> список позиций с ценами BYN.
+  /// Байты отправляются в Gemini как есть, без декодирования как текста.
+  Future<List<ScannedItem>> parsePriceXls(Uint8List bytes) async {
+    if (bytes.length > _maxInlineBytes) {
+      throw GeminiException('Файл Excel слишком большой (более 15 МБ). Уменьшите файл.');
+    }
+    final text = await _ask(
+      parts: [
+        {
+          'inline_data': {
+            'mime_type': 'application/vnd.ms-excel',
+            'data': base64Encode(bytes),
+          },
+        },
+        _textPart(_itemsPrompt(
+          'Извлеки из Excel-файла (.xls: прайс, накладная, спецификация) '
+          'все товарные позиции: наименование товара, фасовку/единицу измерения '
+          'и цену в BYN.',
+        )),
+      ],
+      timeout: _documentTimeout,
     );
     return _parseItems(text);
   }
@@ -146,8 +226,44 @@ class GeminiService {
           'Текст документа:\n"""\n$content\n"""',
         )),
       ],
+      timeout: _documentTimeout,
     );
     return _parseItems(text);
+  }
+
+  /// Определяет индексы колонок таблицы по первым 5–10 непустым строкам.
+  /// Остальные строки парсятся локально на Dart, без отправки в Gemini.
+  Future<TableColumns> detectTableColumns(List<List<String>> sampleRows) async {
+    final buffer = StringBuffer();
+    for (var i = 0; i < sampleRows.length; i++) {
+      final cells = sampleRows[i]
+          .map((c) => c.replaceAll(RegExp(r'\s+'), ' ').trim())
+          .toList();
+      buffer.writeln('$i: ${cells.join(' | ')}');
+    }
+    final text = await _ask(
+      parts: [
+        _textPart(
+          'Ниже первые непустые строки таблицы прайса (номер строки с 0, '
+          'ячейки разделены " | "). Определи 0-базовые индексы колонок:\n'
+          '- name — наименование товара;\n'
+          '- unit — единица измерения (кг, г, л, мл, шт);\n'
+          '- price — цена за единицу в BYN;\n'
+          '- quantity — количество/фасовка (если есть);\n'
+          '- weight — вес/масса (если есть).\n'
+          'Также укажи headerRows — сколько строк заголовка сверху пропустить, '
+          'и weightUnit — "g" или "kg", если колонка веса есть.\n'
+          'Верни СТРОГО JSON без пояснений:\n'
+          '{"name":0,"unit":1,"price":2,"quantity":null,"weight":null,'
+          '"headerRows":1,"weightUnit":null}\n'
+          'Если колонки нет — null. Не придумывай несуществующие индексы.\n'
+          'Строки таблицы:\n$buffer',
+        ),
+      ],
+      label: 'Колонки таблицы',
+      timeout: _documentTimeout,
+    );
+    return TableColumns.fromJson(_decodeJson(text));
   }
 
   /// Этикетка упаковки (фото) -> КБЖУ на 100 г.
@@ -239,6 +355,8 @@ class GeminiService {
             .timeout(_timeout),
         label: 'Нормализация ингредиентов',
       );
+    } on TimeoutException {
+      throw GeminiException('Превышено время ожидания, попробуйте ещё раз');
     } on SocketException {
       throw GeminiException('Нет подключения к интернету.');
     } catch (_) {
@@ -355,6 +473,7 @@ class GeminiService {
     required List<Map<String, dynamic>> parts,
     String? Function(http.Response response)? retryReason,
     String? label,
+    Duration timeout = _timeout,
   }) async {
     final key = KeysService.instance.geminiKey;
     if (key == null) {
@@ -389,10 +508,12 @@ class GeminiService {
                 },
                 body: payload,
               )
-              .timeout(_timeout),
+              .timeout(timeout),
           label: label == null ? 'Gemini $model' : '$label / $model',
           retryReason: retryReason,
         );
+      } on TimeoutException {
+        throw GeminiException('Превышено время ожидания, попробуйте ещё раз');
       } on SocketException {
         throw GeminiException('Нет подключения к интернету.');
       } catch (_) {

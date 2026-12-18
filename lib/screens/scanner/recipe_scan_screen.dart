@@ -77,6 +77,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       for (var i = 0; i < result.ingredients.length && i < _ingredients.length; i++) {
         final norm = result.ingredients[i];
         final mapping = await mapper.map(norm);
+        if (!mounted) return;
         final draft = _ingredients[i];
         draft.rawName = norm.rawName;
         draft.mappedProduct = mapping.product;
@@ -189,7 +190,8 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
 
       final settings = db.getSettings();
       final markup = settings.markupFor(_category);
-      final salePrice = ((_cost * (1 + markup / 100)) * 100).roundToDouble() / 100;
+      final sale = _cost * (1 + markup / 100);
+      final salePrice = sale.isFinite ? (sale * 100).roundToDouble() / 100 : 0.0;
       final yieldGrams = parseDecimal(_yieldCtrl.text) ??
           ingredients.fold<double>(0, (sum, i) => sum + i.nettoGrams);
 
@@ -203,6 +205,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
         description: _descriptionCtrl.text.trim(),
       ));
       if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
       Navigator.of(context).pop(created > 0
           ? 'Рецепт добавлен · создано продуктов: $created (без цены)'
           : 'Рецепт добавлен');

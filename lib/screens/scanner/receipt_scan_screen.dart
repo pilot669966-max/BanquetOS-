@@ -47,10 +47,12 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
   }
 
   Future<void> _save(List<EditedScanItem> rows) async {
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       final (updated, added) = await saveScannedItems(rows);
       if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
       Navigator.of(context).pop('Обновлено цен: $updated · добавлено продуктов: $added');
     } catch (_) {
       if (!mounted) return;

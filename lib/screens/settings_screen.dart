@@ -65,14 +65,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  double get _baseMarkup => parseDecimal(_baseCtrl.text) ?? 0;
+  double get _baseMarkup {
+    final value = parseDecimal(_baseCtrl.text) ?? 0;
+    return value.isFinite ? value : 0;
+  }
 
   /// Наценка для калькулятора: индивидуальная по категории или базовая.
   double _markupForCalculator() {
     final category = _calcCategory;
     if (category == null) return _baseMarkup;
     final parsed = parseDecimal(_categoryCtrls[category]!.text);
-    return parsed ?? _baseMarkup;
+    if (parsed == null || !parsed.isFinite) return _baseMarkup;
+    return parsed;
+  }
+
+  static double _safeSalePrice(double cost, double markup) {
+    final safeCost = cost.isFinite ? cost : 0.0;
+    final safeMarkup = markup.isFinite ? markup : 0.0;
+    final sale = safeCost * (1 + safeMarkup / 100);
+    return sale.isFinite ? sale : 0;
   }
 
   String? _validateBase(String? value) {
@@ -139,9 +150,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           cost += product.pricePerKgNetto * ingredient.nettoGrams / 1000;
         }
       }
-      final markup = recipe.markupPercentOverride ?? settings.markupFor(recipe.category);
-      final roundedSale = ((cost * (1 + markup / 100)) * 100).roundToDouble() / 100;
-      if ((roundedSale - recipe.salePrice).abs() > 0.00001) {
+      final rawMarkup =
+          recipe.markupPercentOverride ?? settings.markupFor(recipe.category);
+      final markup = rawMarkup.isFinite ? rawMarkup : 0.0;
+      final sale = _safeSalePrice(cost, markup) * 100;
+      final roundedSale = sale.isFinite ? sale.roundToDouble() / 100 : 0.0;
+      if (!recipe.salePrice.isFinite ||
+          (roundedSale - recipe.salePrice).abs() > 0.00001) {
         await db.saveRecipe(recipe.copyWith(salePrice: roundedSale));
         changed++;
       }
@@ -170,9 +185,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final baseLabel = AppFormats.number(_baseMarkup);
     final cost = parseDecimal(_costCtrl.text) ?? 0;
     final markup = _markupForCalculator();
-    final salePrice = cost * (1 + markup / 100);
+    final salePrice = _safeSalePrice(cost, markup);
     final margin = salePrice - cost;
-    final foodCost = salePrice > 0 ? cost / salePrice * 100 : 0.0;
+    final foodCost =
+        salePrice.isFinite && salePrice > 0 ? cost / salePrice * 100 : 0.0;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Настройки')),

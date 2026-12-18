@@ -313,7 +313,10 @@ class _DishPickerSheetState extends State<_DishPickerSheet> {
                             size: 18,
                             color: added ? AppColors.accent : AppColors.textSecondary,
                           ),
-                          onTap: () => Navigator.of(context).pop(recipe),
+                          onTap: () {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            Navigator.of(context).pop(recipe);
+                          },
                         );
                       },
                     ),
@@ -506,8 +509,13 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
     super.dispose();
   }
 
+  void _close([double? portions]) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(portions);
+  }
+
   void _setPortions(double value) {
-    final next = value < 0 ? 0.0 : value;
+    final next = value.isFinite && value > 0 ? value : 0.0;
     _portions = next;
     final text = AppFormats.number(next);
     _portionsCtrl.value = TextEditingValue(
@@ -544,7 +552,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
                   IconButton(
                     tooltip: 'Закрыть',
                     icon: const Icon(LucideIcons.x, size: 18),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: () => _close(),
                   ),
                 ],
               ),
@@ -638,7 +646,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: () => _close(),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(kMinTouchTarget),
                       ),
@@ -649,7 +657,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
                   Expanded(
                     child: ElevatedButton.icon(
                       onPressed: _portions > 0
-                          ? () => Navigator.of(context).pop(_portions)
+                          ? () => _close(_portions)
                           : null,
                       style: ElevatedButton.styleFrom(
                         minimumSize: const Size.fromHeight(kMinTouchTarget),
@@ -707,8 +715,13 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
     super.dispose();
   }
 
+  void _close([bool? remove]) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(remove);
+  }
+
   void _setPortions(double value) {
-    final next = value < 0 ? 0.0 : value;
+    final next = value.isFinite && value > 0 ? value : 0.0;
     widget.dish.portions = next;
     final text = AppFormats.number(next);
     _portionsCtrl.value = TextEditingValue(
@@ -751,7 +764,7 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
                   IconButton(
                     tooltip: 'Закрыть',
                     icon: const Icon(LucideIcons.x, size: 18),
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: () => _close(),
                   ),
                 ],
               ),
@@ -868,7 +881,7 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).pop(true),
+                  onPressed: () => _close(true),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.danger,
                     side: const BorderSide(color: AppColors.danger),

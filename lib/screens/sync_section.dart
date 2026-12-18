@@ -15,6 +15,75 @@ import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
+/// Диалог ввода ключа Gemini. Контроллер живёт в State диалога и
+/// освобождается после завершения анимации закрытия, а не во время неё.
+class _GeminiKeyDialog extends StatefulWidget {
+  const _GeminiKeyDialog();
+
+  @override
+  State<_GeminiKeyDialog> createState() => _GeminiKeyDialogState();
+}
+
+class _GeminiKeyDialogState extends State<_GeminiKeyDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: KeysService.instance.geminiKey ?? '');
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _close([String? action]) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(
+      action == null ? null : (action: action, text: _ctrl.text),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Ключ Gemini API'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Ключ хранится в защищенном хранилище устройства и имеет приоритет над .env.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _ctrl,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'GEMINI_API_KEY'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => _close(),
+          child: const Text('Отмена'),
+        ),
+        TextButton(
+          onPressed: () => _close('reset'),
+          child: const Text('Сбросить к .env'),
+        ),
+        TextButton(
+          onPressed: () => _close('save'),
+          child: const Text('Сохранить'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Секция «Синхронизация и ключи» экрана «Настройки» (Этап 5):
 /// код кухни, автосинхронизация Supabase, загрузка/скачивание,
 /// время последнего обновления, ключ Gemini и резервные копии JSON.
@@ -28,6 +97,7 @@ class SyncSection extends StatefulWidget {
 class _SyncSectionState extends State<SyncSection> {
   late final TextEditingController _codeCtrl;
   bool _autoSync = false;
+  bool _isSaving = false;
 
   @override
   void initState() {
@@ -48,11 +118,17 @@ class _SyncSectionState extends State<SyncSection> {
   }
 
   Future<void> _saveCode() async {
-    await KeysService.instance.setKitchenCode(_codeCtrl.text);
-    setState(() {});
-    _snack(_codeCtrl.text.trim().isEmpty
-        ? 'Код кухни очищен'
-        : 'Код кухни сохранен');
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
+    try {
+      await KeysService.instance.setKitchenCode(_codeCtrl.text);
+      if (!mounted) return;
+      _snack(_codeCtrl.text.trim().isEmpty
+          ? 'Код кухни очищен'
+          : 'Код кухни сохранен');
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   Future<void> _toggleAutoSync(bool value) async {
@@ -74,58 +150,31 @@ class _SyncSectionState extends State<SyncSection> {
   }
 
   Future<void> _runSync(Future<SyncResult> Function() operation) async {
-    final result = await operation();
-    if (!mounted) return;
-    setState(() {});
-    _snack(result.message);
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
+    try {
+      final result = await operation();
+      if (!mounted) return;
+      setState(() {});
+      _snack(result.message);
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   // ---------- Ключ Gemini ----------
 
   Future<void> _editGeminiKey() async {
-    final ctrl = TextEditingController(text: KeysService.instance.geminiKey ?? '');
-    final action = await showDialog<String>(
+    final result = await showDialog<({String action, String text})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Ключ Gemini API'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Ключ хранится в защищенном хранилище устройства и имеет приоритет над .env.',
-              style: Theme.of(ctx).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: ctrl,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'GEMINI_API_KEY'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Отмена'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop('reset'),
-            child: const Text('Сбросить к .env'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop('save'),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+      builder: (_) => const _GeminiKeyDialog(),
     );
-    if (action == 'reset') {
+    if (result == null) return;
+    if (result.action == 'reset') {
       await KeysService.instance.setGeminiKey(null);
-    } else if (action == 'save' && ctrl.text.trim().isNotEmpty) {
-      await KeysService.instance.setGeminiKey(ctrl.text);
+    } else if (result.action == 'save' && result.text.trim().isNotEmpty) {
+      await KeysService.instance.setGeminiKey(result.text);
     }
-    ctrl.dispose();
     if (!mounted) return;
     setState(() {});
   }
@@ -252,7 +301,7 @@ class _SyncSectionState extends State<SyncSection> {
                   suffixIcon: IconButton(
                     tooltip: 'Сохранить код',
                     icon: const Icon(LucideIcons.check, size: 18),
-                    onPressed: _saveCode,
+                    onPressed: _isSaving ? null : _saveCode,
                   ),
                 ),
                 onSubmitted: (_) => _saveCode(),
@@ -276,7 +325,9 @@ class _SyncSectionState extends State<SyncSection> {
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
-                      onPressed: sync.busy ? null : () => _runSync(SyncService.instance.upload),
+                      onPressed: sync.busy || _isSaving
+                          ? null
+                          : () => _runSync(SyncService.instance.upload),
                       icon: const Icon(LucideIcons.uploadCloud, size: 15),
                       label: const Text('В облако'),
                     ),
@@ -288,7 +339,9 @@ class _SyncSectionState extends State<SyncSection> {
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
-                      onPressed: sync.busy ? null : () => _runSync(SyncService.instance.download),
+                      onPressed: sync.busy || _isSaving
+                          ? null
+                          : () => _runSync(SyncService.instance.download),
                       icon: const Icon(LucideIcons.downloadCloud, size: 15),
                       label: const Text('Из облака'),
                     ),

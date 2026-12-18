@@ -86,6 +86,17 @@ class DatabaseService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Пакетное сохранение продуктов одним `putAll` (быстро для сотен позиций).
+  Future<void> saveProducts(List<Product> products) async {
+    if (products.isEmpty) return;
+    final toPut = <String, Map>{};
+    for (final product in products) {
+      toPut[product.id] = product.toJson();
+    }
+    await _products.putAll(toPut);
+    notifyListeners();
+  }
+
   Future<void> deleteProduct(String id) async {
     await _products.delete(id);
     notifyListeners();

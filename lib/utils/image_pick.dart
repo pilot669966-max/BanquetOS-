@@ -27,13 +27,19 @@ Future<ImageSource?> showScanSourceSheet(BuildContext context, {String title = '
             leading: const Icon(LucideIcons.camera, color: AppColors.accent),
             title: const Text('Сделать фото (камера)'),
             minTileHeight: kMinTouchTarget,
-            onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
+            onTap: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              Navigator.of(ctx).pop(ImageSource.camera);
+            },
           ),
           ListTile(
             leading: const Icon(LucideIcons.image, color: AppColors.accent),
             title: const Text('Выбрать из галереи'),
             minTileHeight: kMinTouchTarget,
-            onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
+            onTap: () {
+              FocusManager.instance.primaryFocus?.unfocus();
+              Navigator.of(ctx).pop(ImageSource.gallery);
+            },
           ),
           const SizedBox(height: 8),
         ],
@@ -48,9 +54,9 @@ Future<File?> pickScanImage(BuildContext context, ImageSource source) async {
   try {
     final picked = await ImagePicker().pickImage(
       source: source,
-      maxWidth: 1600,
-      maxHeight: 1600,
-      imageQuality: 85,
+      maxWidth: 1280,
+      maxHeight: 1280,
+      imageQuality: 80,
     );
     return picked == null ? null : File(picked.path);
   } catch (_) {

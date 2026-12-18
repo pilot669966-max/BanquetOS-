@@ -27,13 +27,19 @@ class AppSettings {
   DateTime? lastSyncAt;
 
   /// Наценка (%) для категории: индивидуальная или базовая.
-  double markupFor(RecipeCategory category) =>
-      categoryMarkups[category] ?? baseMarkupPercent;
+  double markupFor(RecipeCategory category) {
+    final value = categoryMarkups[category] ?? baseMarkupPercent;
+    return value.isFinite ? value : 0;
+  }
 
   /// Продажная цена (BYN) из себестоимости и наценки (%).
   double salePriceFromCost(double cost, {RecipeCategory? category}) {
-    final markup = category == null ? baseMarkupPercent : markupFor(category);
-    return cost * (1 + markup / 100);
+    final markup = category == null
+        ? (baseMarkupPercent.isFinite ? baseMarkupPercent : 0.0)
+        : markupFor(category);
+    final safeCost = cost.isFinite ? cost : 0.0;
+    final sale = safeCost * (1 + markup / 100);
+    return sale.isFinite ? sale : 0;
   }
 
   /// Чистая маржа (BYN) = продажная цена - себестоимость.
@@ -43,8 +49,10 @@ class AppSettings {
   /// Food-cost (%) = себестоимость / продажная цена * 100.
   double foodCostPercent(double cost, {RecipeCategory? category}) {
     final sale = salePriceFromCost(cost, category: category);
-    if (sale <= 0) return 0;
-    return cost / sale * 100;
+    if (!sale.isFinite || sale <= 0) return 0;
+    final safeCost = cost.isFinite ? cost : 0.0;
+    final value = safeCost / sale * 100;
+    return value.isFinite ? value : 0;
   }
 
   AppSettings copyWith({

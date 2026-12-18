@@ -62,6 +62,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   }
 
   static String _initialNumber(double value) {
+    if (!value.isFinite) return '';
     if (value == value.roundToDouble()) return value.toStringAsFixed(0);
     return value.toString().replaceAll('.', ',');
   }
@@ -134,6 +135,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     try {
       await DatabaseService.instance.saveProduct(product);
       if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
       Navigator.of(context).pop('saved');
     } catch (_) {
       if (!mounted) return;
@@ -165,9 +167,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     await DatabaseService.instance.deleteProduct(existing.id);
     if (!mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     Navigator.of(context).pop('deleted');
   }
 

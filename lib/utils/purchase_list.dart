@@ -30,22 +30,27 @@ class PurchaseItem {
   /// Вес брутто 1 штуки (г) — для штучных продуктов.
   final double pieceWeight;
 
-  bool get hasPrice => pricePerKgGross > 0;
+  static double _finite(double value) => value.isFinite ? value : 0;
+
+  bool get hasPrice => pricePerKgGross.isFinite && pricePerKgGross > 0;
 
   /// Ориентировочная стоимость закупки (BYN).
-  double get cost => grossGrams / 1000 * pricePerKgGross;
+  double get cost => _finite(_finite(grossGrams) / 1000 * _finite(pricePerKgGross));
 
   /// Закупочное количество в единице учёта продукта.
   /// Для жидкостей плотность принимается ~1 г/мл.
   double get quantity {
+    final gross = _finite(grossGrams);
     switch (unit) {
       case ProductUnit.gram:
       case ProductUnit.kilogram:
       case ProductUnit.milliliter:
       case ProductUnit.liter:
-        return grossGrams / 1000;
+        return gross / 1000;
       case ProductUnit.piece:
-        return pieceWeight > 0 ? grossGrams / pieceWeight : grossGrams / 1000;
+        return pieceWeight.isFinite && pieceWeight > 0
+            ? gross / pieceWeight
+            : gross / 1000;
     }
   }
 
@@ -100,14 +105,25 @@ PurchaseList buildPurchaseList(BanquetOrder order) {
     }
     for (final ing in recipe.ingredients) {
       final product = products[ing.productId];
-      final gross = ing.nettoGrams * dish.portions * (product?.wasteFactor ?? 1);
+      final netto = ing.nettoGrams.isFinite && ing.nettoGrams > 0
+          ? ing.nettoGrams
+          : 0.0;
+      final portions = dish.portions.isFinite && dish.portions > 0
+          ? dish.portions
+          : 0.0;
+      final factor = product?.wasteFactor ?? 1;
+      var gross = netto * portions * factor;
+      if (!gross.isFinite || gross < 0) gross = 0;
       final prev = acc[ing.productId];
+      final priceKg = product?.pricePerKgGross ?? 0;
+      final pieceWeight = product?.grossWeight ?? 0;
       acc[ing.productId] = (
         name: product?.name ?? ing.productName,
         unit: product?.unit ?? ProductUnit.kilogram,
         gross: (prev?.gross ?? 0) + gross,
-        priceKg: product?.pricePerKgGross ?? 0,
-        pieceWeight: product?.grossWeight ?? 0,
+        priceKg: priceKg.isFinite && priceKg > 0 ? priceKg : 0,
+        pieceWeight:
+            pieceWeight.isFinite && pieceWeight > 0 ? pieceWeight : 0.0,
       );
     }
   }

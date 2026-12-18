@@ -34,6 +34,7 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
   late DateTime _date;
   late OrderStatus _status;
   String? _error;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -76,7 +77,7 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
       lastDate: DateTime(2100),
       helpText: 'Дата мероприятия',
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
       _date = picked;
       _dateCtrl.text = AppFormats.date(picked);
@@ -84,6 +85,7 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final customer = _customerCtrl.text.trim();
     if (customer.isEmpty) {
       setState(() => _error = 'Укажите заказчика');
@@ -111,8 +113,19 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
             prepaymentPercent: percent,
             prepaymentAmount: amount,
           );
-    await DatabaseService.instance.saveOrder(order);
-    if (mounted) Navigator.of(context).pop(true);
+    setState(() => _saving = true);
+    try {
+      await DatabaseService.instance.saveOrder(order);
+      if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      Navigator.of(context).pop(true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Не удалось сохранить заказ';
+      });
+    }
   }
 
   @override
@@ -209,8 +222,10 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _save,
-                child: Text(isNew ? 'Создать заказ' : 'Сохранить изменения'),
+                onPressed: _saving ? null : _save,
+                child: Text(_saving
+                    ? 'Сохранение…'
+                    : (isNew ? 'Создать заказ' : 'Сохранить изменения')),
               ),
             ),
           ],

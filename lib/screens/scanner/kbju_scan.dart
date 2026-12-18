@@ -63,19 +63,25 @@ Future<KbjuResult?> _withLoading(
     // Диалог мог быть закрыт кнопкой «Назад» — не закрываем лишний экран.
     if (dialogOpen) navigator.pop();
     if (result.isEmpty) {
-      messenger.showSnackBar(SnackBar(content: Text(notFoundMessage)));
+      if (context.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(notFoundMessage)));
+      }
       return null;
     }
     return result;
   } on GeminiException catch (e) {
     if (dialogOpen) navigator.pop();
-    messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    if (context.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
     return null;
   } catch (_) {
     if (dialogOpen) navigator.pop();
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Не удалось выполнить запрос. Повторите позже.')),
-    );
+    if (context.mounted) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Не удалось выполнить запрос. Повторите позже.')),
+      );
+    }
     return null;
   }
 }
