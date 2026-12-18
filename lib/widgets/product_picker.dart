@@ -30,18 +30,19 @@ class _ProductPickerSheet extends StatefulWidget {
 }
 
 class _ProductPickerSheetState extends State<_ProductPickerSheet> {
-  final TextEditingController _searchCtrl = TextEditingController();
+  late final TextEditingController _searchCtrl;
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _searchCtrl = TextEditingController();
+  }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
-  }
-
-  void _close([Product? product]) {
-    FocusManager.instance.primaryFocus?.unfocus();
-    Navigator.of(context).pop(product);
   }
 
   @override
@@ -68,7 +69,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
               child: TextField(
                 controller: _searchCtrl,
-                autofocus: true,
+                autofocus: false,
                 textInputAction: TextInputAction.search,
                 onChanged: (value) =>
                     setState(() => _query = value.trim().toLowerCase()),
@@ -163,7 +164,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
               ),
             )
           : null,
-      onTap: () => _close(p),
+      onTap: () => Navigator.of(context).pop(p),
     );
   }
 }
