@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
 import '../models/app_settings.dart';
+import '../models/product.dart';
+import '../services/gemini_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import 'sync_section.dart';
@@ -24,6 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _calcCategory;
   bool _autoRecalc = true;
   bool _saving = false;
+  bool _categorizing = false;
 
   @override
   void initState() {
@@ -204,6 +207,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final saved = await _saveSettings(showSnack: false);
     if (!saved && mounted) {
       setState(() => _autoRecalc = !value);
+    }
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Массовая рассортировка продуктов из «Прочего» через Gemini:
+  /// названия отправляются чанками по 60 штук, категории пишутся в Hive.
+  Future<void> _autoCategorizeProducts() async {
+    if (_categorizing) return;
+    final db = DatabaseService.instance;
+    final settings = db.getSettings();
+    final candidates = db
+        .getProducts()
+        .where((p) => p.category == Product.defaultCategory)
+        .toList();
+    if (candidates.isEmpty) {
+      _showSnack('В категории «Прочее» нет продуктов.');
+      return;
+    }
+
+    setState(() => _categorizing = true);
+    var updated = 0;
+    try {
+      const chunkSize = 60;
+      for (var start = 0; start < candidates.length; start += chunkSize) {
+        final end = start + chunkSize < candidates.length
+            ? start + chunkSize
+            : candidates.length;
+        final chunk = candidates.sublist(start, end);
+        final namesById = {for (final product in chunk) product.id: product.name};
+        final result = await GeminiService.instance.categorizeProducts(
+          namesById,
+          categories: settings.productCategories,
+        );
+        final changed = <Product>[];
+        for (final product in chunk) {
+          final category = result[product.id];
+          if (category == null || category == product.category) continue;
+          changed.add(product.copyWith(category: category));
+        }
+        if (changed.isNotEmpty) {
+          await db.saveProducts(changed);
+          updated += changed.length;
+        }
+      }
+      _showSnack(updated == 0
+          ? 'Все продукты уже рассортированы.'
+          : 'Рассортировано продуктов: $updated.');
+    } on GeminiException catch (e) {
+      _showSnack(e.message);
+    } catch (_) {
+      _showSnack('Не удалось рассортировать продукты.');
+    } finally {
+      if (mounted) setState(() => _categorizing = false);
     }
   }
 
@@ -392,6 +452,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Text(
                     'Расчёт по текущим значениям наценок выше (до сохранения).',
                     style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _SettingsCard(
+                title: 'База данных',
+                children: [
+                  Text(
+                    'ИИ разложит продукты из «Прочего» по категориям из настроек. '
+                    'Названия отправляются в Gemini чанками по 60 штук, '
+                    'категории сохраняются в локальной базе.',
+                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _categorizing ? null : _autoCategorizeProducts,
+                    icon: _categorizing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(LucideIcons.tags, size: 18),
+                    label: Text(
+                      _categorizing
+                          ? 'Рассортировка…'
+                          : 'Автоматически рассортировать продукты из «Прочего»',
+                    ),
                   ),
                 ],
               ),

@@ -16,18 +16,40 @@ class EditedScanItem {
     this.included = true,
     PriceBase? priceBase,
     this.unitWeightGrams,
-  }) : priceBase = priceBase ?? source.priceBase;
+    String? category,
+    this.categoryEdited = false,
+  })  : priceBase = priceBase ?? source.priceBase,
+        category = category ?? source.category;
 
   final ScannedItem source;
   String name;
   double price;
   bool included;
 
+  /// Категория товара (распознанная ИИ или выбранная пользователем).
+  final String category;
+
+  /// Пользователь явно поменял категорию в предпросмотре.
+  final bool categoryEdited;
+
   /// Выбранная пользователем база цены (за 1 кг или за 1 шт/уп.).
   final PriceBase priceBase;
 
   /// Вес одной штуки/упаковки в граммах (из названия или введён вручную).
   final double? unitWeightGrams;
+}
+
+/// Приводит категорию к актуальному списку настроек:
+/// неизвестная категория заменяется на «Прочее» (или первую из списка).
+String resolveProductCategory(String raw, List<String> productCategories) {
+  final value = raw.trim();
+  if (value.isNotEmpty && productCategories.contains(value)) return value;
+  if (productCategories.contains(Product.defaultCategory)) {
+    return Product.defaultCategory;
+  }
+  return productCategories.isNotEmpty
+      ? productCategories.first
+      : Product.defaultCategory;
 }
 
 /// Сохранение подтвержденных позиций в базу продуктов:
@@ -37,16 +59,6 @@ class EditedScanItem {
 Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
   final db = DatabaseService.instance;
   final productCategories = db.getSettings().productCategories;
-  String resolveCategory(String raw) {
-    final value = raw.trim();
-    if (value.isNotEmpty && productCategories.contains(value)) return value;
-    if (productCategories.contains(Product.defaultCategory)) {
-      return Product.defaultCategory;
-    }
-    return productCategories.isNotEmpty
-        ? productCategories.first
-        : Product.defaultCategory;
-  }
 
   final existingByName = <String, Product>{};
   final usedIds = <String>{};
@@ -74,8 +86,16 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
     final key = DatabaseService.normalizeName(name);
     final existing = existingByName[key];
     final safePrice = row.price.isFinite && row.price > 0 ? row.price : 0.0;
+    final category = resolveProductCategory(row.category, productCategories);
     if (existing != null) {
       var changed = existing.copyWith(price: safePrice, priceBase: row.priceBase);
+      // Категорию существующего продукта меняем только по явному выбору
+      // пользователя или если он был неразобранным («Прочее»).
+      if (row.categoryEdited ||
+          (existing.category == Product.defaultCategory &&
+              category != Product.defaultCategory)) {
+        changed = changed.copyWith(category: category);
+      }
       if (row.priceBase == PriceBase.perKg) {
         changed = changed.copyWith(
           unit: ProductUnit.kilogram,
@@ -118,7 +138,7 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
       final product = Product(
         id: nextId(),
         name: name,
-        category: resolveCategory(row.source.category),
+        category: category,
         unit: row.priceBase == PriceBase.perKg ? ProductUnit.kilogram : ProductUnit.piece,
         grossWeight: weight,
         nettoWeight: weight,
@@ -216,6 +236,8 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
             included: row.included,
             priceBase: row.mode,
             unitWeightGrams: row.unitWeightGrams,
+            category: row.category,
+            categoryEdited: row.categoryEdited,
           ),
       ];
       await widget.onSave(edited);
@@ -288,6 +310,79 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
     );
   }
 
+  Future<void> _pickCategory(_Row row) async {
+    final categories = DatabaseService.instance.getSettings().productCategories;
+    if (categories.isEmpty) return;
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Категория товара',
+                        style: Theme.of(sheetContext)
+                            .textTheme
+                            .titleMedium!
+                            .copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Закрыть',
+                      icon: const Icon(LucideIcons.x, size: 18),
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: categories.length,
+                  itemBuilder: (context, index) {
+                    final category = categories[index];
+                    final selected = category == row.category;
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        selected ? LucideIcons.check : LucideIcons.tags,
+                        size: 18,
+                        color: selected ? AppColors.accent : AppColors.textSecondary,
+                      ),
+                      title: Text(
+                        category,
+                        style: TextStyle(
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                      onTap: () => Navigator.of(context).pop(category),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      row.category = selected;
+      row.categoryEdited = true;
+    });
+  }
+
   Widget _buildRow(ThemeData theme, _Row row) {
     final small = theme.textTheme.bodySmall!;
     final item = row.item;
@@ -346,6 +441,45 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: match == null ? AppColors.accentWarm : AppColors.accent,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _pickCategory(row),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppColors.badgeAgreedBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            LucideIcons.tags,
+                            size: 13,
+                            color: AppColors.badgeAgreedText,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              row.category,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: small.copyWith(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.badgeAgreedText,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -435,6 +569,10 @@ class _Row {
   _Row({required this.item})
       : nameCtrl = TextEditingController(text: item.name),
         priceCtrl = TextEditingController() {
+    final categories = DatabaseService.instance.isInitialized
+        ? DatabaseService.instance.getSettings().productCategories
+        : const <String>[];
+    category = resolveProductCategory(item.category, categories);
     final detectedKg = parsePackageWeightKg(item.name);
     hasNameWeight = detectedKg != null;
     if (detectedKg != null && detectedKg.isFinite && detectedKg > 0) {
@@ -467,6 +605,8 @@ class _Row {
   final TextEditingController priceCtrl;
   final TextEditingController weightCtrl = TextEditingController();
   late PriceBase mode;
+  late String category;
+  bool categoryEdited = false;
   double unitWeightGrams = 1000;
   bool hasNameWeight = false;
 

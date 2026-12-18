@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../data/database_service.dart';
 import '../models/app_settings.dart';
 import '../models/scan_results.dart';
 import 'http_retry.dart';
@@ -232,6 +233,47 @@ class GeminiService {
     return _parseItems(text);
   }
 
+  /// Массовая рассортировка продуктов: [namesById] — id продукта -> название.
+  /// Возвращает id -> категория из актуального списка [categories]
+  /// (по умолчанию — AppSettings.productCategories из локальной базы).
+  Future<Map<String, String>> categorizeProducts(
+    Map<String, String> namesById, {
+    List<String>? categories,
+  }) async {
+    if (namesById.isEmpty) return {};
+    final available = _productCategories(categories);
+    final buffer = StringBuffer();
+    namesById.forEach((id, name) {
+      buffer.writeln('- id: $id | товар: $name');
+    });
+    final text = await _ask(
+      parts: [
+        _textPart(
+          'Ты товаровед профессиональной кухни. Для каждого товара выбери '
+          'наиболее подходящую категорию СТРОГО из списка: ${available.join(', ')}.\n'
+          'Правила: не придумывай новые категории; если товар не подходит '
+          'ни под одну категорию, выбери «Прочее» (если она есть в списке); '
+          'название категории должно совпадать со списком дословно.\n'
+          'Верни СТРОГО JSON без пояснений:\n'
+          '{"items":[{"id":"id_товара","category":"название_категории"}]}\n'
+          'Товары:\n$buffer',
+        ),
+      ],
+      label: 'Категории продуктов',
+      timeout: _documentTimeout,
+    );
+    final json = _decodeJson(text);
+    final result = <String, String>{};
+    for (final raw in (json['items'] as List<dynamic>? ?? [])) {
+      if (raw is! Map) continue;
+      final id = (raw['id'] as String?)?.trim() ?? '';
+      if (!namesById.containsKey(id)) continue;
+      final category = _matchCategory(raw['category']?.toString(), available);
+      if (category != null) result[id] = category;
+    }
+    return result;
+  }
+
   /// Определяет индексы колонок таблицы по первым 5–10 непустым строкам.
   /// Остальные строки парсятся локально на Dart, без отправки в Gemini.
   Future<TableColumns> detectTableColumns(List<List<String>> sampleRows) async {
@@ -387,15 +429,43 @@ class GeminiService {
       '$task Все цены — в белорусских рублях (BYN), как в документе, без конвертации. '
       'Верни СТРОГО JSON без пояснений:\n'
       '{"items":[{"name":"наименование товара на русском",'
-      '"category":"одна из: ${AppSettings.kDefaultProductCategories.join(', ')}",'
+      '"category":"одна из: ${_productCategories().join(', ')}",'
       '"unit":"кг|г|л|мл|шт",'
       '"quantity":количество_в_единицах_unit,'
       '"pricePerUnit":цена_BYN_за_1_едини_unit,'
       '"totalWeightGrams":общий_вес_позиции_в_граммах_или_null}]}\n'
-      'Правила: если в строке количество и сумма — вычисли цену за единицу; '
+      'Правила: для каждого товара выбери наиболее подходящую category '
+      'строго из списка выше (дословно), при сомнении — «Прочее»; '
+      'если в строке количество и сумма — вычисли цену за единицу; '
       'для штучных товаров укажи общий вес в граммах, если он есть; '
       'не включай итоговые строки, скидки, налоги, пакеты, доставку и услуги; '
       'названия очищай от артикулов и штрихкодов; числа с десятичной точкой.';
+
+  /// Актуальный список категорий продуктов: из настроек, если база открыта,
+  /// иначе стандартный. [override] нужен для массовой рассортировки.
+  List<String> _productCategories([List<String>? override]) {
+    if (override != null && override.isNotEmpty) return override;
+    final db = DatabaseService.instance;
+    final categories = db.isInitialized
+        ? db.getSettings().productCategories
+        : AppSettings.kDefaultProductCategories;
+    return categories.isEmpty ? AppSettings.kDefaultProductCategories : categories;
+  }
+
+  /// Сопоставляет ответ ИИ со списком категорий (точно или без регистра).
+  static String? _matchCategory(String? raw, List<String> available) {
+    final value = (raw ?? '').trim();
+    if (value.isEmpty) return null;
+    for (final category in available) {
+      if (category == value) return category;
+    }
+    final lower = value.toLowerCase();
+    for (final category in available) {
+      if (category.toLowerCase() == lower) return category;
+    }
+    return null;
+  }
+
 
   Map<String, dynamic> _textPart(String text) => {'text': text};
 
