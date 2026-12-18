@@ -122,6 +122,73 @@ class ScannedIngredient {
       );
 }
 
+/// Ингредиент на вход LLM-нормализатора (сырое название + количество).
+class NormalizationInput {
+  const NormalizationInput({required this.rawName, this.amount = 0, this.unit = 'г'});
+
+  final String rawName;
+  final double amount;
+  final String unit;
+
+  Map<String, dynamic> toJson() => {'raw_name': rawName, 'amount': amount, 'unit': unit};
+}
+
+/// Нормализованный ингредиент — ответ Cloudflare Worker (LLM-нормализатор).
+class NormalizedIngredient {
+  const NormalizedIngredient({
+    required this.rawName,
+    this.canonicalName,
+    this.amount = 0,
+    this.unit = 'г',
+    this.isHomonym = false,
+    this.needsClarification = false,
+    this.candidates = const [],
+  });
+
+  final String rawName;
+
+  /// Каноническое название (null — тип не определён, см. needsClarification).
+  final String? canonicalName;
+
+  final double amount;
+  final String unit;
+
+  /// Омоним (масло/мука/сливки/молоко) — запрещено кэшировать глобально.
+  final bool isHomonym;
+
+  /// Требует уточнения пользователем.
+  final bool needsClarification;
+
+  /// Наиболее вероятные канонические варианты.
+  final List<String> candidates;
+
+  factory NormalizedIngredient.fromJson(Map<String, dynamic> json) => NormalizedIngredient(
+        rawName: (json['raw_name'] as String? ?? '').trim(),
+        canonicalName: (json['canonical_name'] as String?),
+        amount: _num(json['amount']),
+        unit: (json['unit'] as String? ?? 'г').trim(),
+        isHomonym: json['is_homonym'] == true,
+        needsClarification: json['needs_clarification'] == true,
+        candidates: (json['candidates'] as List<dynamic>? ?? [])
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
+      );
+}
+
+/// Результат нормализации списка ингредиентов.
+class NormalizationResult {
+  const NormalizationResult({this.ingredients = const []});
+
+  final List<NormalizedIngredient> ingredients;
+
+  factory NormalizationResult.fromJson(Map<String, dynamic> json) => NormalizationResult(
+        ingredients: (json['ingredients'] as List<dynamic>? ?? [])
+            .map((e) => NormalizedIngredient.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
+}
+
 /// Рецепт/ТТК, распознанный с фото или скриншота.
 class ScannedRecipe {
   ScannedRecipe({

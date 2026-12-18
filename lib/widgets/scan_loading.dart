@@ -1,12 +1,40 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 
 /// Индикатор процесса ИИ-распознавания (общий для сканеров и импорта).
-class ScanLoading extends StatelessWidget {
+/// Во время повторов запроса спиннер продолжает вращаться; при задержке
+/// показывается нейтральный статус «Уточняем данные…».
+class ScanLoading extends StatefulWidget {
   const ScanLoading({super.key, required this.text});
 
   final String text;
+
+  @override
+  State<ScanLoading> createState() => _ScanLoadingState();
+}
+
+class _ScanLoadingState extends State<ScanLoading> {
+  static const _slowDelay = Duration(seconds: 12);
+
+  Timer? _timer;
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(_slowDelay, () {
+      if (mounted) setState(() => _slow = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -16,10 +44,10 @@ class ScanLoading extends StatelessWidget {
         children: [
           const CircularProgressIndicator(color: AppColors.accent),
           const SizedBox(height: 16),
-          Text(text, style: Theme.of(context).textTheme.titleMedium),
+          Text(widget.text, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
           Text(
-            'Обычно занимает 10–30 секунд',
+            _slow ? 'Уточняем данные…' : 'Обычно занимает 10–30 секунд',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],

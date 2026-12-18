@@ -202,16 +202,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: Text(
                           'Наценка по категориям блюд',
-                          style: theme.textTheme.bodySmall!.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                            fontSize: 13,
-                          ),
+                          style: theme.textTheme.titleSmall,
                         ),
                       ),
                       Text(
                         'пусто = база',
-                        style: theme.textTheme.bodySmall!.copyWith(fontSize: 11),
+                        style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                       ),
                     ],
                   ),
@@ -264,7 +260,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     subtitle: Text(
                       'во всех рецептах при изменении наценки',
-                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
+                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -345,7 +341,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 6),
                   Text(
                     'Расчёт по текущим значениям наценок выше (до сохранения).',
-                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
+                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                   ),
                 ],
               ),
@@ -370,19 +366,15 @@ class _SettingsCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       decoration: cardDecoration(),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             title,
-            style: theme.textTheme.bodySmall!.copyWith(
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-              fontSize: 13,
-            ),
+            style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           ...children,
         ],
       ),

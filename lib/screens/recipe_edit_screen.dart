@@ -7,6 +7,7 @@ import '../models/product.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/product_picker.dart';
 
 /// Экран 2.1: «Карточка блюда (ТТК)» — просмотр, создание и редактирование.
 /// Живой авторасчёт брутто, себестоимости, продажной цены и КБЖУ.
@@ -21,13 +22,27 @@ class RecipeEditScreen extends StatefulWidget {
 
 /// Ингредиент в форме: продукт + контроллер веса нетто (г).
 class _IngredientDraft {
-  _IngredientDraft({required this.product, double netto = 0})
-      : nettoCtrl = TextEditingController(
+  _IngredientDraft({
+    required this.product,
+    double netto = 0,
+    this.rawName,
+    this.needsClarification = false,
+    this.candidates = const [],
+  }) : nettoCtrl = TextEditingController(
           text: netto == 0 ? '' : _formatNumber(netto),
         );
 
   Product product;
   final TextEditingController nettoCtrl;
+
+  /// Исходное название до нормализации (для повторного сопоставления).
+  final String? rawName;
+
+  /// Требует уточнения (омоним или продукт не найден в справочнике).
+  bool needsClarification;
+
+  /// Канонические варианты для быстрого уточнения.
+  List<String> candidates;
 
   double get netto => parseDecimal(nettoCtrl.text) ?? 0;
 
@@ -74,7 +89,13 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
       // Продукт мог быть удалён из базы — показываем заглушку с ценой 0.
       final product = db.getProduct(ing.productId) ??
           Product(id: ing.productId, name: ing.productName);
-      final draft = _IngredientDraft(product: product, netto: ing.nettoGrams);
+      final draft = _IngredientDraft(
+        product: product,
+        netto: ing.nettoGrams,
+        rawName: ing.rawName,
+        needsClarification: ing.needsClarification,
+        candidates: ing.candidates,
+      );
       draft.nettoCtrl.addListener(_recalc);
       _ingredients.add(draft);
     }
@@ -140,125 +161,9 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   // ---------- Ингредиенты ----------
 
-  /// Выбор продукта из базы «Продукты» с живым поиском.
-  Future<Product?> _pickProduct() async {
-    final searchCtrl = TextEditingController();
-    final result = await showModalBottomSheet<Product>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) {
-        var query = '';
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            final products = DatabaseService.instance
-                .getProducts()
-                .where((p) =>
-                    query.isEmpty || p.name.toLowerCase().contains(query))
-                .toList();
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(ctx).viewInsets.bottom,
-              ),
-              child: SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.65,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                      child: TextField(
-                        controller: searchCtrl,
-                        autofocus: true,
-                        textInputAction: TextInputAction.search,
-                        onChanged: (value) => setSheetState(
-                          () => query = value.trim().toLowerCase(),
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'Поиск продукта',
-                          prefixIcon: const Icon(LucideIcons.search, size: 18),
-                          suffixIcon: query.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Очистить',
-                                  icon: const Icon(LucideIcons.x, size: 18),
-                                  onPressed: () {
-                                    searchCtrl.clear();
-                                    setSheetState(() => query = '');
-                                  },
-                                ),
-                        ),
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    Expanded(
-                      child: products.isEmpty
-                          ? Center(
-                              child: Text(
-                                'Ничего не найдено',
-                                style: Theme.of(ctx).textTheme.bodySmall,
-                              ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              itemCount: products.length,
-                              separatorBuilder: (_, _) =>
-                                  const Divider(height: 1, indent: 12, endIndent: 12),
-                              itemBuilder: (ctx, index) {
-                                final p = products[index];
-                                return ListTile(
-                                  title: Text(
-                                    p.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    'Нетто-кг: ${AppFormats.money(p.pricePerKgNetto)} · '
-                                    'Отход ${AppFormats.percent(p.wastePercent)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTheme.number(
-                                      Theme.of(ctx).textTheme.bodySmall!,
-                                    ).copyWith(fontSize: 11.5),
-                                  ),
-                                  trailing: p.hasNoPrice
-                                      ? Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: AppColors.badgeContractBg,
-                                            borderRadius:
-                                                BorderRadius.circular(kRadiusBadge),
-                                          ),
-                                          child: const Text(
-                                            'Не указана цена',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600,
-                                              color: AppColors.badgeContractText,
-                                            ),
-                                          ),
-                                        )
-                                      : null,
-                                  onTap: () => Navigator.of(ctx).pop(p),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-    searchCtrl.dispose();
-    return result;
+  /// Выбор продукта из базы «Продукты» с живым поиском и быстрыми вариантами.
+  Future<Product?> _pickProduct({List<String> candidates = const []}) {
+    return showProductPicker(context, quickNames: candidates);
   }
 
   Future<void> _addIngredient() async {
@@ -270,9 +175,14 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   }
 
   Future<void> _changeProduct(int index) async {
-    final product = await _pickProduct();
+    final draft = _ingredients[index];
+    final product = await _pickProduct(candidates: draft.candidates);
     if (product == null || !mounted) return;
-    setState(() => _ingredients[index].product = product);
+    setState(() {
+      draft.product = product;
+      draft.needsClarification = false;
+      draft.candidates = const [];
+    });
   }
 
   void _removeIngredient(int index) {
@@ -312,6 +222,9 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
             productId: draft.product.id,
             productName: draft.product.name,
             nettoGrams: draft.netto,
+            rawName: draft.rawName,
+            needsClarification: draft.needsClarification,
+            candidates: draft.candidates,
           ),
       ],
       yieldGrams: parseDecimal(_yieldCtrl.text) ?? 0,
@@ -432,7 +345,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         Expanded(
                           child: Text(
                             'Продукт',
-                            style: theme.textTheme.bodySmall!.copyWith(fontSize: 11),
+                            style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                           ),
                         ),
                         SizedBox(
@@ -440,7 +353,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                           child: Text(
                             'Нетто, г',
                             textAlign: TextAlign.right,
-                            style: theme.textTheme.bodySmall!.copyWith(fontSize: 11),
+                            style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                           ),
                         ),
                         SizedBox(
@@ -448,7 +361,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                           child: Text(
                             'Брутто, г',
                             textAlign: TextAlign.right,
-                            style: theme.textTheme.bodySmall!.copyWith(fontSize: 11),
+                            style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                           ),
                         ),
                         const SizedBox(width: 40),
@@ -479,13 +392,13 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         Text(
                           AppFormats.grams(_totalNetto),
                           style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                              .copyWith(fontSize: 12.5),
+                              .copyWith(fontSize: 13),
                         ),
                         const SizedBox(width: 12),
                         Text(
                           AppFormats.grams(_totalGross),
                           style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                              .copyWith(fontSize: 12.5),
+                              .copyWith(fontSize: 13),
                         ),
                         const SizedBox(width: 40),
                       ],
@@ -539,7 +452,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                   const SizedBox(height: 4),
                   Text(
                     '$markupSource: ${AppFormats.percent(markup)}',
-                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
+                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                   ),
                 ],
               ),
@@ -572,7 +485,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         'себестоимость занижена.',
                         style: theme.textTheme.bodySmall!.copyWith(
                           color: AppColors.accentWarm,
-                          fontSize: 11.5,
+                          fontSize: 12.5,
                         ),
                       ),
                     ),
@@ -590,7 +503,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         child: Text(
                           'На 100 г',
                           textAlign: TextAlign.right,
-                          style: theme.textTheme.bodySmall!.copyWith(fontSize: 11),
+                          style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                         ),
                       ),
                       SizedBox(
@@ -598,7 +511,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         child: Text(
                           'На 1 порцию',
                           textAlign: TextAlign.right,
-                          style: theme.textTheme.bodySmall!.copyWith(fontSize: 11),
+                          style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                         ),
                       ),
                     ],
@@ -629,7 +542,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                     yieldGrams > 0
                         ? 'Расчёт на выход ${AppFormats.grams(yieldGrams)}.'
                         : 'Укажите выход порции или веса ингредиентов.',
-                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 11.5),
+                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                   ),
                 ],
               ),
@@ -720,8 +633,27 @@ class _IngredientRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTheme.number(theme.textTheme.bodySmall!)
-                        .copyWith(fontSize: 11),
+                        .copyWith(fontSize: 12),
                   ),
+                  if (draft.needsClarification)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(LucideIcons.helpCircle,
+                            size: 14, color: AppColors.accentWarm),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Требует уточнения',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall!.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.accentWarm,
+                          ),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -821,19 +753,15 @@ class _Section extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       decoration: cardDecoration(),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             title,
-            style: theme.textTheme.bodySmall!.copyWith(
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-              fontSize: 13,
-            ),
+            style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           ...children,
         ],
       ),
@@ -854,7 +782,7 @@ class _CalcCell extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: theme.textTheme.bodySmall!.copyWith(fontSize: 11)),
+        Text(label, style: theme.textTheme.bodySmall!.copyWith(fontSize: 12)),
         const SizedBox(height: 1),
         FittedBox(
           fit: BoxFit.scaleDown,

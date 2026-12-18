@@ -148,7 +148,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
                 onPressed: () => _setAll(true),
-                child: const Text('Все', style: TextStyle(fontSize: 12.5)),
+                child: const Text('Все', style: TextStyle(fontSize: 13)),
               ),
               TextButton(
                 style: TextButton.styleFrom(
@@ -157,7 +157,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
                 onPressed: () => _setAll(false),
-                child: const Text('Снять', style: TextStyle(fontSize: 12.5)),
+                child: const Text('Снять', style: TextStyle(fontSize: 13)),
               ),
             ],
           ),
@@ -225,7 +225,9 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                 Text(
                   '${AppFormats.number(item.quantity)} ${item.unit.label} · '
                   'сумма ${AppFormats.money(price * item.quantity)}',
-                  style: AppTheme.number(small).copyWith(fontSize: 11.5),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.number(small).copyWith(fontSize: 12.5),
                 ),
                 const SizedBox(height: 1),
                 Text(
@@ -235,7 +237,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: small.copyWith(
-                    fontSize: 11.5,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: match == null ? AppColors.accentWarm : AppColors.accent,
                   ),
@@ -256,7 +258,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                 isDense: true,
                 labelText: 'BYN',
                 helperText: item.priceBase.label,
-                helperStyle: small.copyWith(fontSize: 10),
+                helperStyle: small.copyWith(fontSize: 12),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 constraints: const BoxConstraints(minHeight: 36),
               ),

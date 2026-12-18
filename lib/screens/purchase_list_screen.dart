@@ -107,7 +107,7 @@ class PurchaseListScreen extends StatelessWidget {
                             'Блюд без ТТК в книге: ${list.missingRecipeDishes}. '
                             'Их ингредиенты не учтены в закупке.',
                             style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 13,
                               color: AppColors.badgeContractText,
                             ),
                           ),
@@ -191,7 +191,7 @@ class _PurchaseRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: cardDecoration(),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -241,7 +241,7 @@ class _PurchaseRow extends StatelessWidget {
                     child: const Text(
                       'Не указана цена',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: AppColors.badgeContractText,
                       ),

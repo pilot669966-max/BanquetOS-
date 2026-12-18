@@ -1,6 +1,7 @@
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_theme.dart';
 import 'cookbook_screen.dart';
 import 'orders_screen.dart';
 import 'products_screen.dart';
@@ -47,31 +48,39 @@ class _MainScreenState extends State<MainScreen> {
         onPageChanged: (index) => setState(() => _currentIndex = index),
         children: _screens,
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: _onTabTapped,
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(LucideIcons.receipt),
-            activeIcon: Icon(LucideIcons.receipt),
-            label: 'Заказы',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(LucideIcons.bookOpen),
-            activeIcon: Icon(LucideIcons.bookOpen),
-            label: 'Кулинарная книга',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(LucideIcons.package),
-            activeIcon: Icon(LucideIcons.package),
-            label: 'Продукты',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(LucideIcons.settings),
-            activeIcon: Icon(LucideIcons.settings),
-            label: 'Настройки',
-          ),
-        ],
+      // Тонкая линия-разделитель отделяет белую панель от фона экрана.
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: AppColors.card,
+          border: Border(top: kCardBorderSide),
+        ),
+        child: BottomNavigationBar(
+          currentIndex: _currentIndex,
+          onTap: _onTabTapped,
+          items: const [
+            BottomNavigationBarItem(
+              icon: Icon(LucideIcons.receipt),
+              activeIcon: Icon(LucideIcons.receipt),
+              label: 'Заказы',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(LucideIcons.bookOpen),
+              activeIcon: Icon(LucideIcons.bookOpen),
+              // Короткая подпись, чтобы вкладка не обрезалась на узких экранах.
+              label: 'Кулинария',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(LucideIcons.package),
+              activeIcon: Icon(LucideIcons.package),
+              label: 'Продукты',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(LucideIcons.settings),
+              activeIcon: Icon(LucideIcons.settings),
+              label: 'Настройки',
+            ),
+          ],
+        ),
       ),
     );
   }

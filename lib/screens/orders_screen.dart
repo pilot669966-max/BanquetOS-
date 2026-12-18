@@ -175,7 +175,7 @@ class _StatusChip extends StatelessWidget {
       showCheckmark: false,
       selectedColor: AppColors.accent,
       labelStyle: TextStyle(
-        fontSize: 12.5,
+        fontSize: 13,
         fontWeight: FontWeight.w600,
         color: selected ? AppColors.card : AppColors.textPrimary,
       ),
@@ -245,7 +245,7 @@ class _OrderRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(kRadiusCard),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -275,7 +275,7 @@ class _OrderRow extends StatelessWidget {
                             '${AppFormats.guests(order.guestCount)} · ${AppFormats.date(order.eventDate)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppTheme.number(small).copyWith(fontSize: 11.5),
+                            style: AppTheme.number(small).copyWith(fontSize: 12.5),
                           ),
                         ),
                       ],

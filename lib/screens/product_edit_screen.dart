@@ -408,7 +408,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
-                          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                         onPressed: _kbjuBusy ? null : _scanLabel,
                         icon: const Icon(LucideIcons.scanLine, size: 15),
@@ -417,7 +417,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
-                          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                         onPressed: _kbjuBusy ? null : _findKbju,
                         icon: const Icon(LucideIcons.globe, size: 15),
@@ -537,19 +537,15 @@ class _Section extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       decoration: cardDecoration(),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             title,
-            style: theme.textTheme.bodySmall!.copyWith(
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-              fontSize: 13,
-            ),
+            style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           ...children,
         ],
       ),
@@ -570,7 +566,7 @@ class _CalcCell extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: theme.textTheme.bodySmall!.copyWith(fontSize: 11)),
+        Text(label, style: theme.textTheme.bodySmall!.copyWith(fontSize: 12)),
         const SizedBox(height: 1),
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -582,7 +578,7 @@ class _CalcCell extends StatelessWidget {
               theme.textTheme.bodyMedium!,
               bold: true,
             ).copyWith(
-              fontSize: 12.5,
+              fontSize: 13,
               color: accent ? AppColors.accent : AppColors.textPrimary,
             ),
           ),

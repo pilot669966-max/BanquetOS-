@@ -20,27 +20,8 @@ class BanquetScreen extends StatefulWidget {
   State<BanquetScreen> createState() => _BanquetScreenState();
 }
 
-/// Контроллеры числовых полей блюда в смете.
-class _DishControllers {
-  _DishControllers(OrderDish dish)
-      : yieldCtrl = TextEditingController(text: AppFormats.number(dish.yieldGrams)),
-        portionsCtrl = TextEditingController(text: AppFormats.number(dish.portions)),
-        priceCtrl = TextEditingController(text: AppFormats.number(dish.pricePerPortion, decimals: 2));
-
-  final TextEditingController yieldCtrl;
-  final TextEditingController portionsCtrl;
-  final TextEditingController priceCtrl;
-
-  void dispose() {
-    yieldCtrl.dispose();
-    portionsCtrl.dispose();
-    priceCtrl.dispose();
-  }
-}
-
 class _BanquetScreenState extends State<BanquetScreen> {
   BanquetOrder? _order;
-  final Map<OrderDish, _DishControllers> _controllers = {};
 
   @override
   void initState() {
@@ -48,32 +29,8 @@ class _BanquetScreenState extends State<BanquetScreen> {
     _reload();
   }
 
-  @override
-  void dispose() {
-    for (final c in _controllers.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
   void _reload() {
-    final old = _controllers.values.toList();
-    _controllers.clear();
-    final order = DatabaseService.instance.getOrder(widget.orderId);
-    _order = order;
-    if (order != null) {
-      for (final dish in order.dishes) {
-        _controllers[dish] = _DishControllers(dish);
-      }
-    }
-    // Старые контроллеры освобождаем после кадра, когда TextField перестроены.
-    if (old.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        for (final c in old) {
-          c.dispose();
-        }
-      });
-    }
+    _order = DatabaseService.instance.getOrder(widget.orderId);
   }
 
   Future<void> _save() async {
@@ -115,136 +72,71 @@ class _BanquetScreenState extends State<BanquetScreen> {
     if (mounted) Navigator.of(context).pop();
   }
 
-  void _addDish(Recipe recipe) {
+  void _addDish(Recipe recipe, double portions) {
     final order = _order!;
     final dish = OrderDish(
       recipeId: recipe.id,
       dishName: recipe.name,
       yieldGrams: recipe.yieldGrams,
-      portions: order.guestCount > 0 ? order.guestCount.toDouble() : 1,
+      portions: portions,
       pricePerPortion: recipe.salePrice,
     );
-    setState(() {
-      order.dishes.add(dish);
-      _controllers[dish] = _DishControllers(dish);
-    });
+    setState(() => order.dishes.add(dish));
     _save();
   }
 
   void _removeDish(OrderDish dish) {
-    final controllers = _controllers.remove(dish);
     setState(() => _order!.dishes.remove(dish));
     _save();
-    if (controllers != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => controllers.dispose());
-    }
   }
 
-  /// Выбор блюда из «Кулинарной книги» с живым поиском (bottom-sheet).
-  Future<void> _pickDish() async {
-    final searchCtrl = TextEditingController();
-    await showModalBottomSheet<void>(
+  /// Контекстное меню блюда: количество порций, правка выхода/цены
+  /// или удаление блюда из сметы.
+  Future<void> _openDishMenu(OrderDish dish) async {
+    final remove = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) {
-        var query = '';
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            final recipes = DatabaseService.instance.getRecipes().where((r) =>
-                query.isEmpty || r.name.toLowerCase().contains(query)).toList();
-            final addedIds = _order!.dishes.map((d) => d.recipeId).toSet();
-            return Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-              child: SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.65,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                      child: TextField(
-                        controller: searchCtrl,
-                        autofocus: true,
-                        textInputAction: TextInputAction.search,
-                        onChanged: (value) =>
-                            setSheetState(() => query = value.trim().toLowerCase()),
-                        decoration: InputDecoration(
-                          hintText: 'Поиск блюда в кулинарной книге',
-                          prefixIcon: const Icon(LucideIcons.search, size: 18),
-                          suffixIcon: query.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Очистить',
-                                  icon: const Icon(LucideIcons.x, size: 18),
-                                  onPressed: () {
-                                    searchCtrl.clear();
-                                    setSheetState(() => query = '');
-                                  },
-                                ),
-                        ),
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    Expanded(
-                      child: recipes.isEmpty
-                          ? Center(
-                              child: Text(
-                                'Ничего не найдено',
-                                style: Theme.of(ctx).textTheme.bodySmall,
-                              ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              itemCount: recipes.length,
-                              separatorBuilder: (_, _) =>
-                                  const Divider(height: 1, indent: 12, endIndent: 12),
-                              itemBuilder: (ctx, index) {
-                                final recipe = recipes[index];
-                                final added = addedIds.contains(recipe.id);
-                                return ListTile(
-                                  title: Text(
-                                    recipe.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    '${recipe.category.label} · '
-                                    'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
-                                    '${AppFormats.money(recipe.salePrice)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTheme.number(
-                                      Theme.of(ctx).textTheme.bodySmall!,
-                                    ).copyWith(fontSize: 11.5),
-                                  ),
-                                  trailing: Icon(
-                                    added ? LucideIcons.check : LucideIcons.plus,
-                                    size: 18,
-                                    color: added ? AppColors.accent : AppColors.textSecondary,
-                                  ),
-                                  onTap: () {
-                                    _addDish(recipe);
-                                    setSheetState(() {});
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      SnackBar(content: Text('Добавлено: ${recipe.name}')),
-                                    );
-                                  },
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+      builder: (_) => _DishMenuSheet(
+        dish: dish,
+        guestCount: _order?.guestCount ?? 0,
+        onChanged: () {
+          if (mounted) setState(() {});
+          _save();
+        },
+      ),
     );
-    searchCtrl.dispose();
+    if (remove == true && mounted) _removeDish(dish);
+  }
+
+  /// Выбор блюда из «Кулинарной книги» (bottom-sheet), затем выбор
+  /// количества блюд (порций) во втором контекстном меню.
+  Future<void> _pickDish() async {
+    final recipe = await showModalBottomSheet<Recipe>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _DishPickerSheet(order: _order!),
+    );
+    if (recipe == null || !mounted) return;
+    final order = _order!;
+    final initialPortions = order.guestCount > 0 ? order.guestCount.toDouble() : 1.0;
+    final portions = await showModalBottomSheet<double>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _DishQuantitySheet(
+        recipe: recipe,
+        initialPortions: initialPortions,
+        guestCount: order.guestCount,
+      ),
+    );
+    if (portions == null || portions <= 0 || !mounted) return;
+    _addDish(recipe, portions);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Добавлено: ${recipe.name} · ${AppFormats.number(portions)} порц.',
+        ),
+      ),
+    );
   }
 
   @override
@@ -300,12 +192,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
                     _DishCard(
                       index: i + 1,
                       dish: order.dishes[i],
-                      controllers: _controllers[order.dishes[i]]!,
-                      onChanged: () {
-                        setState(() {});
-                        _save();
-                      },
-                      onRemove: () => _removeDish(order.dishes[i]),
+                      onTap: () => _openDishMenu(order.dishes[i]),
                     ),
                     const SizedBox(height: 6),
                   ],
@@ -323,6 +210,117 @@ class _BanquetScreenState extends State<BanquetScreen> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+/// Шторка выбора блюда из «Кулинарной книги». Контроллер поиска живёт
+/// в State и освобождается после завершения анимации закрытия шторки.
+class _DishPickerSheet extends StatefulWidget {
+  const _DishPickerSheet({required this.order});
+
+  final BanquetOrder order;
+
+  @override
+  State<_DishPickerSheet> createState() => _DishPickerSheetState();
+}
+
+class _DishPickerSheetState extends State<_DishPickerSheet> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final recipes = DatabaseService.instance
+        .getRecipes()
+        .where((r) => _query.isEmpty || r.name.toLowerCase().contains(_query))
+        .toList();
+    final addedIds = widget.order.dishes.map((d) => d.recipeId).toSet();
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.65,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+              child: TextField(
+                controller: _searchCtrl,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+                decoration: InputDecoration(
+                  hintText: 'Поиск блюда в кулинарной книге',
+                  prefixIcon: const Icon(LucideIcons.search, size: 18),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Очистить',
+                          icon: const Icon(LucideIcons.x, size: 18),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _query = '');
+                          },
+                        ),
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: recipes.isEmpty
+                  ? Center(
+                      child: Text(
+                        'Ничего не найдено',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      itemCount: recipes.length,
+                      separatorBuilder: (_, _) =>
+                          const Divider(height: 1, indent: 12, endIndent: 12),
+                      itemBuilder: (ctx, index) {
+                        final recipe = recipes[index];
+                        final added = addedIds.contains(recipe.id);
+                        return ListTile(
+                          title: Text(
+                            recipe.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${recipe.category.label} · '
+                            'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
+                            '${AppFormats.money(recipe.salePrice)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTheme.number(
+                              Theme.of(ctx).textTheme.bodySmall!,
+                            ).copyWith(fontSize: 12.5),
+                          ),
+                          trailing: Icon(
+                            added ? LucideIcons.check : LucideIcons.plus,
+                            size: 18,
+                            color: added ? AppColors.accent : AppColors.textSecondary,
+                          ),
+                          onTap: () => Navigator.of(context).pop(recipe),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -384,128 +382,505 @@ class _HeaderCard extends StatelessWidget {
   }
 }
 
-/// Компактная карточка блюда в смете: №, наименование, ручная правка
-/// выхода/порций/цены, авторасчёт веса и суммы позиции.
+/// Компактная карточка блюда в смете: №, наименование, порции, выход,
+/// цена и сумма позиции. Нажатие открывает контекстное меню блюда.
 class _DishCard extends StatelessWidget {
   const _DishCard({
     required this.index,
     required this.dish,
-    required this.controllers,
-    required this.onChanged,
-    required this.onRemove,
+    required this.onTap,
   });
 
   final int index;
   final OrderDish dish;
-  final _DishControllers controllers;
-  final VoidCallback onChanged;
-  final VoidCallback onRemove;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final fieldStyle = AppTheme.number(theme.textTheme.bodyMedium!).copyWith(fontSize: 13);
-    const fieldDecoration = InputDecoration(
-      isDense: true,
-      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-    );
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
-      decoration: cardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final detailsStyle = AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12);
+    return Material(
+      color: AppColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        side: kCardBorderSide,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+          child: Row(
             children: [
-              Text(
-                '$index.',
-                style: AppTheme.number(theme.textTheme.bodySmall!),
-              ),
-              const SizedBox(width: 6),
               Expanded(
-                child: Text(
-                  dish.dishName.isEmpty ? 'Без названия' : dish.dishName,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium!.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('$index.', style: detailsStyle),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            dish.dishName.isEmpty ? 'Без названия' : dish.dishName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium!.copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 2,
+                      children: [
+                        Text('Порций: ${AppFormats.number(dish.portions)}', style: detailsStyle),
+                        Text('Выход: ${AppFormats.grams(dish.yieldGrams)}', style: detailsStyle),
+                        Text('Цена: ${AppFormats.money(dish.pricePerPortion)}', style: detailsStyle),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Text('Вес: ${AppFormats.kg(dish.totalWeightKg)}', style: detailsStyle),
+                        const Spacer(),
+                        Text(
+                          'Сумма: ${AppFormats.money(dish.total)}',
+                          style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                              .copyWith(fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Убрать блюдо',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(LucideIcons.trash2, size: 16),
-                onPressed: onRemove,
+              const SizedBox(width: 4),
+              const Icon(
+                LucideIcons.chevronRight,
+                size: 18,
+                color: AppColors.textSecondary,
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: controllers.yieldCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    style: fieldStyle,
-                    decoration: fieldDecoration.copyWith(labelText: 'Выход, г'),
-                    onChanged: (value) {
-                      dish.yieldGrams = parseDecimal(value) ?? 0;
-                      onChanged();
-                    },
+        ),
+      ),
+    );
+  }
+}
+
+/// Второе контекстное меню после выбора блюда: количество блюд (порций)
+/// перед добавлением в смету. Возвращает выбранное число порций.
+class _DishQuantitySheet extends StatefulWidget {
+  const _DishQuantitySheet({
+    required this.recipe,
+    required this.initialPortions,
+    required this.guestCount,
+  });
+
+  final Recipe recipe;
+  final double initialPortions;
+  final int guestCount;
+
+  @override
+  State<_DishQuantitySheet> createState() => _DishQuantitySheetState();
+}
+
+class _DishQuantitySheetState extends State<_DishQuantitySheet> {
+  late final TextEditingController _portionsCtrl;
+  late double _portions;
+
+  @override
+  void initState() {
+    super.initState();
+    _portions = widget.initialPortions > 0 ? widget.initialPortions : 1;
+    _portionsCtrl = TextEditingController(text: AppFormats.number(_portions));
+  }
+
+  @override
+  void dispose() {
+    _portionsCtrl.dispose();
+    super.dispose();
+  }
+
+  void _setPortions(double value) {
+    final next = value < 0 ? 0.0 : value;
+    _portions = next;
+    final text = AppFormats.number(next);
+    _portionsCtrl.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final recipe = widget.recipe;
+    final totalWeightKg = recipe.yieldGrams * _portions / 1000;
+    final totalSum = recipe.salePrice * _portions;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Количество блюд',
+                      style: theme.textTheme.titleMedium,
+                    ),
                   ),
+                  IconButton(
+                    tooltip: 'Закрыть',
+                    icon: const Icon(LucideIcons.x, size: 18),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              Text(
+                recipe.name,
+                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${recipe.category.label} · '
+                'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
+                '${AppFormats.money(recipe.salePrice)}',
+                style: AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              Text('Количество порций', style: theme.textTheme.bodySmall),
+              const SizedBox(height: 6),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(kRadiusButton),
+                  border: Border.fromBorderSide(kCardBorderSide),
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: TextField(
-                    controller: controllers.portionsCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    style: fieldStyle,
-                    decoration: fieldDecoration.copyWith(labelText: 'Порции'),
-                    onChanged: (value) {
-                      dish.portions = parseDecimal(value) ?? 0;
-                      onChanged();
-                    },
-                  ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Меньше',
+                      icon: const Icon(LucideIcons.minus, size: 18),
+                      onPressed: _portions > 0 ? () => _setPortions(_portions - 1) : null,
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _portionsCtrl,
+                        autofocus: true,
+                        textAlign: TextAlign.center,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: AppTheme.number(theme.textTheme.titleMedium!),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          filled: false,
+                          constraints: BoxConstraints(minHeight: 0),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        onChanged: (value) {
+                          final parsed = parseDecimal(value) ?? 0;
+                          setState(() => _portions = parsed < 0 ? 0 : parsed);
+                        },
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Больше',
+                      icon: const Icon(LucideIcons.plus, size: 18),
+                      onPressed: () => _setPortions(_portions + 1),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: TextField(
-                    controller: controllers.priceCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    style: fieldStyle,
-                    decoration: fieldDecoration.copyWith(labelText: 'Цена, BYN'),
-                    onChanged: (value) {
-                      dish.pricePerPortion = parseDecimal(value) ?? 0;
-                      onChanged();
-                    },
-                  ),
+              ),
+              if (widget.guestCount > 0) ...[
+                const SizedBox(height: 6),
+                ActionChip(
+                  label: Text('По числу гостей: ${widget.guestCount}'),
+                  onPressed: () => _setPortions(widget.guestCount.toDouble()),
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: Row(
-              children: [
-                Text(
-                  'Вес: ${AppFormats.kg(dish.totalWeightKg)}',
-                  style: AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: cardDecoration(),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Вес: ${AppFormats.kg(totalWeightKg)}',
+                        style: AppTheme.number(theme.textTheme.bodySmall!)
+                            .copyWith(fontSize: 12),
+                      ),
+                    ),
+                    Text(
+                      'Сумма: ${AppFormats.money(totalSum)}',
+                      style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                          .copyWith(fontSize: 13),
+                    ),
+                  ],
                 ),
-                const Spacer(),
-                Text(
-                  'Сумма: ${AppFormats.money(dish.total)}',
-                  style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                      .copyWith(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(kMinTouchTarget),
+                      ),
+                      child: const Text('Отмена'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: _portions > 0
+                          ? () => Navigator.of(context).pop(_portions)
+                          : null,
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(kMinTouchTarget),
+                      ),
+                      icon: const Icon(LucideIcons.plus, size: 16),
+                      label: const Text('Добавить'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Контекстное меню блюда (bottom-sheet): выбор количества порций,
+/// ручная правка выхода/цены и удаление блюда из сметы.
+class _DishMenuSheet extends StatefulWidget {
+  const _DishMenuSheet({
+    required this.dish,
+    required this.guestCount,
+    required this.onChanged,
+  });
+
+  final OrderDish dish;
+  final int guestCount;
+  final VoidCallback onChanged;
+
+  @override
+  State<_DishMenuSheet> createState() => _DishMenuSheetState();
+}
+
+class _DishMenuSheetState extends State<_DishMenuSheet> {
+  late final TextEditingController _yieldCtrl;
+  late final TextEditingController _portionsCtrl;
+  late final TextEditingController _priceCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final dish = widget.dish;
+    _yieldCtrl = TextEditingController(text: AppFormats.number(dish.yieldGrams));
+    _portionsCtrl = TextEditingController(text: AppFormats.number(dish.portions));
+    _priceCtrl = TextEditingController(text: AppFormats.number(dish.pricePerPortion, decimals: 2));
+  }
+
+  @override
+  void dispose() {
+    _yieldCtrl.dispose();
+    _portionsCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  void _setPortions(double value) {
+    final next = value < 0 ? 0.0 : value;
+    widget.dish.portions = next;
+    final text = AppFormats.number(next);
+    _portionsCtrl.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    setState(() {});
+    widget.onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dish = widget.dish;
+    final fieldStyle = AppTheme.number(theme.textTheme.bodyMedium!).copyWith(fontSize: 13);
+    const fieldDecoration = InputDecoration(
+      isDense: true,
+      filled: false,
+      constraints: BoxConstraints(minHeight: 0),
+      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    );
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      dish.dishName.isEmpty ? 'Без названия' : dish.dishName,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Закрыть',
+                    icon: const Icon(LucideIcons.x, size: 18),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text('Количество блюд (порций)', style: theme.textTheme.bodySmall),
+              const SizedBox(height: 6),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(kRadiusButton),
+                  border: Border.fromBorderSide(kCardBorderSide),
+                ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Меньше',
+                      icon: const Icon(LucideIcons.minus, size: 18),
+                      onPressed: dish.portions > 0
+                          ? () => _setPortions(dish.portions - 1)
+                          : null,
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _portionsCtrl,
+                        textAlign: TextAlign.center,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        style: AppTheme.number(theme.textTheme.titleMedium!),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          filled: false,
+                          constraints: BoxConstraints(minHeight: 0),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        onChanged: (value) {
+                          final parsed = parseDecimal(value) ?? 0;
+                          dish.portions = parsed < 0 ? 0 : parsed;
+                          setState(() {});
+                          widget.onChanged();
+                        },
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Больше',
+                      icon: const Icon(LucideIcons.plus, size: 18),
+                      onPressed: () => _setPortions(dish.portions + 1),
+                    ),
+                  ],
+                ),
+              ),
+              if (widget.guestCount > 0) ...[
+                const SizedBox(height: 6),
+                ActionChip(
+                  label: Text('По числу гостей: ${widget.guestCount}'),
+                  onPressed: () => _setPortions(widget.guestCount.toDouble()),
                 ),
               ],
-            ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _yieldCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      style: fieldStyle,
+                      decoration: fieldDecoration.copyWith(labelText: 'Выход, г'),
+                      onChanged: (value) {
+                        dish.yieldGrams = parseDecimal(value) ?? 0;
+                        setState(() {});
+                        widget.onChanged();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _priceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      style: fieldStyle,
+                      decoration: fieldDecoration.copyWith(labelText: 'Цена, BYN'),
+                      onChanged: (value) {
+                        dish.pricePerPortion = parseDecimal(value) ?? 0;
+                        setState(() {});
+                        widget.onChanged();
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: cardDecoration(),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Вес: ${AppFormats.kg(dish.totalWeightKg)}',
+                        style: AppTheme.number(theme.textTheme.bodySmall!)
+                            .copyWith(fontSize: 12),
+                      ),
+                    ),
+                    Text(
+                      'Сумма: ${AppFormats.money(dish.total)}',
+                      style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                          .copyWith(fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    side: const BorderSide(color: AppColors.danger),
+                    minimumSize: const Size.fromHeight(kMinTouchTarget),
+                  ),
+                  icon: const Icon(LucideIcons.trash2, size: 16),
+                  label: const Text('Убрать блюдо из меню'),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

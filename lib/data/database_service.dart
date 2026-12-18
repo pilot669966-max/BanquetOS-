@@ -5,6 +5,7 @@ import '../models/app_settings.dart';
 import '../models/banquet_order.dart';
 import '../models/product.dart';
 import '../models/recipe.dart';
+import 'reference_products.dart';
 
 /// Локальная офлайн-база данных на Hive (файловое хранилище).
 /// Модели хранятся как JSON-карты, ключ записи — id модели.
@@ -18,12 +19,14 @@ class DatabaseService extends ChangeNotifier {
   static const String recipesBox = 'recipes';
   static const String ordersBox = 'orders';
   static const String settingsBox = 'settings';
+  static const String ingredientAliasesBox = 'ingredient_aliases';
   static const String _settingsKey = 'app_settings';
 
   late final Box<Map> _products;
   late final Box<Map> _recipes;
   late final Box<Map> _orders;
   late final Box<Map> _settings;
+  late final Box<String> _ingredientAliases;
 
   bool _initialized = false;
   bool get isInitialized => _initialized;
@@ -41,7 +44,27 @@ class DatabaseService extends ChangeNotifier {
     _recipes = await Hive.openBox<Map>(recipesBox);
     _orders = await Hive.openBox<Map>(ordersBox);
     _settings = await Hive.openBox<Map>(settingsBox);
+    _ingredientAliases = await Hive.openBox<String>(ingredientAliasesBox);
+    await _seedReferenceProducts();
     _initialized = true;
+  }
+
+  /// Сид эталонного справочника продуктов: добавляет недостающие записи
+  /// (по id или каноническому названию), не дублируя уже имеющиеся.
+  Future<void> _seedReferenceProducts() async {
+    // Работает и при непустой базе: сверяем по id и каноническому названию,
+    // существующие записи пользователя не перезаписываем.
+    final existingNames = getProducts()
+        .map((p) => normalizeForMatch(p.name))
+        .toSet();
+    for (final product in ReferenceProducts.all()) {
+      final canonical = normalizeForMatch(product.name);
+      if (_products.containsKey(product.id) || existingNames.contains(canonical)) {
+        continue;
+      }
+      await _products.put(product.id, product.toJson());
+      existingNames.add(canonical);
+    }
   }
 
   // ---------- Продукты ----------
@@ -144,6 +167,30 @@ class DatabaseService extends ChangeNotifier {
       .trim()
       .replaceAll(RegExp(r'\s+'), ' ');
 
+  /// Шумовые эпитеты состояния, которые очищаются при сопоставлении
+  /// ингредиентов с каноническими названиями (сырые/вареные/свежие/…).
+  static const Set<String> _noiseEpithets = {
+    'сырой', 'сырая', 'сырое', 'сырые',
+    'вареный', 'вареная', 'вареное', 'вареные',
+    'варёный', 'варёная', 'варёное', 'варёные',
+    'свежий', 'свежая', 'свежее', 'свежие',
+    'просеянный', 'просеянная', 'просеянное', 'просеянные',
+    'охлажденный', 'охлажденная', 'охлажденное', 'охлажденные',
+    'охлаждённый', 'охлаждённая', 'охлаждённое', 'охлаждённые',
+    'крупный', 'крупная', 'крупное', 'крупные',
+    'очищенный', 'очищенная', 'очищенное', 'очищенные',
+  };
+
+  /// Нормализация для сопоставления ингредиентов: регистр, ё/е, пробелы,
+  /// снятие скобочных уточнений «(охлажд.)» и шумовых эпитетов состояния.
+  static String normalizeForMatch(String name) {
+    var text = name.toLowerCase().replaceAll('ё', 'е').trim();
+    text = text.replaceAll(RegExp(r'\([^)]*\)'), ' ');
+    text = text.replaceAll(RegExp(r'\s+'), ' ');
+    final words = text.split(' ').where((w) => !_noiseEpithets.contains(w));
+    return words.join(' ').trim();
+  }
+
   /// Поиск продукта по названию (точное совпадение после нормализации).
   Product? findProductByName(String name) {
     final normalized = normalizeName(name);
@@ -153,6 +200,29 @@ class DatabaseService extends ChangeNotifier {
       if (normalizeName(product.name) == normalized) return product;
     }
     return null;
+  }
+
+  /// Поиск продукта по каноническому названию ингредиента:
+  /// с очисткой шумовых эпитетов и скобочных уточнений.
+  Product? findProductByCanonicalName(String name) {
+    final normalized = normalizeForMatch(name);
+    if (normalized.isEmpty) return null;
+    for (final raw in _products.values) {
+      final product = Product.fromJson(Map<String, dynamic>.from(raw));
+      if (normalizeForMatch(product.name) == normalized) return product;
+    }
+    return null;
+  }
+
+  // ---------- Алиасы ингредиентов ----------
+
+  /// Глобальный кэш однозначных синонимов: `normalized_raw_name -> product_id`.
+  /// Омонимы сюда НЕ записываются (их привязка живёт только в рецепте).
+  String? getIngredientAlias(String normalizedRawName) =>
+      _ingredientAliases.get(normalizedRawName);
+
+  Future<void> saveIngredientAlias(String normalizedRawName, String productId) async {
+    await _ingredientAliases.put(normalizedRawName, productId);
   }
 
   /// Слияние данных из облака/резервной копии: запись применяется,

@@ -104,6 +104,7 @@ class AppTheme {
         style: TextStyle(
           color: text,
           fontSize: 12,
+          height: 1.2,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -111,29 +112,65 @@ class AppTheme {
   }
 
   static ThemeData get light {
+    // Единая типографическая шкала: без кеглей меньше 12sp,
+    // чтобы текст читался на кухне при ярком свете.
     const textTheme = TextTheme(
       headlineSmall: TextStyle(
         fontSize: 24,
+        height: 1.25,
         fontWeight: FontWeight.w700,
         color: AppColors.textPrimary,
       ),
       titleLarge: TextStyle(
         fontSize: 20,
+        height: 1.25,
         fontWeight: FontWeight.w700,
         color: AppColors.textPrimary,
       ),
       titleMedium: TextStyle(
         fontSize: 16,
+        height: 1.3,
         fontWeight: FontWeight.w600,
         color: AppColors.textPrimary,
       ),
-      bodyLarge: TextStyle(fontSize: 16, color: AppColors.textPrimary),
-      bodyMedium: TextStyle(fontSize: 14, color: AppColors.textPrimary),
-      bodySmall: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+      titleSmall: TextStyle(
+        fontSize: 14,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+        color: AppColors.textPrimary,
+      ),
+      bodyLarge: TextStyle(
+        fontSize: 16,
+        height: 1.4,
+        color: AppColors.textPrimary,
+      ),
+      bodyMedium: TextStyle(
+        fontSize: 14,
+        height: 1.4,
+        color: AppColors.textPrimary,
+      ),
+      bodySmall: TextStyle(
+        fontSize: 13,
+        height: 1.35,
+        color: AppColors.textSecondary,
+      ),
       labelLarge: TextStyle(
         fontSize: 15,
+        height: 1.2,
         fontWeight: FontWeight.w600,
         color: AppColors.card,
+      ),
+      labelMedium: TextStyle(
+        fontSize: 13,
+        height: 1.2,
+        fontWeight: FontWeight.w500,
+        color: AppColors.textPrimary,
+      ),
+      labelSmall: TextStyle(
+        fontSize: 12,
+        height: 1.2,
+        fontWeight: FontWeight.w500,
+        color: AppColors.textSecondary,
       ),
     );
 
@@ -157,6 +194,11 @@ class AppTheme {
       shadowColor: const Color(0x00000000),
       dividerColor: AppColors.cardBorder,
       iconTheme: const IconThemeData(color: AppColors.textSecondary, size: 20),
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: AppColors.accent,
+        selectionColor: Color(0x33059669),
+        selectionHandleColor: AppColors.accent,
+      ),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.background,
         foregroundColor: AppColors.textPrimary,
@@ -185,9 +227,30 @@ class AppTheme {
         backgroundColor: AppColors.card,
         elevation: 0,
         surfaceTintColor: const Color(0x00000000),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        titleTextStyle: const TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textPrimary,
+        ),
+        contentTextStyle: const TextStyle(
+          fontSize: 14,
+          height: 1.4,
+          color: AppColors.textPrimary,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusCard),
           side: kCardBorderSide,
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: AppColors.card,
+        modalBackgroundColor: AppColors.card,
+        elevation: 0,
+        modalElevation: 0,
+        surfaceTintColor: Color(0x00000000),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(kRadiusCard)),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -290,14 +353,25 @@ class AppTheme {
         selectedItemColor: AppColors.accent,
         unselectedItemColor: AppColors.textSecondary,
         type: BottomNavigationBarType.fixed,
-        selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-        unselectedLabelStyle: TextStyle(fontSize: 12),
+        selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
         elevation: 0,
       ),
       chipTheme: ChipThemeData(
         backgroundColor: AppColors.background,
+        selectedColor: AppColors.accent,
         side: kCardBorderSide,
-        labelStyle: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
+        labelStyle: const TextStyle(
+          color: AppColors.textPrimary,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+        secondaryLabelStyle: const TextStyle(
+          color: AppColors.card,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusBadge),
@@ -305,9 +379,14 @@ class AppTheme {
       ),
       snackBarTheme: const SnackBarThemeData(
         backgroundColor: AppColors.textPrimary,
-        contentTextStyle: TextStyle(color: AppColors.card),
+        contentTextStyle: TextStyle(
+          color: AppColors.card,
+          fontSize: 14,
+          height: 1.3,
+        ),
         behavior: SnackBarBehavior.floating,
         elevation: 0,
+        insetPadding: EdgeInsets.fromLTRB(12, 0, 12, 12),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(kRadiusButton)),
         ),

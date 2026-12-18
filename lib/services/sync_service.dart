@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../data/database_service.dart';
+import 'http_retry.dart';
 import 'keys_service.dart';
 
 /// Результат операции синхронизации для показа в UI.
@@ -88,17 +89,20 @@ class SyncService extends ChangeNotifier {
       final payload = DatabaseService.instance.exportAll();
       final now = DateTime.now().toUtc();
       payload['syncedAt'] = now.toIso8601String();
-      final response = await http
-          .post(
-            Uri.parse('${keys.supabaseUrl}/rest/v1/$_table?on_conflict=id'),
-            headers: _headers(keys.supabaseKey!, prefer: 'resolution=merge-duplicates,return=minimal'),
-            body: jsonEncode({
-              'id': keys.kitchenCode,
-              'payload': payload,
-              'updated_at': now.toIso8601String(),
-            }),
-          )
-          .timeout(_timeout);
+      final response = await HttpRetry.send(
+        () => http
+            .post(
+              Uri.parse('${keys.supabaseUrl}/rest/v1/$_table?on_conflict=id'),
+              headers: _headers(keys.supabaseKey!, prefer: 'resolution=merge-duplicates,return=minimal'),
+              body: jsonEncode({
+                'id': keys.kitchenCode,
+                'payload': payload,
+                'updated_at': now.toIso8601String(),
+              }),
+            )
+            .timeout(_timeout),
+        label: 'Supabase upload',
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _fail(_httpError(response));
       }
@@ -119,12 +123,15 @@ class SyncService extends ChangeNotifier {
     try {
       final keys = KeysService.instance;
       final code = Uri.encodeComponent(keys.kitchenCode);
-      final response = await http
-          .get(
-            Uri.parse('${keys.supabaseUrl}/rest/v1/$_table?id=eq.$code&select=payload,updated_at'),
-            headers: _headers(keys.supabaseKey!),
-          )
-          .timeout(_timeout);
+      final response = await HttpRetry.send(
+        () => http
+            .get(
+              Uri.parse('${keys.supabaseUrl}/rest/v1/$_table?id=eq.$code&select=payload,updated_at'),
+              headers: _headers(keys.supabaseKey!),
+            )
+            .timeout(_timeout),
+        label: 'Supabase download',
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _fail(_httpError(response));
       }

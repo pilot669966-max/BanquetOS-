@@ -7,9 +7,11 @@ import '../../models/product.dart';
 import '../../models/recipe.dart';
 import '../../models/scan_results.dart';
 import '../../services/gemini_service.dart';
+import '../../services/ingredient_mapper.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
 import '../../utils/image_pick.dart';
+import '../../widgets/product_picker.dart';
 import '../../widgets/scan_loading.dart';
 
 /// Сканер рецептов (Этап 5): фото/скриншот рецепта -> Gemini ->
@@ -52,10 +54,38 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       if (!mounted) return;
       _fillFrom(scanned);
       setState(() => _loading = false);
+      await _applyNormalization(scanned);
     } on GeminiException catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  /// Нормализация распознанных ингредиентов через воркер и маппинг на базу.
+  /// При сбое сети/воркера молча остаются сырые названия (fallback).
+  Future<void> _applyNormalization(ScannedRecipe scanned) async {
+    if (scanned.ingredients.isEmpty) return;
+    try {
+      final inputs = scanned.ingredients
+          .map((i) => NormalizationInput(rawName: i.name, amount: i.nettoGrams, unit: 'г'))
+          .toList();
+      final result = await GeminiService.instance
+          .normalizeIngredients(inputs, steps: scanned.description);
+      if (!mounted) return;
+      final mapper = IngredientMapper.instance;
+      for (var i = 0; i < result.ingredients.length && i < _ingredients.length; i++) {
+        final norm = result.ingredients[i];
+        final mapping = await mapper.map(norm);
+        final draft = _ingredients[i];
+        draft.rawName = norm.rawName;
+        draft.mappedProduct = mapping.product;
+        draft.needsClarification = mapping.needsClarification;
+        draft.candidates = norm.candidates;
+      }
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Нормализация недоступна — оставляем сырые названия.
     }
   }
 
@@ -96,12 +126,17 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     setState(() {});
   }
 
+  /// Продукт для ингредиента: нормализованный маппинг или поиск по названию.
+  Product? _resolvedProduct(_IngredientDraft draft) {
+    if (draft.mappedProduct != null) return draft.mappedProduct;
+    return DatabaseService.instance.findProductByName(draft.nameCtrl.text);
+  }
+
   /// Себестоимость 1 порции по текущим (возможно, отредактированным) данным.
   double get _cost {
-    final db = DatabaseService.instance;
     var cost = 0.0;
     for (final draft in _ingredients) {
-      final product = db.findProductByName(draft.nameCtrl.text);
+      final product = _resolvedProduct(draft);
       final grams = parseDecimal(draft.gramsCtrl.text) ?? 0;
       if (product != null && grams > 0) {
         cost += product.pricePerKgNetto * grams / 1000;
@@ -135,7 +170,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       var created = 0;
       for (final draft in valid) {
         final ingredientName = draft.nameCtrl.text.trim();
-        var product = db.findProductByName(ingredientName);
+        var product = _resolvedProduct(draft);
         if (product == null) {
           // Правило SPEC: новый продукт создается со статусом «Не указана цена».
           product = Product(id: newId(), name: ingredientName, price: 0);
@@ -146,6 +181,9 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
           productId: product.id,
           productName: product.name,
           nettoGrams: parseDecimal(draft.gramsCtrl.text) ?? 0,
+          rawName: draft.rawName ?? ingredientName,
+          needsClarification: draft.needsClarification,
+          candidates: draft.candidates,
         ));
       }
 
@@ -182,7 +220,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     final theme = Theme.of(context);
     final scanned = _nameCtrl.text.isNotEmpty || _ingredients.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(title: const Text('Добавить рецепт сканером')),
+      appBar: AppBar(title: const Text('Сканер рецепта')),
       body: _loading
           ? const ScanLoading(text: 'Распознавание рецепта…')
           : scanned
@@ -344,10 +382,35 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     );
   }
 
+  /// BottomSheet уточнения неоднозначного ингредиента: быстрый выбор из
+  /// кандидатов (отфильтрованных по базе) или поиск по всему справочнику.
+  Future<void> _pickClarification(int index) async {
+    final draft = _ingredients[index];
+    final product = await showProductPicker(context, quickNames: draft.candidates);
+    if (product == null || !mounted) return;
+    setState(() {
+      draft.mappedProduct = product;
+      draft.needsClarification = false;
+      draft.nameCtrl.text = product.name;
+    });
+  }
+
   Widget _buildIngredientRow(ThemeData theme, int index) {
     final draft = _ingredients[index];
-    final match = DatabaseService.instance.findProductByName(draft.nameCtrl.text);
+    final product = _resolvedProduct(draft);
     final small = theme.textTheme.bodySmall!;
+    final String status;
+    final Color statusColor;
+    if (draft.needsClarification) {
+      status = 'Требует уточнения';
+      statusColor = AppColors.accentWarm;
+    } else if (product != null) {
+      status = 'В базе: ${product.name}';
+      statusColor = AppColors.accent;
+    } else {
+      status = 'Новый продукт (без цены)';
+      statusColor = AppColors.accentWarm;
+    }
     return Container(
       decoration: cardDecoration(),
       padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
@@ -370,16 +433,27 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
                   onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  match == null
-                      ? 'Будет создан в базе (без цены)'
-                      : 'В базе: ${match.name}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: small.copyWith(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: match == null ? AppColors.accentWarm : AppColors.accent,
+                InkWell(
+                  onTap: draft.needsClarification ? () => _pickClarification(index) : null,
+                  borderRadius: BorderRadius.circular(kRadiusBadge),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (draft.needsClarification) ...[
+                        const Icon(LucideIcons.helpCircle, size: 14, color: AppColors.accentWarm),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        status,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: small.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: statusColor,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -419,6 +493,18 @@ class _IngredientDraft {
 
   final TextEditingController nameCtrl;
   final TextEditingController gramsCtrl;
+
+  /// Исходное название до нормализации.
+  String? rawName;
+
+  /// Сопоставленный продукт (null — не определён или требуется уточнение).
+  Product? mappedProduct;
+
+  /// Требует уточнения (омоним или не найден в справочнике).
+  bool needsClarification = false;
+
+  /// Канонические варианты для быстрого уточнения.
+  List<String> candidates = const [];
 
   void dispose() {
     nameCtrl.dispose();

@@ -230,7 +230,7 @@ class _ProductRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(kRadiusCard),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -254,7 +254,7 @@ class _ProductRow extends StatelessWidget {
                       'Отход ${AppFormats.percent(product.wastePercent)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 11.5),
+                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 12.5),
                     ),
                     const SizedBox(height: 1),
                     Text(
@@ -264,14 +264,14 @@ class _ProductRow extends StatelessWidget {
                       'У ${AppFormats.number(product.carbs, decimals: 1)} на 100 г',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 11.5),
+                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 12.5),
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
               SizedBox(
-                width: 112,
+                width: 120,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -285,7 +285,7 @@ class _ProductRow extends StatelessWidget {
                         child: const Text(
                           'Не указана цена',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: AppColors.badgeContractText,
                           ),
@@ -308,7 +308,7 @@ class _ProductRow extends StatelessWidget {
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: small.copyWith(fontSize: 11),
+                      style: small.copyWith(fontSize: 12),
                     ),
                     const SizedBox(height: 1),
                     Text(
@@ -316,7 +316,7 @@ class _ProductRow extends StatelessWidget {
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: true).copyWith(fontSize: 11),
+                      style: AppTheme.number(small, bold: true).copyWith(fontSize: 12),
                     ),
                   ],
                 ),

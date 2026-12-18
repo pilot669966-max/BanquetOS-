@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models/scan_results.dart';
+import 'http_retry.dart';
 import 'keys_service.dart';
 
 /// Ошибка ИИ-распознавания с сообщением для пользователя.
@@ -23,11 +24,83 @@ class GeminiService {
 
   static final GeminiService instance = GeminiService._();
 
-  static const _model = 'gemini-2.5-flash';
-  static const _baseUrl =
-      'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent';
+  static const _proxyBase = 'https://gemini-proxy.pilot669966.workers.dev/v1beta/models';
+  /// База эндпоинта LLM-нормализации ингредиентов на Cloudflare Worker.
+  /// Воркер сам выполняет нормализацию (system prompt + Structured Outputs)
+  /// и возвращает строгий JSON по контракту NormalizationResult.
+  static const _normalizeBase = 'https://gemini-proxy.pilot669966.workers.dev/v1beta';
+  static const _fallbackModels = ['gemini-3.5-flash-lite'];
   static const _timeout = Duration(seconds: 120);
+  static const _modelsTimeout = Duration(seconds: 20);
   static const _maxInlineBytes = 15 * 1024 * 1024;
+
+  /// Закэшированный упорядоченный список подходящих flash-моделей
+  /// (без префикса `models/`). Первая — приоритетная.
+  static List<String>? _cachedModels;
+
+  /// Получает список моделей с поддержкой generateContent и `flash` в названии.
+  /// Исключает pro/ultra/exp/preview, служебные и устаревшие модели 2.0/2.5;
+  /// в приоритете `gemini-3.5-flash-lite`, затем актуальные flash-модели
+  /// линеек gemini-3 / gemini-4 (новее — раньше).
+  Future<List<String>> _resolveModels(String key) async {
+    if (_cachedModels != null) return _cachedModels!;
+
+    const excluded = [
+      'tts', 'image', 'audio', 'embedding', 'pro', 'ultra', 'exp', 'preview',
+      '2.0', '2.5',
+    ];
+    final found = <String>[];
+    try {
+      final uri = Uri.parse('$_proxyBase?key=$key');
+      final response = await HttpRetry.send(
+        () => http.get(uri).timeout(_modelsTimeout),
+        label: 'Gemini models',
+      );
+      if (response.statusCode == 200) {
+        final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        final models = body['models'] as List<dynamic>? ?? [];
+        for (final item in models) {
+          if (item is! Map<String, dynamic>) continue;
+          final rawName = item['name'] as String? ?? '';
+          final shortName = rawName.startsWith('models/') ? rawName.substring(7) : rawName;
+          final lower = shortName.toLowerCase();
+          final methods = item['supportedGenerationMethods'] as List<dynamic>? ?? [];
+          final canGenerate = methods.any((m) => m.toString() == 'generateContent');
+          if (!canGenerate) continue;
+          if (!lower.contains('flash')) continue;
+          if (excluded.any(lower.contains)) continue;
+          if (!found.contains(shortName)) found.add(shortName);
+        }
+      }
+    } catch (_) {
+      // Список моделей не получен — используем fallback.
+    }
+
+    // Приоритет: gemini-3.5-flash-lite, затем актуальные flash-модели
+    // линеек gemini-3 / gemini-4, затем остальные (новее — раньше).
+    final ordered = <String>[];
+    for (final preferred in _fallbackModels) {
+      if (found.contains(preferred)) ordered.add(preferred);
+    }
+    bool isActualFlash(String m) {
+      final lower = m.toLowerCase();
+      return (lower.startsWith('gemini-3') || lower.startsWith('gemini-4')) &&
+          lower.contains('flash');
+    }
+    final actual = found
+        .where((m) => !ordered.contains(m) && isActualFlash(m))
+        .toList()
+      ..sort((a, b) => b.compareTo(a));
+    ordered.addAll(actual);
+    final rest = found.where((m) => !ordered.contains(m)).toList()
+      ..sort((a, b) => b.compareTo(a));
+    ordered.addAll(rest);
+    for (final fallback in _fallbackModels) {
+      if (!ordered.contains(fallback)) ordered.add(fallback);
+    }
+    _cachedModels = ordered;
+    return ordered;
+  }
 
   // ---------- Публичные методы распознавания ----------
 
@@ -88,6 +161,8 @@ class GeminiService {
           '$_kbjuJsonRule Если данных на фото нет — верни нули.',
         ),
       ],
+      retryReason: _kbjuRetryReason,
+      label: 'КБЖУ этикетка',
     );
     return KbjuResult.fromJson(_decodeJson(text));
   }
@@ -103,6 +178,8 @@ class GeminiService {
           '$_kbjuJsonRule Если продукт неизвестен — верни нули.',
         ),
       ],
+      retryReason: _kbjuRetryReason,
+      label: 'КБЖУ поиск',
     );
     return KbjuResult.fromJson(_decodeJson(text));
   }
@@ -128,6 +205,56 @@ class GeminiService {
       ],
     );
     return ScannedRecipe.fromJson(_decodeJson(text));
+  }
+
+  /// Нормализация списка ингредиентов через Cloudflare Worker (LLM-нормализатор).
+  /// [steps] — текст шагов рецепта для контекста при определении типа жира/муки.
+  ///
+  /// Контракт запроса:
+  ///   POST {base}/normalize-ingredients
+  ///   {"ingredients":[{"raw_name":"яичко","amount":50,"unit":"г"}],"steps":"…"}
+  /// Контракт ответа — JSON с полем `ingredients` (см. NormalizationResult):
+  ///   {"ingredients":[{"raw_name","canonical_name","amount","unit",
+  ///                     "is_homonym","needs_clarification","candidates":[]}]}
+  Future<NormalizationResult> normalizeIngredients(
+    List<NormalizationInput> ingredients, {
+    String? steps,
+  }) async {
+    if (ingredients.isEmpty) return const NormalizationResult();
+
+    final payload = jsonEncode({
+      'ingredients': ingredients.map((e) => e.toJson()).toList(),
+      if (steps != null && steps.trim().isNotEmpty) 'steps': steps.trim(),
+    });
+
+    http.Response response;
+    try {
+      response = await HttpRetry.send(
+        () => http
+            .post(
+              Uri.parse('$_normalizeBase/normalize-ingredients'),
+              headers: {'Content-Type': 'application/json'},
+              body: payload,
+            )
+            .timeout(_timeout),
+        label: 'Нормализация ингредиентов',
+      );
+    } on SocketException {
+      throw GeminiException('Нет подключения к интернету.');
+    } catch (_) {
+      throw GeminiException(
+        'Не удалось связаться с сервисом нормализации (таймаут или сеть).',
+      );
+    }
+    if (response.statusCode != 200) {
+      throw GeminiException(_httpError(response));
+    }
+    try {
+      final text = utf8.decode(response.bodyBytes);
+      return NormalizationResult.fromJson(_decodeJson(text));
+    } catch (_) {
+      throw GeminiException('Не удалось разобрать ответ нормализатора.');
+    }
   }
 
   // ---------- Внутренняя кухня ----------
@@ -178,8 +305,57 @@ class GeminiService {
     }
   }
 
+  /// Причина повтора для ответа 200: пустой ответ Gemini либо текст,
+  /// который не парсится в JSON с полной структурой КБЖУ (например, обрезан).
+  String? _kbjuRetryReason(http.Response response) {
+    if (response.statusCode != 200) return null;
+    try {
+      final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final candidates = body['candidates'] as List<dynamic>?;
+      if (candidates == null || candidates.isEmpty) {
+        return 'сбой парсинга: Gemini не вернул результат';
+      }
+      final content =
+          (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
+      final respParts = (content?['parts'] as List<dynamic>?) ?? [];
+      final text = respParts
+          .map((p) => (p as Map<String, dynamic>)['text'] as String? ?? '')
+          .join();
+      if (text.trim().isEmpty) {
+        return 'сбой парсинга: пустой ответ Gemini';
+      }
+      final Map<String, dynamic> json;
+      try {
+        json = _decodeJson(text);
+      } catch (e) {
+        return 'сбой парсинга JSON КБЖУ: $e';
+      }
+      for (final key in const ['kcal', 'protein', 'fat', 'carbs']) {
+        if (!json.containsKey(key) || !_isKbjuNumber(json[key])) {
+          return 'сбой парсинга JSON КБЖУ: нет корректного поля "$key"';
+        }
+      }
+      return null;
+    } catch (e) {
+      return 'сбой парсинга ответа Gemini (возможно, обрезан): $e';
+    }
+  }
+
+  static bool _isKbjuNumber(dynamic value) {
+    if (value is num) return value.isFinite;
+    if (value is String) {
+      final parsed = double.tryParse(value.trim().replaceAll(',', '.'));
+      return parsed != null && parsed.isFinite;
+    }
+    return false;
+  }
+
   /// Мультимодальный запрос generateContent, возвращает текст ответа.
-  Future<String> _ask({required List<Map<String, dynamic>> parts}) async {
+  Future<String> _ask({
+    required List<Map<String, dynamic>> parts,
+    String? Function(http.Response response)? retryReason,
+    String? label,
+  }) async {
     final key = KeysService.instance.geminiKey;
     if (key == null) {
       throw GeminiException(
@@ -188,37 +364,70 @@ class GeminiService {
       );
     }
 
-    final http.Response response;
-    try {
-      response = await http
-          .post(
-            Uri.parse(_baseUrl),
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': key,
-            },
-            body: jsonEncode({
-              'contents': [
-                {'role': 'user', 'parts': parts},
-              ],
-              'generationConfig': {
-                'temperature': 0.1,
-                'responseMimeType': 'application/json',
-              },
-            }),
-          )
-          .timeout(_timeout);
-    } on SocketException {
-      throw GeminiException('Нет подключения к интернету.');
-    } catch (_) {
-      throw GeminiException('Не удалось связаться с Gemini API (таймаут или сеть).');
+    final models = await _resolveModels(key);
+    final payload = jsonEncode({
+      'contents': [
+        {'role': 'user', 'parts': parts},
+      ],
+      'generationConfig': {
+        'temperature': 0.1,
+        'responseMimeType': 'application/json',
+      },
+    });
+
+    http.Response? response;
+    for (final model in models) {
+      final http.Response current;
+      try {
+        current = await HttpRetry.send(
+          () => http
+              .post(
+                Uri.parse('$_proxyBase/$model:generateContent'),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': key,
+                },
+                body: payload,
+              )
+              .timeout(_timeout),
+          label: label == null ? 'Gemini $model' : '$label / $model',
+          retryReason: retryReason,
+        );
+      } on SocketException {
+        throw GeminiException('Нет подключения к интернету.');
+      } catch (_) {
+        throw GeminiException('Не удалось связаться с Gemini API (таймаут или сеть).');
+      }
+
+      // 402/429 — нет квоты: пробуем следующую подходящую flash-модель.
+      if (current.statusCode == 402 || current.statusCode == 429) {
+        response = current;
+        continue;
+      }
+      if (current.statusCode != 200) {
+        throw GeminiException(_httpError(current));
+      }
+      // Запоминаем удачную модель как приоритетную для следующих запросов.
+      if (models.isNotEmpty && models.first != model) {
+        _cachedModels = [model, ...models.where((m) => m != model)];
+      }
+      response = current;
+      break;
     }
 
+    if (response == null) {
+      throw GeminiException('Нет доступных моделей Gemini.');
+    }
     if (response.statusCode != 200) {
       throw GeminiException(_httpError(response));
     }
 
-    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    final Map<String, dynamic> body;
+    try {
+      body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
     final candidates = body['candidates'] as List<dynamic>?;
     if (candidates == null || candidates.isEmpty) {
       final reason = (body['promptFeedback'] as Map<String, dynamic>?)?['blockReason'];
@@ -241,18 +450,23 @@ class GeminiService {
       final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       detail = ((body['error'] as Map<String, dynamic>?)?['message'] as String?) ?? '';
     } catch (_) {}
+    final raw = utf8.decode(response.bodyBytes, allowMalformed: true).trim();
+    if (detail.isEmpty) detail = raw.replaceAll(RegExp(r'\s+'), ' ');
+    if (detail.length > 200) detail = '${detail.substring(0, 200)}…';
+    final reason = '(HTTP ${response.statusCode}${detail.isEmpty ? '' : ': $detail'})';
     switch (response.statusCode) {
       case 400:
-        return 'Ошибка запроса к Gemini: $detail';
+        return 'Ошибка запроса к Gemini $reason';
       case 401:
       case 403:
-        return 'Ключ Gemini отклонен (проверьте ключ в .env или настройках). $detail';
+        return 'Ключ Gemini отклонен (проверьте ключ в .env или настройках) $reason';
+      case 402:
       case 429:
-        return 'Превышен лимит запросов Gemini. Повторите позже.';
+        return 'Превышен лимит запросов Gemini (нет квоты). Повторите позже $reason';
       case 404:
-        return 'Модель Gemini недоступна для этого ключа. $detail';
+        return 'Модель Gemini недоступна для этого ключа $reason';
       default:
-        return 'Gemini API вернул ошибку ${response.statusCode}. $detail';
+        return 'Gemini API вернул ошибку $reason';
     }
   }
 

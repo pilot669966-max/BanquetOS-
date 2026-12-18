@@ -21,6 +21,9 @@ class RecipeIngredient {
     required this.productId,
     required this.productName,
     this.nettoGrams = 0,
+    this.rawName,
+    this.needsClarification = false,
+    this.candidates = const [],
   });
 
   final String productId;
@@ -31,16 +34,33 @@ class RecipeIngredient {
   /// Вес нетто (г) на 1 порцию блюда.
   double nettoGrams;
 
+  /// Исходное название до нормализации (для повторного сопоставления).
+  final String? rawName;
+
+  /// Требует уточнения (омоним или продукт не найден в справочнике).
+  final bool needsClarification;
+
+  /// Канонические варианты для быстрого уточнения.
+  final List<String> candidates;
+
   Map<String, dynamic> toJson() => {
         'productId': productId,
         'productName': productName,
         'nettoGrams': nettoGrams,
+        if (rawName != null) 'rawName': rawName,
+        'needsClarification': needsClarification,
+        'candidates': candidates,
       };
 
   factory RecipeIngredient.fromJson(Map<String, dynamic> json) => RecipeIngredient(
         productId: json['productId'] as String,
         productName: (json['productName'] as String?) ?? '',
         nettoGrams: (json['nettoGrams'] as num?)?.toDouble() ?? 0,
+        rawName: json['rawName'] as String?,
+        needsClarification: json['needsClarification'] == true,
+        candidates: (json['candidates'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toList(),
       );
 }
 

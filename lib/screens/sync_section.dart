@@ -204,7 +204,7 @@ class _SyncSectionState extends State<SyncSection> {
         content: SingleChildScrollView(
           child: SelectableText(
             SyncService.createTableSql,
-            style: const TextStyle(fontSize: 12.5, fontFeatures: AppTheme.tabularFigures),
+            style: const TextStyle(fontSize: 13, fontFeatures: AppTheme.tabularFigures),
           ),
         ),
         actions: [
@@ -234,25 +234,21 @@ class _SyncSectionState extends State<SyncSection> {
             : (keys.geminiKeyIsCustom ? 'пользовательский' : 'из .env');
         return Container(
           decoration: cardDecoration(),
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 'Синхронизация и ключи',
-                style: small.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                  fontSize: 13,
-                ),
+                style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w700),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               TextField(
                 controller: _codeCtrl,
                 decoration: InputDecoration(
                   labelText: 'Общий код кухни',
                   helperText: 'Одинаковый код на всех устройствах (id строки в облаке)',
-                  helperStyle: small.copyWith(fontSize: 10.5),
+                  helperStyle: small.copyWith(fontSize: 12),
                   suffixIcon: IconButton(
                     tooltip: 'Сохранить код',
                     icon: const Icon(LucideIcons.check, size: 18),
@@ -267,7 +263,7 @@ class _SyncSectionState extends State<SyncSection> {
                 title: Text('Автосинхронизация', style: theme.textTheme.bodyMedium),
                 subtitle: Text(
                   'Загружать изменения в облако через 8 с после правок',
-                  style: small.copyWith(fontSize: 11),
+                  style: small.copyWith(fontSize: 12),
                 ),
                 value: _autoSync,
                 onChanged: _toggleAutoSync,
@@ -278,11 +274,11 @@ class _SyncSectionState extends State<SyncSection> {
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 6),
-                        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                       onPressed: sync.busy ? null : () => _runSync(SyncService.instance.upload),
                       icon: const Icon(LucideIcons.uploadCloud, size: 15),
-                      label: const Text('Загрузить в облако'),
+                      label: const Text('В облако'),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -290,11 +286,11 @@ class _SyncSectionState extends State<SyncSection> {
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 6),
-                        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                       onPressed: sync.busy ? null : () => _runSync(SyncService.instance.download),
                       icon: const Icon(LucideIcons.downloadCloud, size: 15),
-                      label: const Text('Скачать из облака'),
+                      label: const Text('Из облака'),
                     ),
                   ),
                 ],
@@ -309,7 +305,7 @@ class _SyncSectionState extends State<SyncSection> {
                       child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accent),
                     ),
                     const SizedBox(width: 6),
-                    Text('Синхронизация…', style: small.copyWith(fontSize: 11.5)),
+                    Text('Синхронизация…', style: small.copyWith(fontSize: 12.5)),
                   ] else
                     Expanded(
                       child: Text(
@@ -318,7 +314,7 @@ class _SyncSectionState extends State<SyncSection> {
                             : 'Последнее обновление: '
                                 '${AppFormats.date(lastSync)} '
                                 '${DateFormat('HH:mm').format(lastSync)}',
-                        style: AppTheme.number(small).copyWith(fontSize: 11.5),
+                        style: AppTheme.number(small).copyWith(fontSize: 12.5),
                       ),
                     ),
                   TextButton(
@@ -328,7 +324,7 @@ class _SyncSectionState extends State<SyncSection> {
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                     ),
                     onPressed: _showSql,
-                    child: const Text('SQL таблицы', style: TextStyle(fontSize: 11.5)),
+                    child: const Text('SQL таблицы', style: TextStyle(fontSize: 12.5)),
                   ),
                 ],
               ),
@@ -336,7 +332,7 @@ class _SyncSectionState extends State<SyncSection> {
                 const SizedBox(height: 4),
                 Text(
                   sync.lastError!,
-                  style: small.copyWith(fontSize: 11, color: AppColors.danger),
+                  style: small.copyWith(fontSize: 12, color: AppColors.danger),
                 ),
               ],
               const Divider(height: 16),
@@ -345,7 +341,7 @@ class _SyncSectionState extends State<SyncSection> {
                   Expanded(
                     child: Text(
                       'Ключ Gemini: $keyStatus',
-                      style: small.copyWith(fontSize: 11.5),
+                      style: small.copyWith(fontSize: 12.5),
                     ),
                   ),
                   TextButton(
@@ -366,7 +362,7 @@ class _SyncSectionState extends State<SyncSection> {
                     child: TextButton.icon(
                       onPressed: _exportJson,
                       icon: const Icon(LucideIcons.download, size: 15),
-                      label: const Text('Экспорт JSON', style: TextStyle(fontSize: 12.5)),
+                      label: const Text('Экспорт JSON', style: TextStyle(fontSize: 13)),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -374,7 +370,7 @@ class _SyncSectionState extends State<SyncSection> {
                     child: TextButton.icon(
                       onPressed: _importJson,
                       icon: const Icon(LucideIcons.upload, size: 15),
-                      label: const Text('Импорт JSON', style: TextStyle(fontSize: 12.5)),
+                      label: const Text('Импорт JSON', style: TextStyle(fontSize: 13)),
                     ),
                   ),
                 ],

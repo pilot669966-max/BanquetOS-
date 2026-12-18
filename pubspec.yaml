@@ -54,6 +54,11 @@ dependencies:
   spreadsheet_decoder: ^2.3.0
   flutter_dotenv: ^6.0.2
 
+dependency_overrides:
+  # Локальная копия патченного пакета (совместимость с Flutter 3.50+).
+  lucide_icons:
+    path: packages/lucide_icons
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

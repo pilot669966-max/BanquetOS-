@@ -196,7 +196,7 @@ class _CategoryChip extends StatelessWidget {
       showCheckmark: false,
       selectedColor: AppColors.accent,
       labelStyle: TextStyle(
-        fontSize: 12.5,
+        fontSize: 13,
         fontWeight: FontWeight.w600,
         color: selected ? AppColors.card : AppColors.textPrimary,
       ),
@@ -282,7 +282,7 @@ class _RecipeRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(kRadiusCard),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -312,7 +312,7 @@ class _RecipeRow extends StatelessWidget {
                           child: Text(
                             recipe.category.label,
                             style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: AppColors.textSecondary,
                             ),
@@ -325,7 +325,7 @@ class _RecipeRow extends StatelessWidget {
                             '${recipe.ingredients.length} ингр.',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppTheme.number(small).copyWith(fontSize: 11.5),
+                            style: AppTheme.number(small).copyWith(fontSize: 12.5),
                           ),
                         ),
                       ],
@@ -335,7 +335,7 @@ class _RecipeRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               SizedBox(
-                width: 112,
+                width: 120,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -355,7 +355,7 @@ class _RecipeRow extends StatelessWidget {
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small).copyWith(fontSize: 11),
+                      style: AppTheme.number(small).copyWith(fontSize: 12),
                     ),
                   ],
                 ),
