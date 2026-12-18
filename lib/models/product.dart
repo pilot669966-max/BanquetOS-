@@ -29,9 +29,13 @@ enum PriceBase {
 
 /// Продукт (сырье) из экрана «Продукты».
 class Product {
+  /// Категория по умолчанию для старых и автосозданных продуктов.
+  static const String defaultCategory = 'Прочее';
+
   Product({
     required this.id,
     required this.name,
+    this.category = defaultCategory,
     this.unit = ProductUnit.kilogram,
     this.grossWeight = 1000,
     this.nettoWeight = 1000,
@@ -50,6 +54,9 @@ class Product {
 
   /// Наименование, например «Куриное филе (охлажд.)».
   String name;
+
+  /// Категория продукта (из редактируемого списка настроек).
+  String category;
 
   /// Единица учета при закупке (кг/л/шт...).
   ProductUnit unit;
@@ -123,8 +130,17 @@ class Product {
     return _finite(safeNetto * wasteFactor);
   }
 
+  /// Нетто (г) из брутто (г) по проценту отхода продукта.
+  double nettoFromGross(double grossGrams) {
+    final safeGross = _finite(grossGrams);
+    if (safeGross <= 0) return 0;
+    final netto = safeGross * (1 - wastePercent / 100);
+    return netto.isFinite && netto > 0 ? netto : 0;
+  }
+
   Product copyWith({
     String? name,
+    String? category,
     ProductUnit? unit,
     double? grossWeight,
     double? nettoWeight,
@@ -138,6 +154,7 @@ class Product {
     return Product(
       id: id,
       name: name ?? this.name,
+      category: category ?? this.category,
       unit: unit ?? this.unit,
       grossWeight: grossWeight ?? this.grossWeight,
       nettoWeight: nettoWeight ?? this.nettoWeight,
@@ -155,6 +172,7 @@ class Product {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        'category': category,
         'unit': unit.name,
         'grossWeight': grossWeight,
         'nettoWeight': nettoWeight,
@@ -168,9 +186,12 @@ class Product {
         'updatedAt': updatedAt.toIso8601String(),
       };
 
-  factory Product.fromJson(Map<String, dynamic> json) => Product(
+  factory Product.fromJson(Map<String, dynamic> json) {
+    final rawCategory = (json['category'] as String?)?.trim() ?? '';
+    return Product(
         id: json['id'] as String,
         name: (json['name'] as String?) ?? '',
+        category: rawCategory.isEmpty ? defaultCategory : rawCategory,
         unit: ProductUnit.fromName(json['unit'] as String?),
         grossWeight: (json['grossWeight'] as num?)?.toDouble() ?? 1000,
         nettoWeight: (json['nettoWeight'] as num?)?.toDouble() ?? 1000,
@@ -183,4 +204,5 @@ class Product {
         createdAt: DateTime.tryParse(json['createdAt'] as String? ?? ''),
         updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? ''),
       );
+  }
 }

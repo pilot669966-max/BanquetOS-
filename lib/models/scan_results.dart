@@ -42,6 +42,7 @@ double? parsePackageWeightKg(String name) {
 class ScannedItem {
   ScannedItem({
     required this.name,
+    this.category = Product.defaultCategory,
     this.unit = ProductUnit.kilogram,
     this.quantity = 1,
     this.pricePerUnit = 0,
@@ -49,6 +50,9 @@ class ScannedItem {
   });
 
   final String name;
+
+  /// Категория товара от ИИ (если не указана — «Прочее»).
+  final String category;
 
   /// Единица учета позиции (кг/г/л/мл/шт).
   final ProductUnit unit;
@@ -94,8 +98,10 @@ class ScannedItem {
     final unit = _unitFromLabel(json['unit']?.toString());
     final weight = _num(json['totalWeightGrams']);
     final quantity = _num(json['quantity']);
+    final rawCategory = (json['category'] as String?)?.trim() ?? '';
     return ScannedItem(
       name: (json['name'] as String? ?? '').trim(),
+      category: rawCategory.isEmpty ? Product.defaultCategory : rawCategory,
       unit: unit,
       quantity: quantity > 0 ? quantity : 1,
       pricePerUnit: _num(json['pricePerUnit']),
@@ -221,27 +227,23 @@ class NormalizationResult {
 class ScannedRecipe {
   ScannedRecipe({
     required this.name,
-    this.category = RecipeCategory.hot,
+    this.category = kDefaultRecipeCategory,
     this.yieldGrams = 0,
     List<ScannedIngredient>? ingredients,
     this.description = '',
   }) : ingredients = ingredients ?? [];
 
   final String name;
-  final RecipeCategory category;
+  final String category;
   final double yieldGrams;
   final List<ScannedIngredient> ingredients;
   final String description;
 
   factory ScannedRecipe.fromJson(Map<String, dynamic> json) {
     final categoryLabel = (json['category'] as String? ?? '').trim();
-    final category = RecipeCategory.values.firstWhere(
-      (c) => c.label.toLowerCase() == categoryLabel.toLowerCase() || c.name == categoryLabel,
-      orElse: () => RecipeCategory.hot,
-    );
     return ScannedRecipe(
       name: (json['name'] as String? ?? '').trim(),
-      category: category,
+      category: normalizeRecipeCategory(categoryLabel),
       yieldGrams: _num(json['yieldGrams']),
       ingredients: (json['ingredients'] as List<dynamic>? ?? [])
           .map((e) => ScannedIngredient.fromJson(Map<String, dynamic>.from(e as Map)))

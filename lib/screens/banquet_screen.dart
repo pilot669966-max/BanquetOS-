@@ -299,7 +299,7 @@ class _DishPickerSheetState extends State<_DishPickerSheet> {
                             ),
                           ),
                           subtitle: Text(
-                            '${recipe.category.label} · '
+                            '${recipe.category} · '
                             'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
                             '${AppFormats.money(recipe.salePrice)}',
                             maxLines: 1,
@@ -562,7 +562,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
               ),
               const SizedBox(height: 2),
               Text(
-                '${recipe.category.label} · '
+                '${recipe.category} · '
                 'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
                 '${AppFormats.money(recipe.salePrice)}',
                 style: AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12.5),

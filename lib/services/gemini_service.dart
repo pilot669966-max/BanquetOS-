@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../models/app_settings.dart';
 import '../models/scan_results.dart';
 import 'http_retry.dart';
 import 'keys_service.dart';
@@ -386,6 +387,7 @@ class GeminiService {
       '$task Все цены — в белорусских рублях (BYN), как в документе, без конвертации. '
       'Верни СТРОГО JSON без пояснений:\n'
       '{"items":[{"name":"наименование товара на русском",'
+      '"category":"одна из: ${AppSettings.kDefaultProductCategories.join(', ')}",'
       '"unit":"кг|г|л|мл|шт",'
       '"quantity":количество_в_единицах_unit,'
       '"pricePerUnit":цена_BYN_за_1_едини_unit,'

@@ -20,6 +20,7 @@ class ProductsScreen extends StatefulWidget {
 class _ProductsScreenState extends State<ProductsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  String? _category;
 
   @override
   void dispose() {
@@ -88,6 +89,40 @@ class _ProductsScreenState extends State<ProductsScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                ListenableBuilder(
+                  listenable: DatabaseService.instance,
+                  builder: (context, _) {
+                    final categories = DatabaseService.instance
+                        .getSettings()
+                        .productCategories;
+                    final selected =
+                        categories.contains(_category) ? _category : null;
+                    return SizedBox(
+                      height: 36,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          _ProductCategoryChip(
+                            label: 'Все',
+                            selected: selected == null,
+                            onSelected: () => setState(() => _category = null),
+                          ),
+                          for (final category in categories) ...[
+                            const SizedBox(width: 6),
+                            _ProductCategoryChip(
+                              label: category,
+                              selected: selected == category,
+                              onSelected: () => setState(
+                                () => _category = selected == category ? null : category,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
@@ -130,14 +165,22 @@ class _ProductsScreenState extends State<ProductsScreen> {
             child: ListenableBuilder(
               listenable: DatabaseService.instance,
               builder: (context, _) {
-                final all = DatabaseService.instance.getProducts();
-                final products = _query.isEmpty
-                    ? all
-                    : all
-                        .where((p) => p.name.toLowerCase().contains(_query))
-                        .toList();
+                final db = DatabaseService.instance;
+                final categories = db.getSettings().productCategories;
+                final filterCategory =
+                    categories.contains(_category) ? _category : null;
+                final all = db.getProducts();
+                final products = all.where((p) {
+                  if (filterCategory != null && p.category != filterCategory) {
+                    return false;
+                  }
+                  if (_query.isEmpty) return true;
+                  return p.name.toLowerCase().contains(_query);
+                }).toList();
                 if (products.isEmpty) {
-                  return _EmptyProducts(hasQuery: _query.isNotEmpty);
+                  return _EmptyProducts(
+                    hasQuery: _query.isNotEmpty || filterCategory != null,
+                  );
                 }
                 return Column(
                   children: [
@@ -170,6 +213,39 @@ class _ProductsScreenState extends State<ProductsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Пилюля-фильтр категории продукта.
+class _ProductCategoryChip extends StatelessWidget {
+  const _ProductCategoryChip({
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      selectedColor: AppColors.accent,
+      labelStyle: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: selected ? AppColors.card : AppColors.textPrimary,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(kRadiusBadge),
+        side: selected ? BorderSide.none : kCardBorderSide,
+      ),
+      onSelected: (_) => onSelected(),
     );
   }
 }
@@ -238,14 +314,45 @@ class _ProductRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      product.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium!.copyWith(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            product.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium!.copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 110),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.background,
+                              borderRadius: BorderRadius.circular(kRadiusBadge),
+                              border: Border.fromBorderSide(kCardBorderSide),
+                            ),
+                            child: Text(
+                              product.category,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(

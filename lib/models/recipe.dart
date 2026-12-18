@@ -1,17 +1,32 @@
-/// Категория блюда в «Кулинарной книге».
-enum RecipeCategory {
-  coldAppetizers('Холодные закуски'),
-  salads('Салаты'),
-  hot('Горячее'),
-  sides('Гарниры'),
-  desserts('Десерты'),
-  drinks('Напитки');
+/// Категория блюда по умолчанию (для старых записей без категории).
+const String kDefaultRecipeCategory = 'Горячее';
 
-  const RecipeCategory(this.label);
-  final String label;
+/// Стандартный список категорий блюд (редактируется в настройках).
+const List<String> kDefaultRecipeCategories = [
+  'Холодные закуски',
+  'Салаты',
+  'Горячее',
+  'Гарниры',
+  'Десерты',
+  'Напитки',
+];
 
-  static RecipeCategory fromName(String? name) =>
-      RecipeCategory.values.firstWhere((e) => e.name == name, orElse: () => RecipeCategory.hot);
+/// Старые имена enum-категорий из ранее сохранённых JSON.
+const Map<String, String> _legacyRecipeCategoryNames = {
+  'coldAppetizers': 'Холодные закуски',
+  'salads': 'Салаты',
+  'hot': 'Горячее',
+  'sides': 'Гарниры',
+  'desserts': 'Десерты',
+  'drinks': 'Напитки',
+};
+
+/// Приводит сохранённое значение категории к русской подписи.
+/// Поддерживает старые enum-имена и произвольные пользовательские категории.
+String normalizeRecipeCategory(String? raw) {
+  final text = (raw ?? '').trim();
+  if (text.isEmpty) return kDefaultRecipeCategory;
+  return _legacyRecipeCategoryNames[text] ?? text;
 }
 
 /// Ингредиент в ТТК: продукт из базы + вес нетто (г).
@@ -69,7 +84,7 @@ class Recipe {
   Recipe({
     required this.id,
     required this.name,
-    this.category = RecipeCategory.hot,
+    this.category = kDefaultRecipeCategory,
     List<RecipeIngredient>? ingredients,
     this.yieldGrams = 0,
     this.salePrice = 0,
@@ -86,7 +101,8 @@ class Recipe {
   /// Название блюда.
   String name;
 
-  RecipeCategory category;
+  /// Название категории блюда (из редактируемого списка настроек).
+  String category;
 
   /// Таблица ингредиентов (нетто, г на 1 порцию).
   List<RecipeIngredient> ingredients;
@@ -112,7 +128,7 @@ class Recipe {
 
   Recipe copyWith({
     String? name,
-    RecipeCategory? category,
+    String? category,
     List<RecipeIngredient>? ingredients,
     double? yieldGrams,
     double? salePrice,
@@ -138,7 +154,7 @@ class Recipe {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
-        'category': category.name,
+        'category': category,
         'ingredients': ingredients.map((e) => e.toJson()).toList(),
         'yieldGrams': yieldGrams,
         'salePrice': salePrice,
@@ -151,7 +167,7 @@ class Recipe {
   factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(
         id: json['id'] as String,
         name: (json['name'] as String?) ?? '',
-        category: RecipeCategory.fromName(json['category'] as String?),
+        category: normalizeRecipeCategory(json['category'] as String?),
         ingredients: (json['ingredients'] as List<dynamic>? ?? [])
             .map((e) => RecipeIngredient.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),

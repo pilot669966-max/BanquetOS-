@@ -31,7 +31,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _yieldCtrl = TextEditingController();
   final TextEditingController _descriptionCtrl = TextEditingController();
-  RecipeCategory _category = RecipeCategory.hot;
+  String _category = kDefaultRecipeCategory;
   final List<_IngredientDraft> _ingredients = [];
 
   @override
@@ -92,7 +92,10 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
 
   void _fillFrom(ScannedRecipe scanned) {
     _nameCtrl.text = scanned.name;
-    _category = scanned.category;
+    final categories = DatabaseService.instance.getSettings().recipeCategories;
+    _category = categories.contains(scanned.category)
+        ? scanned.category
+        : (categories.isNotEmpty ? categories.first : kDefaultRecipeCategory);
     final yieldGrams = scanned.yieldGrams > 0
         ? scanned.yieldGrams
         : scanned.ingredients.fold<double>(0, (sum, i) => sum + i.nettoGrams);
@@ -273,8 +276,13 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
 
   Widget _buildPreview(ThemeData theme) {
     final db = DatabaseService.instance;
+    final settings = db.getSettings();
+    final categories = settings.recipeCategories;
+    final activeCategory = categories.contains(_category)
+        ? _category
+        : (categories.isNotEmpty ? categories.first : kDefaultRecipeCategory);
     final cost = _cost;
-    final markup = db.getSettings().markupFor(_category);
+    final markup = settings.markupFor(activeCategory);
     final salePrice = cost * (1 + markup / 100);
     return Column(
       children: [
@@ -292,18 +300,20 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
                 children: [
                   Expanded(
                     flex: 3,
-                    child: DropdownButtonFormField<RecipeCategory>(
-                      initialValue: _category,
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey(activeCategory),
+                      initialValue: activeCategory,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Категория'),
                       items: [
-                        for (final category in RecipeCategory.values)
+                        for (final category in categories)
                           DropdownMenuItem(
                             value: category,
-                            child: Text(category.label, overflow: TextOverflow.ellipsis),
+                            child: Text(category, overflow: TextOverflow.ellipsis),
                           ),
                       ],
-                      onChanged: (value) => setState(() => _category = value ?? _category),
+                      onChanged: (value) =>
+                          setState(() => _category = value ?? activeCategory),
                     ),
                   ),
                   const SizedBox(width: 8),

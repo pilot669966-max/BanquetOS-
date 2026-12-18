@@ -21,7 +21,7 @@ class CookbookScreen extends StatefulWidget {
 class _CookbookScreenState extends State<CookbookScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
-  RecipeCategory? _category;
+  String? _category;
 
   @override
   void dispose() {
@@ -99,28 +99,37 @@ class _CookbookScreenState extends State<CookbookScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                SizedBox(
-                  height: 36,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      _CategoryChip(
-                        label: 'Все',
-                        selected: _category == null,
-                        onSelected: () => setState(() => _category = null),
-                      ),
-                      for (final category in RecipeCategory.values) ...[
-                        const SizedBox(width: 6),
-                        _CategoryChip(
-                          label: category.label,
-                          selected: _category == category,
-                          onSelected: () => setState(
-                            () => _category = _category == category ? null : category,
+                ListenableBuilder(
+                  listenable: DatabaseService.instance,
+                  builder: (context, _) {
+                    final categories =
+                        DatabaseService.instance.getSettings().recipeCategories;
+                    final selected =
+                        categories.contains(_category) ? _category : null;
+                    return SizedBox(
+                      height: 36,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          _CategoryChip(
+                            label: 'Все',
+                            selected: selected == null,
+                            onSelected: () => setState(() => _category = null),
                           ),
-                        ),
-                      ],
-                    ],
-                  ),
+                          for (final category in categories) ...[
+                            const SizedBox(width: 6),
+                            _CategoryChip(
+                              label: category,
+                              selected: selected == category,
+                              onSelected: () => setState(
+                                () => _category = selected == category ? null : category,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -131,14 +140,21 @@ class _CookbookScreenState extends State<CookbookScreen> {
               listenable: DatabaseService.instance,
               builder: (context, _) {
                 final db = DatabaseService.instance;
+                final categories = db.getSettings().recipeCategories;
+                final filterCategory =
+                    categories.contains(_category) ? _category : null;
                 final products = {for (final p in db.getProducts()) p.id: p};
                 final recipes = db.getRecipes().where((r) {
-                  if (_category != null && r.category != _category) return false;
+                  if (filterCategory != null && r.category != filterCategory) {
+                    return false;
+                  }
                   if (_query.isEmpty) return true;
                   return r.name.toLowerCase().contains(_query);
                 }).toList();
                 if (recipes.isEmpty) {
-                  return _EmptyCookbook(hasFilter: _query.isNotEmpty || _category != null);
+                  return _EmptyCookbook(
+                    hasFilter: _query.isNotEmpty || filterCategory != null,
+                  );
                 }
                 return Column(
                   children: [
@@ -310,7 +326,7 @@ class _RecipeRow extends StatelessWidget {
                             border: Border.fromBorderSide(kCardBorderSide),
                           ),
                           child: Text(
-                            recipe.category.label,
+                            recipe.category,
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,

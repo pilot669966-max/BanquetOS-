@@ -6,6 +6,7 @@ import '../models/product.dart';
 import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/category_manager_sheet.dart';
 import 'scanner/kbju_scan.dart';
 
 /// Карточка продукта: ручное добавление/редактирование, брутто/нетто,
@@ -31,6 +32,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   late final TextEditingController _fatCtrl;
   late final TextEditingController _carbsCtrl;
 
+  late String _category;
   late ProductUnit _unit;
   late PriceBase _priceBase;
   bool _saving = false;
@@ -53,6 +55,11 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
         TextEditingController(text: p == null || p.protein == 0 ? '' : _initialNumber(p.protein));
     _fatCtrl = TextEditingController(text: p == null || p.fat == 0 ? '' : _initialNumber(p.fat));
     _carbsCtrl = TextEditingController(text: p == null || p.carbs == 0 ? '' : _initialNumber(p.carbs));
+    final categories = DatabaseService.instance.getSettings().productCategories;
+    _category = p?.category ?? Product.defaultCategory;
+    if (!categories.contains(_category)) {
+      _category = categories.isNotEmpty ? categories.first : Product.defaultCategory;
+    }
     _unit = p?.unit ?? ProductUnit.kilogram;
     _priceBase = p?.priceBase ?? PriceBase.perKg;
 
@@ -92,10 +99,18 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   double get _netto => parseDecimal(_nettoCtrl.text) ?? 0;
   double get _price => parseDecimal(_priceCtrl.text) ?? 0;
 
+  /// Текущая категория с подстановкой первой доступной, если её удалили.
+  String get _activeCategory {
+    final categories = DatabaseService.instance.getSettings().productCategories;
+    if (categories.contains(_category)) return _category;
+    return categories.isNotEmpty ? categories.first : Product.defaultCategory;
+  }
+
   /// Временный продукт для живого авторасчёта показателей.
   Product get _preview => Product(
         id: widget.product?.id ?? '',
         name: _nameCtrl.text,
+        category: _activeCategory,
         unit: _unit,
         grossWeight: _gross,
         nettoWeight: _netto,
@@ -120,6 +135,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     final product = Product(
       id: existing?.id ?? newId(),
       name: _nameCtrl.text.trim(),
+      category: _activeCategory,
       unit: _unit,
       grossWeight: _gross,
       nettoWeight: _netto,
@@ -174,6 +190,36 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     Navigator.of(context).pop('deleted');
   }
 
+  /// Шторка управления категориями продуктов.
+  Future<void> _openCategoryManager() async {
+    final db = DatabaseService.instance;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(kRadiusCard)),
+      ),
+      builder: (_) => CategoryManagerSheet(
+        title: 'Категории продуктов',
+        categories: db.getSettings().productCategories,
+        onAdd: (name) async {
+          await db.addProductCategory(name);
+        },
+        onRemove: (name) async {
+          await db.removeProductCategory(name);
+        },
+      ),
+    );
+    if (!mounted) return;
+    final categories = db.getSettings().productCategories;
+    setState(() {
+      if (!categories.contains(_category)) {
+        _category = categories.isNotEmpty ? categories.first : Product.defaultCategory;
+      }
+    });
+  }
+
   /// Сканирование этикетки упаковки: фото -> Gemini -> автозаполнение КБЖУ.
   Future<void> _scanLabel() async {
     if (_kbjuBusy) return;
@@ -221,6 +267,9 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final preview = _preview;
+    final productCategories =
+        DatabaseService.instance.getSettings().productCategories;
+    final activeCategory = _activeCategory;
     final weightsValid = _gross > 0 && _netto > 0 && _netto <= _gross;
     final grossError = _gross <= 0 ? 'Брутто должно быть больше 0' : null;
     final nettoError = _netto <= 0
@@ -253,6 +302,56 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                     ),
                     validator: (value) =>
                         (value ?? '').trim().isEmpty ? 'Укажите наименование' : null,
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(activeCategory),
+                          initialValue: activeCategory,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Категория продукта',
+                          ),
+                          items: [
+                            for (final category in productCategories)
+                              DropdownMenuItem(
+                                value: category,
+                                child: Text(category, overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) setState(() => _category = value);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            backgroundColor: AppColors.card,
+                            side: const BorderSide(
+                              color: AppColors.cardBorder,
+                              width: 1,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(kRadiusButton),
+                            ),
+                          ),
+                          onPressed: _openCategoryManager,
+                          child: const Icon(
+                            LucideIcons.slidersHorizontal,
+                            size: 19,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<ProductUnit>(

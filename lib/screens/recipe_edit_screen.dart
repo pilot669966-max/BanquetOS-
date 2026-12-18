@@ -7,6 +7,7 @@ import '../models/product.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/category_manager_sheet.dart';
 import '../widgets/product_picker.dart';
 
 /// Экран 2.1: «Карточка блюда (ТТК)» — просмотр, создание и редактирование.
@@ -20,7 +21,7 @@ class RecipeEditScreen extends StatefulWidget {
   State<RecipeEditScreen> createState() => _RecipeEditScreenState();
 }
 
-/// Ингредиент в форме: продукт + контроллер веса нетто (г).
+/// Ингредиент в форме: продукт + контроллер веса брутто (г).
 class _IngredientDraft {
   _IngredientDraft({
     required this.product,
@@ -28,12 +29,14 @@ class _IngredientDraft {
     this.rawName,
     this.needsClarification = false,
     this.candidates = const [],
-  }) : nettoCtrl = TextEditingController(
-          text: netto == 0 ? '' : _formatNumber(netto),
+  }) : grossCtrl = TextEditingController(
+          text: netto == 0
+              ? ''
+              : _formatNumber(product.grossFromNetto(netto)),
         );
 
   Product product;
-  final TextEditingController nettoCtrl;
+  final TextEditingController grossCtrl;
 
   /// Исходное название до нормализации (для повторного сопоставления).
   final String? rawName;
@@ -44,9 +47,12 @@ class _IngredientDraft {
   /// Канонические варианты для быстрого уточнения.
   List<String> candidates;
 
-  double get netto => parseDecimal(nettoCtrl.text) ?? 0;
+  double get gross => parseDecimal(grossCtrl.text) ?? 0;
 
-  void dispose() => nettoCtrl.dispose();
+  /// Нетто рассчитывается из брутто по проценту отхода продукта.
+  double get netto => product.nettoFromGross(gross);
+
+  void dispose() => grossCtrl.dispose();
 
   static String _formatNumber(double value) {
     if (!value.isFinite) return '';
@@ -63,7 +69,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   late final TextEditingController _markupCtrl;
   late final TextEditingController _descriptionCtrl;
 
-  late RecipeCategory _category;
+  late String _category;
   final List<_IngredientDraft> _ingredients = [];
   bool _saving = false;
 
@@ -83,9 +89,13 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
           : _IngredientDraft._formatNumber(r!.markupPercentOverride!),
     );
     _descriptionCtrl = TextEditingController(text: r?.description ?? '');
-    _category = r?.category ?? RecipeCategory.hot;
-
     final db = DatabaseService.instance;
+    final categories = db.getSettings().recipeCategories;
+    _category = r?.category ?? kDefaultRecipeCategory;
+    if (!categories.contains(_category)) {
+      _category = categories.isNotEmpty ? categories.first : kDefaultRecipeCategory;
+    }
+
     for (final ing in r?.ingredients ?? <RecipeIngredient>[]) {
       // Продукт мог быть удалён из базы — показываем заглушку с ценой 0.
       final product = db.getProduct(ing.productId) ??
@@ -97,7 +107,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
         needsClarification: ing.needsClarification,
         candidates: ing.candidates,
       );
-      draft.nettoCtrl.addListener(_recalc);
+      draft.grossCtrl.addListener(_recalc);
       _ingredients.add(draft);
     }
   }
@@ -123,8 +133,8 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   double get _totalNetto =>
       _ingredients.fold(0, (sum, draft) => sum + draft.netto);
 
-  double get _totalGross => _ingredients.fold(
-      0, (sum, draft) => sum + draft.product.grossFromNetto(draft.netto));
+  double get _totalGross =>
+      _ingredients.fold(0, (sum, draft) => sum + draft.gross);
 
   /// Себестоимость 1 порции (BYN): нетто (кг) × цена 1 кг нетто.
   double get _cost {
@@ -147,9 +157,16 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   double? get _markupOverride => parseDecimal(_markupCtrl.text);
 
+  /// Категория с подстановкой первой доступной, если текущую удалили.
+  String get _activeCategory {
+    final categories = DatabaseService.instance.getSettings().recipeCategories;
+    if (categories.contains(_category)) return _category;
+    return categories.isNotEmpty ? categories.first : kDefaultRecipeCategory;
+  }
+
   /// Действующая наценка (%): индивидуальная -> категория -> базовая.
-  double _effectiveMarkup(AppSettings settings) {
-    final value = _markupOverride ?? settings.markupFor(_category);
+  double _effectiveMarkup(AppSettings settings, [String? category]) {
+    final value = _markupOverride ?? settings.markupFor(category ?? _category);
     return value.isFinite ? value : 0;
   }
 
@@ -195,7 +212,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     final product = await _pickProduct();
     if (product == null || !mounted) return;
     final draft = _IngredientDraft(product: product);
-    draft.nettoCtrl.addListener(_recalc);
+    draft.grossCtrl.addListener(_recalc);
     setState(() => _ingredients.add(draft));
   }
 
@@ -214,7 +231,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   void _removeIngredient(int index) {
     final draft = _ingredients.removeAt(index);
-    draft.nettoCtrl.removeListener(_recalc);
+    draft.grossCtrl.removeListener(_recalc);
     draft.dispose();
     setState(() {});
   }
@@ -229,13 +246,44 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     return null;
   }
 
+  /// Шторка управления категориями блюд.
+  Future<void> _openCategoryManager() async {
+    final db = DatabaseService.instance;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(kRadiusCard)),
+      ),
+      builder: (_) => CategoryManagerSheet(
+        title: 'Категории блюд',
+        categories: db.getSettings().recipeCategories,
+        onAdd: (name) async {
+          await db.addRecipeCategory(name);
+        },
+        onRemove: (name) async {
+          await db.removeRecipeCategory(name);
+        },
+      ),
+    );
+    if (!mounted) return;
+    final categories = db.getSettings().recipeCategories;
+    setState(() {
+      if (!categories.contains(_category)) {
+        _category = categories.isNotEmpty ? categories.first : kDefaultRecipeCategory;
+      }
+    });
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _saving = true);
 
     final settings = DatabaseService.instance.getSettings();
-    final markup = _effectiveMarkup(settings);
+    final category = _activeCategory;
+    final markup = _effectiveMarkup(settings, category);
     final rawSale = _salePriceFor(_cost, markup);
     final salePrice = (rawSale * 100).isFinite
         ? (rawSale * 100).roundToDouble() / 100
@@ -245,7 +293,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     final recipe = Recipe(
       id: existing?.id ?? newId(),
       name: _nameCtrl.text.trim(),
-      category: _category,
+      category: category,
       ingredients: [
         for (final draft in _ingredients)
           RecipeIngredient(
@@ -312,7 +360,11 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final settings = DatabaseService.instance.getSettings();
-    final markup = _effectiveMarkup(settings);
+    final recipeCategories = settings.recipeCategories;
+    final activeCategory = recipeCategories.contains(_category)
+        ? _category
+        : (recipeCategories.isNotEmpty ? recipeCategories.first : kDefaultRecipeCategory);
+    final markup = _effectiveMarkup(settings, activeCategory);
     final salePrice = _salePriceFor(_cost, markup);
     final portion = _portionKbju;
     final yieldGrams = _yield;
@@ -320,8 +372,8 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
     final markupSource = _markupOverride != null
         ? 'Индивидуальная наценка блюда'
-        : settings.categoryMarkups.containsKey(_category)
-            ? 'Наценка категории «${_category.label}»'
+        : settings.categoryMarkups.containsKey(activeCategory)
+            ? 'Наценка категории «$activeCategory»'
             : 'Базовая наценка из настроек';
 
     return Scaffold(
@@ -350,20 +402,52 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         (value ?? '').trim().isEmpty ? 'Укажите название' : null,
                   ),
                   const SizedBox(height: 8),
-                  DropdownButtonFormField<RecipeCategory>(
-                    initialValue: _category,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Категория'),
-                    items: [
-                      for (final category in RecipeCategory.values)
-                        DropdownMenuItem(
-                          value: category,
-                          child: Text(category.label),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey(activeCategory),
+                          initialValue: activeCategory,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Категория'),
+                          items: [
+                            for (final category in recipeCategories)
+                              DropdownMenuItem(
+                                value: category,
+                                child: Text(category, overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) setState(() => _category = value);
+                          },
                         ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: EdgeInsets.zero,
+                            backgroundColor: AppColors.card,
+                            side: const BorderSide(
+                              color: AppColors.cardBorder,
+                              width: 1,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(kRadiusButton),
+                            ),
+                          ),
+                          onPressed: _openCategoryManager,
+                          child: const Icon(
+                            LucideIcons.slidersHorizontal,
+                            size: 19,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
                     ],
-                    onChanged: (value) {
-                      if (value != null) setState(() => _category = value);
-                    },
                   ),
                 ],
               ),
@@ -383,7 +467,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         SizedBox(
                           width: 84,
                           child: Text(
-                            'Нетто, г',
+                            'Брутто, г',
                             textAlign: TextAlign.right,
                             style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                           ),
@@ -391,7 +475,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         SizedBox(
                           width: 76,
                           child: Text(
-                            'Брутто, г',
+                            'Нетто, г',
                             textAlign: TextAlign.right,
                             style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                           ),
@@ -421,16 +505,28 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                             ),
                           ),
                         ),
-                        Text(
-                          AppFormats.grams(_totalNetto),
-                          style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                              .copyWith(fontSize: 13),
+                        const SizedBox(width: 6),
+                        SizedBox(
+                          width: 84,
+                          child: Text(
+                            AppFormats.grams(_totalGross),
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                                .copyWith(fontSize: 13),
+                          ),
                         ),
-                        const SizedBox(width: 12),
-                        Text(
-                          AppFormats.grams(_totalGross),
-                          style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                              .copyWith(fontSize: 13),
+                        SizedBox(
+                          width: 76,
+                          child: Text(
+                            AppFormats.grams(_totalNetto),
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
+                                .copyWith(fontSize: 13),
+                          ),
                         ),
                         const SizedBox(width: 40),
                       ],
@@ -620,7 +716,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   }
 }
 
-/// Строка ингредиента: продукт (тап — смена), нетто (ввод), брутто (авторасчёт).
+/// Строка ингредиента: продукт (тап — смена), брутто (ввод), нетто (авторасчёт).
 class _IngredientRow extends StatelessWidget {
   const _IngredientRow({
     required this.draft,
@@ -695,7 +791,7 @@ class _IngredientRow extends StatelessWidget {
         SizedBox(
           width: 84,
           child: TextFormField(
-            controller: draft.nettoCtrl,
+            controller: draft.grossCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textAlign: TextAlign.right,
             style: AppTheme.number(theme.textTheme.bodyMedium!).copyWith(fontSize: 13.5),
@@ -706,7 +802,7 @@ class _IngredientRow extends StatelessWidget {
         SizedBox(
           width: 76,
           child: Text(
-            AppFormats.number(product.grossFromNetto(netto), decimals: 1),
+            AppFormats.number(netto, decimals: 1),
             textAlign: TextAlign.right,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

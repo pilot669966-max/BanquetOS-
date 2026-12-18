@@ -36,6 +36,18 @@ class EditedScanItem {
 /// Возвращает (обновлено цен, добавлено продуктов).
 Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
   final db = DatabaseService.instance;
+  final productCategories = db.getSettings().productCategories;
+  String resolveCategory(String raw) {
+    final value = raw.trim();
+    if (value.isNotEmpty && productCategories.contains(value)) return value;
+    if (productCategories.contains(Product.defaultCategory)) {
+      return Product.defaultCategory;
+    }
+    return productCategories.isNotEmpty
+        ? productCategories.first
+        : Product.defaultCategory;
+  }
+
   final existingByName = <String, Product>{};
   final usedIds = <String>{};
   for (final product in db.getProducts()) {
@@ -106,6 +118,7 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
       final product = Product(
         id: nextId(),
         name: name,
+        category: resolveCategory(row.source.category),
         unit: row.priceBase == PriceBase.perKg ? ProductUnit.kilogram : ProductUnit.piece,
         grossWeight: weight,
         nettoWeight: weight,

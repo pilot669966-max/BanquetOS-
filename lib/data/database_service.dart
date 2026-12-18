@@ -59,9 +59,19 @@ class DatabaseService extends ChangeNotifier {
         .toSet();
     for (final product in ReferenceProducts.all()) {
       final canonical = normalizeForMatch(product.name);
-      if (_products.containsKey(product.id) || existingNames.contains(canonical)) {
+      final existingRaw = _products.get(product.id);
+      if (existingRaw != null) {
+        // Дозаполняем категорию у ранее сохранённых эталонных продуктов,
+        // если пользователь её ещё не задавал.
+        final raw = Map<String, dynamic>.from(existingRaw);
+        final current = (raw['category'] as String?)?.trim() ?? '';
+        if (current.isEmpty) {
+          raw['category'] = product.category;
+          await _products.put(product.id, raw);
+        }
         continue;
       }
+      if (existingNames.contains(canonical)) continue;
       await _products.put(product.id, product.toJson());
       existingNames.add(canonical);
     }
@@ -100,6 +110,86 @@ class DatabaseService extends ChangeNotifier {
   Future<void> deleteProduct(String id) async {
     await _products.delete(id);
     notifyListeners();
+  }
+
+  // ---------- Управление категориями ----------
+
+  /// Добавляет категорию продуктов (без дубликатов).
+  Future<bool> addProductCategory(String name) async {
+    final value = name.trim();
+    if (value.isEmpty) return false;
+    final settings = getSettings();
+    final lower = value.toLowerCase();
+    if (settings.productCategories.any((c) => c.toLowerCase() == lower)) {
+      return false;
+    }
+    settings.productCategories = [...settings.productCategories, value];
+    await saveSettings(settings);
+    return true;
+  }
+
+  /// Удаляет категорию продуктов и переводит продукты в первую оставшуюся.
+  Future<String?> removeProductCategory(String category) async {
+    final settings = getSettings();
+    if (settings.productCategories.length <= 1) return null;
+    if (!settings.productCategories.contains(category)) return null;
+    final remaining =
+        settings.productCategories.where((c) => c != category).toList();
+    if (remaining.isEmpty) return null;
+    final target = remaining.first;
+    settings.productCategories = remaining;
+
+    final changed = <Product>[];
+    for (final product in getProducts()) {
+      if (product.category == category) {
+        changed.add(product.copyWith(category: target));
+      }
+    }
+    await saveSettings(settings);
+    if (changed.isNotEmpty) await saveProducts(changed);
+    return target;
+  }
+
+  /// Добавляет категорию блюд (без дубликатов).
+  Future<bool> addRecipeCategory(String name) async {
+    final value = name.trim();
+    if (value.isEmpty) return false;
+    final settings = getSettings();
+    final lower = value.toLowerCase();
+    if (settings.recipeCategories.any((c) => c.toLowerCase() == lower)) {
+      return false;
+    }
+    settings.recipeCategories = [...settings.recipeCategories, value];
+    await saveSettings(settings);
+    return true;
+  }
+
+  /// Удаляет категорию блюд и переводит блюда в первую оставшуюся.
+  Future<String?> removeRecipeCategory(String category) async {
+    final settings = getSettings();
+    if (settings.recipeCategories.length <= 1) return null;
+    if (!settings.recipeCategories.contains(category)) return null;
+    final remaining =
+        settings.recipeCategories.where((c) => c != category).toList();
+    if (remaining.isEmpty) return null;
+    final target = remaining.first;
+    settings.recipeCategories = remaining;
+
+    // Наценка удалённой категории переносится на категорию-приёмник,
+    // если у неё ещё нет собственной.
+    final removedMarkup = settings.categoryMarkups.remove(category);
+    if (removedMarkup != null &&
+        !settings.categoryMarkups.containsKey(target)) {
+      settings.categoryMarkups[target] = removedMarkup;
+    }
+    await saveSettings(settings);
+
+    for (final recipe in getRecipes()) {
+      if (recipe.category == category) {
+        await saveRecipe(recipe.copyWith(category: target));
+      }
+    }
+    return target;
   }
 
   // ---------- Рецепты / ТТК ----------
@@ -247,7 +337,8 @@ class DatabaseService extends ChangeNotifier {
 
     final remoteSettings = data['settings'];
     if (remoteSettings is Map) {
-      final settings = AppSettings.fromJson(Map<String, dynamic>.from(remoteSettings));
+      final remoteJson = Map<String, dynamic>.from(remoteSettings);
+      final settings = AppSettings.fromJson(remoteJson);
       final local = getSettings();
       // Время последней синхронизации не откатываем назад.
       final remoteSync = settings.lastSyncAt;
@@ -260,6 +351,13 @@ class DatabaseService extends ChangeNotifier {
         ..categoryMarkups = settings.categoryMarkups
         ..autoRecalcPrices = settings.autoRecalcPrices
         ..syncEnabled = settings.syncEnabled;
+      // Списки категорий из старого облачного payload не затирают локальные.
+      if (remoteJson['recipeCategories'] is List) {
+        local.recipeCategories = settings.recipeCategories;
+      }
+      if (remoteJson['productCategories'] is List) {
+        local.productCategories = settings.productCategories;
+      }
       await _settings.put(_settingsKey, local.toJson());
       applied++;
     }

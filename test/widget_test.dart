@@ -55,12 +55,12 @@ void main() {
     final recipe = Recipe(
       id: 'r1',
       name: 'Салат Цезарь',
-      category: RecipeCategory.salads,
+      category: 'Салаты',
       ingredients: [RecipeIngredient(productId: 'p1', productName: 'Куриное филе', nettoGrams: 80)],
       yieldGrams: 220,
     );
     final recipe2 = Recipe.fromJson(recipe.toJson());
-    expect(recipe2.category, RecipeCategory.salads);
+    expect(recipe2.category, 'Салаты');
     expect(recipe2.totalNettoGrams, 80);
 
     final order = BanquetOrder(

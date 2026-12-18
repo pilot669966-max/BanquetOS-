@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
 import '../models/app_settings.dart';
-import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import 'sync_section.dart';
@@ -19,9 +18,10 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   late final TextEditingController _baseCtrl;
-  final Map<RecipeCategory, TextEditingController> _categoryCtrls = {};
+  final Map<String, TextEditingController> _categoryCtrls = {};
+  List<String> _recipeCategories = [];
   final TextEditingController _costCtrl = TextEditingController();
-  RecipeCategory? _calcCategory;
+  String? _calcCategory;
   bool _autoRecalc = true;
   bool _saving = false;
 
@@ -30,7 +30,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     final settings = DatabaseService.instance.getSettings();
     _baseCtrl = TextEditingController(text: _formatMarkup(settings.baseMarkupPercent));
-    for (final category in RecipeCategory.values) {
+    _syncCategoryControllers(settings);
+    _autoRecalc = settings.autoRecalcPrices;
+    _baseCtrl.addListener(_onFieldChanged);
+    _costCtrl.addListener(_onFieldChanged);
+    DatabaseService.instance.addListener(_onDatabaseChanged);
+  }
+
+  void _onDatabaseChanged() {
+    if (!mounted) return;
+    _syncCategoryControllers(DatabaseService.instance.getSettings());
+    setState(() {});
+  }
+
+  /// Синхронизирует поля наценок со списком категорий блюд из настроек,
+  /// сохраняя уже введённые пользователем значения.
+  void _syncCategoryControllers(AppSettings settings) {
+    final categories = settings.recipeCategories;
+    final removed = _categoryCtrls.keys
+        .where((c) => !categories.contains(c))
+        .toList();
+    for (final category in removed) {
+      final ctrl = _categoryCtrls.remove(category);
+      ctrl?.removeListener(_onFieldChanged);
+      ctrl?.dispose();
+    }
+    for (final category in categories) {
+      if (_categoryCtrls.containsKey(category)) continue;
       final individual = settings.categoryMarkups[category];
       final ctrl = TextEditingController(
         text: individual == null ? '' : _formatMarkup(individual),
@@ -38,9 +64,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ctrl.addListener(_onFieldChanged);
       _categoryCtrls[category] = ctrl;
     }
-    _autoRecalc = settings.autoRecalcPrices;
-    _baseCtrl.addListener(_onFieldChanged);
-    _costCtrl.addListener(_onFieldChanged);
+    if (_calcCategory != null && !categories.contains(_calcCategory)) {
+      _calcCategory = null;
+    }
+    _recipeCategories = List.of(categories);
   }
 
   static String _formatMarkup(double value) {
@@ -54,6 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    DatabaseService.instance.removeListener(_onDatabaseChanged);
     _baseCtrl.removeListener(_onFieldChanged);
     _baseCtrl.dispose();
     for (final ctrl in _categoryCtrls.values) {
@@ -105,7 +133,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!(_formKey.currentState?.validate() ?? false)) return false;
     final db = DatabaseService.instance;
     final base = parseDecimal(_baseCtrl.text)!;
-    final categoryMarkups = <RecipeCategory, double>{};
+    final categoryMarkups = <String, double>{};
     for (final entry in _categoryCtrls.entries) {
       final text = entry.value.text.trim();
       if (text.isEmpty) continue;
@@ -228,7 +256,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  for (final category in RecipeCategory.values)
+                  for (final category in _recipeCategories)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
                       child: Row(
@@ -238,7 +266,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: Padding(
                               padding: const EdgeInsets.only(top: 13),
                               child: Text(
-                                category.label,
+                                category,
                                 style: theme.textTheme.bodyMedium!.copyWith(fontSize: 13.5),
                               ),
                             ),
@@ -306,19 +334,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: DropdownButtonFormField<RecipeCategory?>(
+                        child: DropdownButtonFormField<String?>(
+                          key: ValueKey(_calcCategory),
                           initialValue: _calcCategory,
                           isExpanded: true,
                           decoration: const InputDecoration(labelText: 'Категория'),
                           items: [
-                            const DropdownMenuItem<RecipeCategory?>(
+                            const DropdownMenuItem<String?>(
                               value: null,
                               child: Text('Базовая наценка', overflow: TextOverflow.ellipsis),
                             ),
-                            for (final category in RecipeCategory.values)
-                              DropdownMenuItem<RecipeCategory?>(
+                            for (final category in _recipeCategories)
+                              DropdownMenuItem<String?>(
                                 value: category,
-                                child: Text(category.label, overflow: TextOverflow.ellipsis),
+                                child: Text(category, overflow: TextOverflow.ellipsis),
                               ),
                           ],
                           onChanged: (value) => setState(() => _calcCategory = value),
