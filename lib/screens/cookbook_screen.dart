@@ -274,11 +274,12 @@ class _RecipeRow extends StatelessWidget {
 
   /// Себестоимость 1 порции по текущим ценам продуктов.
   double get _cost {
+    final now = DateTime.now();
     var cost = 0.0;
     for (final ing in recipe.ingredients) {
       final product = products[ing.productId];
       if (product != null) {
-        cost += product.pricePerKgNetto * ing.nettoGrams / 1000;
+        cost += product.pricePerKgNettoFor(now) * ing.nettoGrams / 1000;
       }
     }
     return cost;

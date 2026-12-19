@@ -32,7 +32,7 @@ class _IngredientDraft {
   }) : grossCtrl = TextEditingController(
           text: netto == 0
               ? ''
-              : _formatNumber(product.grossFromNetto(netto)),
+              : _formatNumber(product.grossFromNettoFor(netto, DateTime.now())),
         );
 
   Product product;
@@ -49,8 +49,8 @@ class _IngredientDraft {
 
   double get gross => parseDecimal(grossCtrl.text) ?? 0;
 
-  /// Нетто рассчитывается из брутто по проценту отхода продукта.
-  double get netto => product.nettoFromGross(gross);
+  /// Нетто рассчитывается из брутто по сезонному проценту отхода продукта.
+  double get netto => product.nettoFromGrossFor(gross, DateTime.now());
 
   void dispose() => grossCtrl.dispose();
 
@@ -142,7 +142,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     for (final draft in _ingredients) {
       final netto = draft.netto;
       if (!netto.isFinite || netto <= 0) continue;
-      final price = draft.product.pricePerKgNetto;
+      final price = draft.product.pricePerKgNettoFor(DateTime.now());
       if (!price.isFinite) continue;
       total += price * netto / 1000;
     }
@@ -223,7 +223,13 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     if (product == null || !mounted) return;
     if (!_ingredients.contains(draft)) return;
     setState(() {
+      final netto = draft.netto;
       draft.product = product;
+      draft.grossCtrl.text = netto <= 0
+          ? ''
+          : _IngredientDraft._formatNumber(
+              product.grossFromNettoFor(netto, DateTime.now()),
+            );
       draft.needsClarification = false;
       draft.candidates = const [];
     });
@@ -757,7 +763,7 @@ class _IngredientRow extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'Отход ${AppFormats.percent(product.wastePercent)}',
+                    'Отход ${AppFormats.percent(product.wastePercentFor(DateTime.now()))}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTheme.number(theme.textTheme.bodySmall!)

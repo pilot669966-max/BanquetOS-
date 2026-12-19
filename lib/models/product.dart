@@ -1,3 +1,5 @@
+import '../data/waste_norms.dart';
+
 /// Единица измерения продукта в базе сырья.
 enum ProductUnit {
   gram('г'),
@@ -88,8 +90,8 @@ class Product {
   static double _finite(double value, [double fallback = 0]) =>
       value.isFinite ? value : fallback;
 
-  /// Процент отхода: (брутто - нетто) / брутто * 100.
-  double get wastePercent {
+  /// Ручной процент отхода по брутто/нетто (fallback, если норма не найдена).
+  double get _manualWastePercent {
     if (!grossWeight.isFinite || grossWeight <= 0) return 0;
     final netto = _finite(nettoWeight);
     final waste = (grossWeight - netto) / grossWeight * 100;
@@ -97,13 +99,66 @@ class Product {
     return waste.clamp(0, 100).toDouble();
   }
 
-  /// Коэффициент отхода (нетто -> брутто): брутто / нетто.
-  double get wasteFactor {
+  /// Ручной коэффициент отхода по брутто/нетто (fallback).
+  double get _manualWasteFactor {
     if (!nettoWeight.isFinite || nettoWeight <= 0) return 1;
     if (!grossWeight.isFinite || grossWeight < 0) return 1;
     final factor = grossWeight / nettoWeight;
     return factor.isFinite && factor > 0 ? factor : 1;
   }
+
+  /// Процент отхода на заданную дату: сезонная норма (если продукт сопоставлен),
+  /// иначе fallback на ручной расчёт из grossWeight / nettoWeight.
+  double wastePercentFor(DateTime date) {
+    final normPercent = WasteNorms().findWastePercent(name, date);
+    if (normPercent != null &&
+        normPercent.isFinite &&
+        normPercent >= 0 &&
+        normPercent <= 100) {
+      return normPercent;
+    }
+    return _manualWastePercent;
+  }
+
+  /// Коэффициент отхода (нетто -> брутто) на заданную дату.
+  double wasteFactorFor(DateTime date) {
+    final normPercent = WasteNorms().findWastePercent(name, date);
+    if (normPercent != null &&
+        normPercent.isFinite &&
+        normPercent >= 0 &&
+        normPercent <= 100) {
+      if (normPercent >= 100) return 10.0; // защита от деления на 0
+      final factor = 100 / (100 - normPercent);
+      return factor.isFinite && factor > 0 ? factor : 1.0;
+    }
+    return _manualWasteFactor;
+  }
+
+  /// Цена 1 кг нетто на заданную дату с учётом сезонной нормы.
+  double pricePerKgNettoFor(DateTime date) {
+    return _finite(pricePerKgGross * wasteFactorFor(date));
+  }
+
+  /// Брутто (г) из нетто (г) на заданную дату.
+  double grossFromNettoFor(double nettoGrams, DateTime date) {
+    final safeNetto = _finite(nettoGrams);
+    return _finite(safeNetto * wasteFactorFor(date));
+  }
+
+  /// Нетто (г) из брутто (г) на заданную дату.
+  double nettoFromGrossFor(double grossGrams, DateTime date) {
+    final safeGross = _finite(grossGrams);
+    if (safeGross <= 0) return 0;
+    final wp = wastePercentFor(date);
+    final netto = safeGross * (1 - wp / 100);
+    return netto.isFinite && netto > 0 ? netto : 0;
+  }
+
+  /// Старый геттер — обёртка date-aware API на текущую дату (обратная совместимость).
+  double get wastePercent => wastePercentFor(DateTime.now());
+
+  /// Старый геттер — обёртка date-aware API на текущую дату (обратная совместимость).
+  double get wasteFactor => wasteFactorFor(DateTime.now());
 
   /// Цена 1 кг брутто в BYN (приведение к единой базе).
   double get pricePerKgGross {
@@ -121,22 +176,22 @@ class Product {
     }
   }
 
-  /// Стоимость 1 кг чистого веса нетто в BYN (с учетом отхода).
-  double get pricePerKgNetto => _finite(pricePerKgGross * wasteFactor);
+  /// Старый геттер — обёртка pricePerKgNettoFor(DateTime.now()).
+  double get pricePerKgNetto => pricePerKgNettoFor(DateTime.now());
 
-  /// Брутто (г) из нетто (г) по коэффициенту отхода продукта.
-  double grossFromNetto(double nettoGrams) {
-    final safeNetto = _finite(nettoGrams);
-    return _finite(safeNetto * wasteFactor);
-  }
+  /// Старый метод — обёртка grossFromNettoFor(netto, DateTime.now()).
+  double grossFromNetto(double nettoGrams) =>
+      grossFromNettoFor(nettoGrams, DateTime.now());
 
-  /// Нетто (г) из брутто (г) по проценту отхода продукта.
-  double nettoFromGross(double grossGrams) {
-    final safeGross = _finite(grossGrams);
-    if (safeGross <= 0) return 0;
-    final netto = safeGross * (1 - wastePercent / 100);
-    return netto.isFinite && netto > 0 ? netto : 0;
-  }
+  /// Старый метод — обёртка nettoFromGrossFor(gross, DateTime.now()).
+  double nettoFromGross(double grossGrams) =>
+      nettoFromGrossFor(grossGrams, DateTime.now());
+
+  /// Синонимы date-aware API (совместимость с предыдущей версией кода).
+  double effectiveWastePercent(DateTime date) => wastePercentFor(date);
+  double effectiveWasteFactor(DateTime date) => wasteFactorFor(date);
+  double get effectiveWastePercentNow => wastePercentFor(DateTime.now());
+  double get effectiveWasteFactorNow => wasteFactorFor(DateTime.now());
 
   Product copyWith({
     String? name,

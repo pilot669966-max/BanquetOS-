@@ -6,6 +6,7 @@ import '../models/banquet_order.dart';
 import '../models/product.dart';
 import '../models/recipe.dart';
 import 'reference_products.dart';
+import 'waste_norms.dart';
 
 /// Локальная офлайн-база данных на Hive (файловое хранилище).
 /// Модели хранятся как JSON-карты, ключ записи — id модели.
@@ -45,6 +46,9 @@ class DatabaseService extends ChangeNotifier {
     _orders = await Hive.openBox<Map>(ordersBox);
     _settings = await Hive.openBox<Map>(settingsBox);
     _ingredientAliases = await Hive.openBox<String>(ingredientAliasesBox);
+    // Сезонные нормы отходов из ассета: загружаем один раз до первого
+    // обращения Product.wastePercentFor / wasteFactorFor.
+    await WasteNorms().init();
     await _seedReferenceProducts();
     _initialized = true;
   }

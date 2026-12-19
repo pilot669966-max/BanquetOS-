@@ -132,6 +132,9 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
   }
 
   Widget _tile(BuildContext context, Product p) {
+    final now = DateTime.now();
+    final pricePerKgNetto = p.pricePerKgNettoFor(now);
+    final wastePercent = p.wastePercentFor(now);
     return ListTile(
       title: Text(
         p.name,
@@ -140,8 +143,8 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
       ),
       subtitle: Text(
-        'Нетто-кг: ${AppFormats.money(p.pricePerKgNetto)} · '
-        'Отход ${AppFormats.percent(p.wastePercent)}',
+        'Нетто-кг: ${AppFormats.money(pricePerKgNetto)} · '
+        'Отход ${AppFormats.percent(wastePercent)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: AppTheme.number(Theme.of(context).textTheme.bodySmall!)

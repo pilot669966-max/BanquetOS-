@@ -91,6 +91,7 @@ class PurchaseList {
 /// затем перевод в закупочный вес брутто по коэффициенту отхода продукта.
 PurchaseList buildPurchaseList(BanquetOrder order) {
   final db = DatabaseService.instance;
+  final eventDate = order.eventDate;
   final recipes = {for (final r in db.getRecipes()) r.id: r};
   final products = {for (final p in db.getProducts()) p.id: p};
 
@@ -111,8 +112,9 @@ PurchaseList buildPurchaseList(BanquetOrder order) {
       final portions = dish.portions.isFinite && dish.portions > 0
           ? dish.portions
           : 0.0;
-      final factor = product?.wasteFactor ?? 1;
-      var gross = netto * portions * factor;
+      final nettoTotal = netto * portions;
+      var gross =
+          product?.grossFromNettoFor(nettoTotal, eventDate) ?? nettoTotal;
       if (!gross.isFinite || gross < 0) gross = 0;
       final prev = acc[ing.productId];
       final priceKg = product?.pricePerKgGross ?? 0;

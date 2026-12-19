@@ -296,6 +296,9 @@ class _ProductRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
+    final now = DateTime.now();
+    final wastePercent = product.wastePercentFor(now);
+    final pricePerKgNetto = product.pricePerKgNettoFor(now);
     return Material(
       color: AppColors.card,
       shape: RoundedRectangleBorder(
@@ -358,7 +361,7 @@ class _ProductRow extends StatelessWidget {
                     Text(
                       'Брутто ${AppFormats.number(product.grossWeight)} г · '
                       'Нетто ${AppFormats.number(product.nettoWeight)} г · '
-                      'Отход ${AppFormats.percent(product.wastePercent)}',
+                      'Отход ${AppFormats.percent(wastePercent)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTheme.number(small, bold: false).copyWith(fontSize: 12.5),
@@ -419,7 +422,7 @@ class _ProductRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      'Нетто-кг: ${AppFormats.money(product.pricePerKgNetto)}',
+                      'Нетто-кг: ${AppFormats.money(pricePerKgNetto)}',
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

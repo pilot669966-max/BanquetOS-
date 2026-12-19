@@ -172,13 +172,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<int> _recalcRecipePrices(AppSettings settings) async {
     final db = DatabaseService.instance;
     final products = {for (final p in db.getProducts()) p.id: p};
+    final now = DateTime.now();
     var changed = 0;
     for (final recipe in db.getRecipes()) {
       var cost = 0.0;
       for (final ingredient in recipe.ingredients) {
         final product = products[ingredient.productId];
         if (product != null) {
-          cost += product.pricePerKgNetto * ingredient.nettoGrams / 1000;
+          cost += product.pricePerKgNettoFor(now) * ingredient.nettoGrams / 1000;
         }
       }
       final rawMarkup =

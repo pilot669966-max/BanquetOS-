@@ -97,10 +97,16 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
         changed = changed.copyWith(category: category);
       }
       if (row.priceBase == PriceBase.perKg) {
+        // Не затираем ручные брутто/нетто: базовые 1000/1000 ставим только
+        // если у продукта нет собственного процента отхода.
+        final hasManualWaste = existing.grossWeight.isFinite &&
+            existing.nettoWeight.isFinite &&
+            existing.nettoWeight > 0 &&
+            existing.grossWeight > existing.nettoWeight;
         changed = changed.copyWith(
           unit: ProductUnit.kilogram,
-          grossWeight: 1000,
-          nettoWeight: 1000,
+          grossWeight: hasManualWaste ? existing.grossWeight : 1000,
+          nettoWeight: hasManualWaste ? existing.nettoWeight : 1000,
         );
       } else {
         final weight = row.unitWeightGrams;

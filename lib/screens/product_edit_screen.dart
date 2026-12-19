@@ -2,6 +2,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
+import '../data/waste_norms.dart';
 import '../models/product.dart';
 import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
@@ -38,6 +39,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   bool _saving = false;
   bool _kbjuBusy = false;
 
+  /// Вариант обработки для сезонной нормы (MVP: дефолтный очищенный/базовый).
+  /// TODO: добавить выбор «очищенный/неочищенный» в карточке продукта.
+  String? _processingVariant;
+
   bool get _isEditing => widget.product != null;
 
   @override
@@ -66,6 +71,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     for (final c in [_priceCtrl, _grossCtrl, _nettoCtrl]) {
       c.addListener(_recalc);
     }
+    _nameCtrl.addListener(_recalc);
   }
 
   static String _initialNumber(double value) {
@@ -76,6 +82,32 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
 
   void _recalc() {
     if (mounted) setState(() {});
+  }
+
+  /// Применить сезонную норму отхода к весам брутто/нетто.
+  /// Нетто (очищенный продукт) сохраняется, брутто пересчитывается;
+  /// если нетто не задано — нетто считается от текущего брутто.
+  void _applySeasonalNorm() {
+    final normPercent = WasteNorms().findWastePercent(
+      _nameCtrl.text.trim(),
+      DateTime.now(),
+      _processingVariant,
+    );
+    if (normPercent == null || !normPercent.isFinite) return;
+    final safePercent = normPercent.clamp(0.0, 99.9).toDouble();
+    final netto = _netto;
+    if (netto > 0) {
+      final gross = netto * 100 / (100 - safePercent);
+      if (!gross.isFinite || gross <= 0) return;
+      _grossCtrl.text = AppFormats.number(gross, decimals: 2);
+    } else {
+      final gross = _gross;
+      if (gross <= 0) return;
+      final newNetto = gross * (100 - safePercent) / 100;
+      if (!newNetto.isFinite || newNetto <= 0) return;
+      _nettoCtrl.text = AppFormats.number(newNetto, decimals: 2);
+    }
+    setState(() {});
   }
 
   @override
@@ -267,6 +299,12 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final preview = _preview;
+    final now = DateTime.now();
+    final seasonalNorm = WasteNorms().findWastePercent(
+      _nameCtrl.text.trim(),
+      now,
+      _processingVariant,
+    );
     final productCategories =
         DatabaseService.instance.getSettings().productCategories;
     final activeCategory = _activeCategory;
@@ -464,7 +502,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                           child: _CalcCell(
                             label: 'Отход',
                             value: weightsValid
-                                ? AppFormats.percent(preview.wastePercent)
+                                ? AppFormats.percent(preview.wastePercentFor(now))
                                 : '—',
                           ),
                         ),
@@ -480,7 +518,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                           child: _CalcCell(
                             label: 'Нетто за кг',
                             value: weightsValid
-                                ? AppFormats.money(preview.pricePerKgNetto)
+                                ? AppFormats.money(preview.pricePerKgNettoFor(now))
                                 : '—',
                             accent: true,
                           ),
@@ -488,6 +526,47 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                       ],
                     ),
                   ),
+                  if (seasonalNorm != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(kRadiusBadge),
+                        border: Border.all(color: AppColors.cardBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Норма на текущий месяц: '
+                              '${AppFormats.percent(seasonalNorm)} (1982)',
+                              style: theme.textTheme.bodySmall!.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              textStyle: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onPressed: _applySeasonalNorm,
+                            child: const Text('Применить норму'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (!weightsValid &&
                       (_grossCtrl.text.isNotEmpty || _nettoCtrl.text.isNotEmpty))
                     Padding(

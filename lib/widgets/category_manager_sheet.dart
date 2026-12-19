@@ -141,7 +141,7 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                 ),
                 const SizedBox(height: 6),
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Expanded(
                       child: TextField(
@@ -156,7 +156,7 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                           hintText: 'Новая категория',
                           isDense: true,
                           contentPadding:
-                              EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+                              EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                         ),
                       ),
                     ),
