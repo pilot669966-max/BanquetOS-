@@ -6,6 +6,7 @@ import '../models/banquet_order.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import 'banquet_estimate_preview_screen.dart';
 import 'order_form_sheet.dart';
 import 'purchase_list_screen.dart';
 
@@ -46,6 +47,16 @@ class _BanquetScreenState extends State<BanquetScreen> {
   Future<void> _editOrder() async {
     final saved = await showOrderFormSheet(context, order: _order);
     if (saved && mounted) setState(_reload);
+  }
+
+  /// Предпросмотр сметы для заказчика с правкой цены и отправкой PDF/текста.
+  Future<void> _openEstimate() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BanquetEstimatePreviewScreen(orderId: widget.orderId),
+      ),
+    );
+    if (mounted) setState(_reload);
   }
 
   Future<void> _deleteOrder() async {
@@ -146,6 +157,11 @@ class _BanquetScreenState extends State<BanquetScreen> {
       appBar: AppBar(
         title: const Text('Меню банкета'),
         actions: [
+          IconButton(
+            tooltip: 'Смета для заказчика',
+            icon: const Icon(LucideIcons.share2, size: 18),
+            onPressed: order == null ? null : _openEstimate,
+          ),
           IconButton(
             tooltip: 'Параметры заказа',
             icon: const Icon(LucideIcons.pencil, size: 18),

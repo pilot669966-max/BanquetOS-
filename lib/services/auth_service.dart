@@ -46,6 +46,10 @@ class AuthService {
   /// Таймаут одного сетевого запроса к Supabase (секунды).
   static const Duration networkTimeout = Duration(seconds: 6);
 
+  /// Страница-заглушка GitHub Pages для сброса пароля.
+  static const String passwordResetRedirectUrl =
+      'https://pilot669966-max.github.io/BanquetOS-/reset-password.html';
+
   /// Допустимое расхождение системных часов назад (анти-чит триала).
   static const Duration clockTolerance = Duration(minutes: 10);
 
@@ -265,6 +269,40 @@ class AuthService {
       );
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return const AuthResult.ok('Письмо отправлено повторно');
+      }
+      if (response.statusCode == 429) {
+        return const AuthResult.fail(
+            'Письмо уже отправлялось недавно. Попробуйте отправить его чуть позже.');
+      }
+      return AuthResult.fail(_httpError(response));
+    } catch (e) {
+      return AuthResult.fail(_networkError(e));
+    }
+  }
+
+  /// Запрос письма для сброса пароля: POST /auth/v1/recover.
+  Future<AuthResult> requestPasswordReset(String email) async {
+    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
+    final key = _supabaseKey ?? KeysService.instance.supabaseKey;
+    if (url == null || key == null) {
+      return const AuthResult.fail(
+          'Supabase не настроен: проверьте SUPABASE_URL и SUPABASE_ANON_KEY в .env.');
+    }
+    try {
+      final uri = Uri.parse('$url/auth/v1/recover').replace(
+        queryParameters: {'redirect_to': passwordResetRedirectUrl},
+      );
+      final response = await _post(
+        uri,
+        headers: _headers(key),
+        body: jsonEncode({
+          'email': email,
+          'redirect_to': passwordResetRedirectUrl,
+        }),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return const AuthResult.ok(
+            'Если этот email зарегистрирован, мы отправили письмо для сброса пароля. Проверьте почту, в том числе папку «Спам».');
       }
       if (response.statusCode == 429) {
         return const AuthResult.fail(

@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/banquet_order.dart';
 
-/// Дизайн-система ChefBook (SPEC.md, раздел 2).
+/// Дизайн-система BanquetOS (SPEC.md, раздел 2).
 /// Чистый высококонтрастный минимализм для работы на кухне одной рукой.
 class AppColors {
   AppColors._();

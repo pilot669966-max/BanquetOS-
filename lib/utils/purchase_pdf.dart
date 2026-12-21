@@ -104,7 +104,7 @@ Future<Uint8List> buildPurchasePdf(BanquetOrder order, PurchaseList list) async 
       footer: (context) => pw.Align(
         alignment: pw.Alignment.centerRight,
         child: pw.Text(
-          'ChefBook · стр. ${context.pageNumber} из ${context.pagesCount}',
+          'BanquetOS · стр. ${context.pageNumber} из ${context.pagesCount}',
           style: secondary.copyWith(fontSize: 9),
         ),
       ),

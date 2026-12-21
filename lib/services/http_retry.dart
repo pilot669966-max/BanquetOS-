@@ -27,6 +27,7 @@ class HttpRetry {
     Future<http.Response> Function() request, {
     String? label,
     String? Function(http.Response response)? retryReason,
+    int retries = maxRetries,
   }) async {
     final tag = label == null ? '[HttpRetry]' : '[HttpRetry][$label]';
     for (var attempt = 0; ; attempt++) {
@@ -37,30 +38,30 @@ class HttpRetry {
             ? 'HTTP ${response.statusCode}'
             : retryReason?.call(response);
         final retryable = reason != null;
-        if (!retryable || attempt >= maxRetries) {
+        if (!retryable || attempt >= retries) {
           if (retryable) {
             debugPrint(
               '$tag попытка $attemptNo: $reason, '
-              'повторы исчерпаны ($maxRetries)',
+              'повторы исчерпаны ($retries)',
             );
           }
           return response;
         }
         debugPrint(
           '$tag попытка $attemptNo: $reason, '
-          'повтор ${attempt + 1}/$maxRetries',
+          'повтор ${attempt + 1}/$retries',
         );
       } on TimeoutException catch (e) {
-        if (attempt >= maxRetries) {
+        if (attempt >= retries) {
           debugPrint(
             '$tag попытка $attemptNo: тайм-аут (${e.message ?? 'timeout'}), '
-            'повторы исчерпаны ($maxRetries)',
+            'повторы исчерпаны ($retries)',
           );
           rethrow;
         }
         debugPrint(
           '$tag попытка $attemptNo: тайм-аут (${e.message ?? 'timeout'}), '
-          'повтор ${attempt + 1}/$maxRetries',
+          'повтор ${attempt + 1}/$retries',
         );
       }
 

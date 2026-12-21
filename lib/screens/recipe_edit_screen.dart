@@ -255,7 +255,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   /// Шторка управления категориями блюд.
   Future<void> _openCategoryManager() async {
     final db = DatabaseService.instance;
-    await showModalBottomSheet<void>(
+    final addedCategory = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.card,
@@ -266,7 +266,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
         title: 'Категории блюд',
         categories: db.getSettings().recipeCategories,
         onAdd: (name) async {
-          await db.addRecipeCategory(name);
+          return await db.addRecipeCategory(name);
         },
         onRemove: (name) async {
           await db.removeRecipeCategory(name);
@@ -276,7 +276,9 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     if (!mounted) return;
     final categories = db.getSettings().recipeCategories;
     setState(() {
-      if (!categories.contains(_category)) {
+      if (addedCategory != null && categories.contains(addedCategory)) {
+        _category = addedCategory;
+      } else if (!categories.contains(_category)) {
         _category = categories.isNotEmpty ? categories.first : kDefaultRecipeCategory;
       }
     });

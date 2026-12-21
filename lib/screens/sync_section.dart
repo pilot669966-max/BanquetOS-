@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/database_service.dart';
+import '../services/auth_service.dart';
 import '../services/keys_service.dart';
 import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
@@ -85,31 +86,29 @@ class _GeminiKeyDialogState extends State<_GeminiKeyDialog> {
 }
 
 /// Секция «Синхронизация и ключи» экрана «Настройки» (Этап 5):
-/// код кухни, автосинхронизация Supabase, загрузка/скачивание,
+/// облачная синхронизация по аккаунту Supabase, загрузка/скачивание,
 /// время последнего обновления, ключ Gemini и резервные копии JSON.
 class SyncSection extends StatefulWidget {
-  const SyncSection({super.key});
+  const SyncSection({super.key, this.auth, this.sync});
+
+  final AuthService? auth;
+  final SyncService? sync;
 
   @override
   State<SyncSection> createState() => _SyncSectionState();
 }
 
 class _SyncSectionState extends State<SyncSection> {
-  late final TextEditingController _codeCtrl;
+  AuthService get _auth => widget.auth ?? AuthService.instance;
+  SyncService get _sync => widget.sync ?? SyncService.instance;
+
   bool _autoSync = false;
   bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
-    _codeCtrl = TextEditingController(text: KeysService.instance.kitchenCode);
     _autoSync = DatabaseService.instance.getSettings().syncEnabled;
-  }
-
-  @override
-  void dispose() {
-    _codeCtrl.dispose();
-    super.dispose();
   }
 
   void _snack(String message) {
@@ -117,34 +116,25 @@ class _SyncSectionState extends State<SyncSection> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _saveCode() async {
-    if (_isSaving) return;
-    setState(() => _isSaving = true);
-    try {
-      await KeysService.instance.setKitchenCode(_codeCtrl.text);
-      if (!mounted) return;
-      _snack(_codeCtrl.text.trim().isEmpty
-          ? 'Код кухни очищен'
-          : 'Код кухни сохранен');
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
   Future<void> _toggleAutoSync(bool value) async {
+    if (!_auth.isLoggedIn) {
+      _snack('Войдите в аккаунт, чтобы включить синхронизацию');
+      return;
+    }
     final db = DatabaseService.instance;
     final settings = db.getSettings()..syncEnabled = value;
     await db.saveSettings(settings);
     if (!mounted) return;
     setState(() => _autoSync = value);
     if (value) {
-      if (SyncService.instance.isConfigured) {
-        final result = await SyncService.instance.syncNow(silent: true);
+      if (_sync.isConfigured) {
+        final result = await _sync.syncNow(silent: true);
         if (!mounted) return;
         setState(() {});
         _snack(result.message);
       } else {
-        _snack('Для автосинхронизации задайте код кухни и ключи Supabase в .env');
+        _snack(
+            'Для автосинхронизации задайте SUPABASE_URL и SUPABASE_ANON_KEY в .env');
       }
     }
   }
@@ -186,12 +176,12 @@ class _SyncSectionState extends State<SyncSection> {
       final data = DatabaseService.instance.exportAll();
       final dir = await getTemporaryDirectory();
       final stamp = DateFormat('yyyy-MM-dd_HHmm').format(DateTime.now());
-      final file = File('${dir.path}/chefbook_backup_$stamp.json');
+      final file = File('${dir.path}/banquetos_backup_$stamp.json');
       await file.writeAsString(jsonEncode(data), flush: true);
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
-          subject: 'Резервная копия ChefBook',
+          subject: 'Резервная копия BanquetOS',
         ),
       );
     } catch (_) {
@@ -273,9 +263,10 @@ class _SyncSectionState extends State<SyncSection> {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
     return ListenableBuilder(
-      listenable: SyncService.instance,
+      listenable: Listenable.merge([_sync, _auth.statusNotifier]),
       builder: (context, _) {
-        final sync = SyncService.instance;
+        final sync = _sync;
+        final auth = _auth;
         final keys = KeysService.instance;
         final lastSync = sync.lastSyncAt;
         final keyStatus = !keys.hasGeminiKey
@@ -292,19 +283,11 @@ class _SyncSectionState extends State<SyncSection> {
                 style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _codeCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Общий код кухни',
-                  helperText: 'Одинаковый код на всех устройствах (id строки в облаке)',
-                  helperStyle: small.copyWith(fontSize: 12),
-                  suffixIcon: IconButton(
-                    tooltip: 'Сохранить код',
-                    icon: const Icon(LucideIcons.check, size: 18),
-                    onPressed: _isSaving ? null : _saveCode,
-                  ),
-                ),
-                onSubmitted: (_) => _saveCode(),
+              Text(
+                auth.isLoggedIn
+                    ? 'Синхронизация привязана к аккаунту: ${auth.userEmail ?? 'аккаунт'}'
+                    : 'Войдите в аккаунт в карточке «Аккаунт», чтобы включить синхронизацию',
+                style: small.copyWith(fontSize: 12.5),
               ),
               // Material-обёртка: карточка красит фон через BoxDecoration,
               // иначе ink-эффект ListTile не виден (assert в debug).
@@ -315,10 +298,10 @@ class _SyncSectionState extends State<SyncSection> {
                   dense: true,
                   title: Text('Автосинхронизация', style: theme.textTheme.bodyMedium),
                   subtitle: Text(
-                    'Загружать изменения в облако через 8 с после правок',
+                    'Загружать изменения в аккаунт через 8 с после правок',
                     style: small.copyWith(fontSize: 12),
                   ),
-                  value: _autoSync,
+                  value: auth.isLoggedIn && _autoSync,
                   onChanged: _toggleAutoSync,
                 ),
               ),
@@ -330,9 +313,9 @@ class _SyncSectionState extends State<SyncSection> {
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
-                      onPressed: sync.busy || _isSaving
+                      onPressed: !auth.isLoggedIn || sync.busy || _isSaving
                           ? null
-                          : () => _runSync(SyncService.instance.upload),
+                          : () => _runSync(() => sync.upload()),
                       icon: const Icon(LucideIcons.uploadCloud, size: 15),
                       label: const Text('В облако'),
                     ),
@@ -344,9 +327,9 @@ class _SyncSectionState extends State<SyncSection> {
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
-                      onPressed: sync.busy || _isSaving
+                      onPressed: !auth.isLoggedIn || sync.busy || _isSaving
                           ? null
-                          : () => _runSync(SyncService.instance.download),
+                          : () => _runSync(() => sync.download()),
                       icon: const Icon(LucideIcons.downloadCloud, size: 15),
                       label: const Text('Из облака'),
                     ),

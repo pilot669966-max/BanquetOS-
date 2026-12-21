@@ -34,7 +34,9 @@ class _FakeAuthService extends AuthService {
   Future<AuthResult> Function(String email, String password)? onSignUp;
   Future<AuthResult> Function(String email, String password)? onSignIn;
   Future<AuthResult> Function(String email)? onResend;
+  Future<AuthResult> Function(String email)? onResetPassword;
   final List<String> resendCalls = [];
+  final List<String> resetCalls = [];
 
   @override
   Future<AuthResult> signUp(String email, String password) async {
@@ -55,6 +57,19 @@ class _FakeAuthService extends AuthService {
     resendCalls.add(email);
     final handler = onResend;
     if (handler == null) return const AuthResult.ok('Письмо отправлено повторно');
+    return handler(email);
+  }
+
+  @override
+  Future<AuthResult> requestPasswordReset(String email) async {
+    resetCalls.add(email);
+    final handler = onResetPassword;
+    if (handler == null) {
+      return const AuthResult.ok(
+        'Если этот email зарегистрирован, мы отправили письмо для сброса '
+        'пароля. Проверьте почту, в том числе папку «Спам».',
+      );
+    }
     return handler(email);
   }
 }
@@ -583,5 +598,167 @@ void main() {
     );
     expect(find.byType(SnackBar), findsOneWidget);
     expect(find.text('Подтвердите email'), findsNothing);
+  });
+
+  testWidgets(
+      'AuthScreen: «Забыли пароль?» видна в режиме входа и отсутствует '
+      'в режиме регистрации', (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Забыли пароль?'), findsOneWidget);
+
+    await tester.tap(find.text('Регистрация'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Забыли пароль?'), findsNothing);
+    expectNoLegacyTexts();
+  });
+
+  testWidgets(
+      'AuthScreen: пустой и некорректный email не отправляют запрос '
+      'и показывают ошибку валидации', (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(TextButton, 'Забыли пароль?'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Введите email'), findsOneWidget);
+    expect(service.resetCalls, isEmpty);
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'bad-email');
+    await tester.tap(find.widgetWithText(TextButton, 'Забыли пароль?'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Некорректный email'), findsOneWidget);
+    expect(service.resetCalls, isEmpty);
+  });
+
+  testWidgets(
+      'AuthScreen: сброс пароля валидирует только email, блокирует элементы '
+      'в полёте и показывает постоянную карточку после успеха',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    final completer = Completer<AuthResult>();
+    service.onResetPassword = (_) => completer.future;
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      '  user@example.com  ',
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Забыли пароль?'));
+    await tester.pump();
+
+    expect(service.resetCalls, ['user@example.com']);
+    expect(
+      tester
+          .widget<TextButton>(
+            find.widgetWithText(TextButton, 'Забыли пароль?'),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<ElevatedButton>(
+            find.widgetWithText(ElevatedButton, 'Войти'),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    completer.complete(const AuthResult.ok(
+      'Если этот email зарегистрирован, мы отправили письмо для сброса '
+      'пароля. Проверьте почту, в том числе папку «Спам».',
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Проверьте почту'), findsOneWidget);
+    expect(find.textContaining('Если этот email зарегистрирован'), findsOneWidget);
+    expect(find.textContaining('user@example.com'), findsOneWidget);
+    expect(find.textContaining('придумайте новый пароль'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+
+    // Карточка постоянная: не исчезает со временем, как SnackBar.
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Проверьте почту'), findsOneWidget);
+  });
+
+  testWidgets(
+      'AuthScreen: «Вернуться ко входу» убирает карточку сброса, оставляет '
+      'режим входа и сохранённый email', (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'user@example.com');
+    await tester.tap(find.widgetWithText(TextButton, 'Забыли пароль?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Проверьте почту'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Вернуться ко входу'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Проверьте почту'), findsNothing);
+    expect(find.widgetWithText(ElevatedButton, 'Войти'), findsOneWidget);
+    expect(find.text('Забыли пароль?'), findsOneWidget);
+    final emailField =
+        tester.widget<TextFormField>(find.byType(TextFormField).at(0));
+    expect(emailField.controller?.text, 'user@example.com');
+  });
+
+  testWidgets(
+      'AuthScreen: ошибка сброса пароля показывает SnackBar, карточка '
+      'не появляется, элементы снова активны', (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    service.onResetPassword = (_) async => const AuthResult.fail(
+          'Письмо уже отправлялось недавно. Попробуйте отправить его чуть позже.',
+        );
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'user@example.com');
+    await tester.tap(find.widgetWithText(TextButton, 'Забыли пароль?'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Письмо уже отправлялось недавно. Попробуйте отправить его чуть позже.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('Проверьте почту'), findsNothing);
+    expect(
+      tester
+          .widget<TextButton>(
+            find.widgetWithText(TextButton, 'Забыли пароль?'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(
+      tester
+          .widget<ElevatedButton>(
+            find.widgetWithText(ElevatedButton, 'Войти'),
+          )
+          .onPressed,
+      isNotNull,
+    );
   });
 }

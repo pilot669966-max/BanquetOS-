@@ -5,7 +5,9 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:material_ui/material_ui.dart';
 
 import 'data/database_service.dart';
+import 'screens/auth_gate.dart';
 import 'screens/main_screen.dart';
+import 'services/auth_service.dart';
 import 'services/keys_service.dart';
 import 'services/sync_service.dart';
 import 'theme/app_theme.dart';
@@ -21,6 +23,8 @@ Future<void> main() async {
     // Без .env приложение работает офлайн; ключи можно задать в настройках.
   }
   await KeysService.instance.init();
+  // Авторизация/сессия/триал: читаем secure storage до запуска UI.
+  await AuthService.instance.init();
   // Автосинхронизация с облаком (если включена в настройках).
   SyncService.instance.start();
   runApp(const ChefBookApp());
@@ -32,7 +36,7 @@ class ChefBookApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'ChefBook',
+      title: 'BanquetOS',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       locale: const Locale('ru'),
@@ -42,7 +46,7 @@ class ChefBookApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      home: const MainScreen(),
+      home: const AuthGate(child: MainScreen()),
     );
   }
 }

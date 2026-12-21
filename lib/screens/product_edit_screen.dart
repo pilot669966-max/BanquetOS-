@@ -225,7 +225,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   /// Шторка управления категориями продуктов.
   Future<void> _openCategoryManager() async {
     final db = DatabaseService.instance;
-    await showModalBottomSheet<void>(
+    final addedCategory = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.card,
@@ -236,7 +236,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
         title: 'Категории продуктов',
         categories: db.getSettings().productCategories,
         onAdd: (name) async {
-          await db.addProductCategory(name);
+          return await db.addProductCategory(name);
         },
         onRemove: (name) async {
           await db.removeProductCategory(name);
@@ -246,7 +246,9 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     if (!mounted) return;
     final categories = db.getSettings().productCategories;
     setState(() {
-      if (!categories.contains(_category)) {
+      if (addedCategory != null && categories.contains(addedCategory)) {
+        _category = addedCategory;
+      } else if (!categories.contains(_category)) {
         _category = categories.isNotEmpty ? categories.first : Product.defaultCategory;
       }
     });

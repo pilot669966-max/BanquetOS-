@@ -7,6 +7,7 @@ import '../models/product.dart';
 import '../services/gemini_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/auth_status_card.dart';
 import 'sync_section.dart';
 
 /// Экран 4: «Настройки» — наценки, автопересчёт цен и калькулятор маржи.
@@ -289,6 +290,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const AuthStatusCard(),
+              const SizedBox(height: 10),
               _SettingsCard(
                 title: 'Наценки',
                 children: [

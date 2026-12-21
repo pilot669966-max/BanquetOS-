@@ -431,6 +431,116 @@ void main() {
       expect(result.errorMessage, contains('Supabase не настроен'));
     });
 
+    test('requestPasswordReset: успех — POST /auth/v1/recover с email и redirect_to',
+        () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/auth/v1/recover');
+        expect(request.headers['apikey'], 'anon-key');
+        expect(
+          request.url.queryParameters['redirect_to'],
+          AuthService.passwordResetRedirectUrl,
+        );
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['email'], 'chef@example.com');
+        expect(body['redirect_to'], AuthService.passwordResetRedirectUrl);
+        return http.Response('{}', 200);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.requestPasswordReset('chef@example.com');
+
+      expect(result.success, isTrue);
+      expect(result.errorMessage, contains('Если этот email зарегистрирован'));
+      expect(service.isLoggedIn, isFalse);
+      expect(await storage.read(key: AuthService.kSessionTokenKey), isNull);
+    });
+
+    test('requestPasswordReset: 429 → слишком частая отправка', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({'message': 'Too many requests'}),
+            429,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.requestPasswordReset('chef@example.com');
+
+      expect(result.success, isFalse);
+      expect(result.errorMessage, contains('Письмо уже отправлялось недавно'));
+    });
+
+    test('requestPasswordReset: 500 → ошибка Supabase', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({'message': 'Server error'}),
+            500,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.requestPasswordReset('chef@example.com');
+
+      expect(result.success, isFalse);
+      expect(result.errorMessage, contains('Ошибка Supabase 500'));
+    });
+
+    test('requestPasswordReset: сетевая ошибка → сообщение о подключении',
+        () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async {
+        throw http.ClientException('connection failed');
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.requestPasswordReset('chef@example.com');
+
+      expect(result.success, isFalse);
+      expect(result.errorMessage, contains('Нет подключения к Supabase'));
+    });
+
+    test('requestPasswordReset: таймаут 6 секунд → сообщение о таймауте',
+        () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async {
+        await Future<void>.delayed(const Duration(seconds: 10));
+        return http.Response('{}', 200);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final stopwatch = Stopwatch()..start();
+      final result = await service.requestPasswordReset('chef@example.com');
+      stopwatch.stop();
+
+      expect(result.success, isFalse);
+      expect(result.errorMessage, contains('таймаут'));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 8)));
+    }, timeout: const Timeout(Duration(seconds: 15)));
+
+    test('requestPasswordReset: без конфигурации Supabase → ошибка настройки',
+        () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async {
+        fail('Запрос не должен отправляться без конфигурации Supabase');
+      });
+      final service = AuthService(
+        storage: storage,
+        client: client,
+        now: () => fixedNow,
+      );
+      await service.init();
+
+      final result = await service.requestPasswordReset('chef@example.com');
+
+      expect(result.success, isFalse);
+      expect(result.errorMessage, contains('Supabase не настроен'));
+    });
+
     test('signUp с access_token: сессия сохранена, authenticated, isOffline false',
         () async {
       FlutterSecureStorage.setMockInitialValues({});

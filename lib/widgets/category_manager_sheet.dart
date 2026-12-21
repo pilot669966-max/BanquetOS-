@@ -18,7 +18,7 @@ class CategoryManagerSheet extends StatefulWidget {
 
   final String title;
   final List<String> categories;
-  final Future<void> Function(String category) onAdd;
+  final Future<bool> Function(String category) onAdd;
   final Future<void> Function(String category) onRemove;
 
   @override
@@ -60,13 +60,21 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
       _error = null;
     });
     try {
-      await widget.onAdd(value);
+      final success = await widget.onAdd(value);
       if (!mounted) return;
-      setState(() {
-        _categories = [..._categories, value];
-        _controller.clear();
-        _busy = false;
-      });
+      if (success) {
+        setState(() {
+          _categories = [..._categories, value];
+          _controller.clear();
+          _busy = false;
+        });
+        Navigator.of(context).pop(value);
+      } else {
+        setState(() {
+          _busy = false;
+          _error = 'Не удалось добавить категорию';
+        });
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -100,6 +108,14 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
         _error = 'Не удалось удалить категорию';
       });
     }
+  }
+
+  /// Подсказка поля добавления зависит от того, чем управляем: блюда или продукты.
+  String get _addHint {
+    final title = widget.title.toLowerCase();
+    if (title.contains('блюд')) return 'Новая категория блюд';
+    if (title.contains('продукт')) return 'Новая категория продуктов';
+    return 'Новая категория';
   }
 
   @override
@@ -145,6 +161,7 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                   children: [
                     Expanded(
                       child: TextField(
+                        key: const Key('category-add-field'),
                         controller: _controller,
                         textCapitalization: TextCapitalization.sentences,
                         textInputAction: TextInputAction.done,
@@ -152,11 +169,11 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                         onChanged: (_) {
                           if (_error != null) setState(() => _error = null);
                         },
-                        decoration: const InputDecoration(
-                          hintText: 'Новая категория',
+                        decoration: InputDecoration(
+                          hintText: _addHint,
                           isDense: true,
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 12),
                         ),
                       ),
                     ),
@@ -164,7 +181,12 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                     SizedBox(
                       height: 48,
                       child: ElevatedButton.icon(
+                        key: const Key('category-add-button'),
                         style: ElevatedButton.styleFrom(
+                          // Глобальная тема задаёт minimumSize с бесконечной
+                          // шириной (для кнопок на всю ширину). Внутри Row
+                          // ширина не ограничена, поэтому переопределяем её.
+                          minimumSize: const Size(0, kMinTouchTarget),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(kRadiusButton),

@@ -45,6 +45,16 @@ class KeysService {
     return (value == null || value.isEmpty) ? null : value;
   }
 
+  /// Значение из --dart-define (компилируемая конфигурация без .env).
+  String? _fromDefine(String name) {
+    final value = switch (name) {
+      'SUPABASE_URL' => const String.fromEnvironment('SUPABASE_URL'),
+      'SUPABASE_ANON_KEY' => const String.fromEnvironment('SUPABASE_ANON_KEY'),
+      _ => '',
+    }.trim();
+    return value.isEmpty ? null : value;
+  }
+
   // ---------- Gemini ----------
 
   String? get geminiKey =>
@@ -68,7 +78,9 @@ class KeysService {
   // ---------- Supabase ----------
 
   String? get supabaseUrl {
-    final raw = _nonEmpty(_supabaseUrl) ?? _fromEnv('SUPABASE_URL');
+    final raw = _nonEmpty(_supabaseUrl) ??
+        _fromDefine('SUPABASE_URL') ??
+        _fromEnv('SUPABASE_URL');
     if (raw == null) return null;
     var url = raw.trim();
     // Типичная опечатка: потерянная «h» в https://.
@@ -83,7 +95,9 @@ class KeysService {
   }
 
   String? get supabaseKey =>
-      _nonEmpty(_supabaseKey) ?? _fromEnv('SUPABASE_ANON_KEY');
+      _nonEmpty(_supabaseKey) ??
+      _fromDefine('SUPABASE_ANON_KEY') ??
+      _fromEnv('SUPABASE_ANON_KEY');
 
   bool get hasSupabase => supabaseUrl != null && supabaseKey != null;
 

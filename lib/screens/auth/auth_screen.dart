@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
+import 'reset_sent_card.dart';
 
 /// Экран входа/регистрации по email и паролю.
 /// Показывается AuthGate, когда триал истёк и нет входа.
@@ -18,6 +19,8 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   late final AuthService _service;
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final GlobalKey<FormFieldState<String>> _emailFieldKey =
+      GlobalKey<FormFieldState<String>>();
   final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _passwordCtrl = TextEditingController();
 
@@ -25,9 +28,13 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _obscure = true;
   bool _busy = false;
   bool _resending = false;
+  bool _resetting = false;
 
   /// Email, ожидающий подтверждения после регистрации без сессии.
   String? _pendingEmail;
+
+  /// Email, на который отправлено письмо сброса пароля.
+  String? _resetSentEmail;
 
   @override
   void initState() {
@@ -63,7 +70,7 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Future<void> _submit() async {
-    if (_busy) return;
+    if (_busy || _resetting) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
@@ -108,6 +115,33 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  Future<void> _requestPasswordReset() async {
+    if (_busy || _resetting) return;
+    final email = _emailCtrl.text.trim();
+    // Для сброса пароля проверяется только email.
+    if (!(_emailFieldKey.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _resetting = true);
+    try {
+      final result = await _service.requestPasswordReset(email);
+      if (!mounted) return;
+      if (result.success) {
+        setState(() => _resetSentEmail = email);
+      } else {
+        _snack(result.errorMessage ?? 'Не удалось отправить письмо');
+      }
+    } finally {
+      if (mounted) setState(() => _resetting = false);
+    }
+  }
+
+  void _backToLoginFromReset() {
+    setState(() {
+      _resetSentEmail = null;
+      _register = false;
+    });
+  }
+
   void _goToLogin() {
     setState(() {
       _register = false;
@@ -128,7 +162,12 @@ class _AuthScreenState extends State<AuthScreen> {
               const SizedBox(height: 8),
               const _AuthHeader(),
               const SizedBox(height: 16),
-              if (_pendingEmail != null)
+              if (_resetSentEmail != null)
+                ResetSentCard(
+                  email: _resetSentEmail!,
+                  onBack: _backToLoginFromReset,
+                )
+              else if (_pendingEmail != null)
                 _buildPendingEmail()
               else
                 _buildAccountForm(theme),
@@ -180,11 +219,12 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
             const SizedBox(height: 16),
             TextFormField(
+              key: _emailFieldKey,
               controller: _emailCtrl,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
               autocorrect: false,
-              enabled: !_busy,
+              enabled: !_busy && !_resetting,
               decoration: const InputDecoration(
                 labelText: 'Email',
                 prefixIcon: Icon(LucideIcons.mail, size: 18),
@@ -195,7 +235,7 @@ class _AuthScreenState extends State<AuthScreen> {
             TextFormField(
               controller: _passwordCtrl,
               obscureText: _obscure,
-              enabled: !_busy,
+              enabled: !_busy && !_resetting,
               textInputAction: TextInputAction.done,
               onFieldSubmitted: (_) => _submit(),
               decoration: InputDecoration(
@@ -214,7 +254,7 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
             const SizedBox(height: 16),
             ElevatedButton(
-              onPressed: _busy ? null : _submit,
+              onPressed: _busy || _resetting ? null : _submit,
               child: _busy
                   ? const SizedBox(
                       width: 18,
@@ -226,6 +266,13 @@ class _AuthScreenState extends State<AuthScreen> {
                     )
                   : Text(_register ? 'Зарегистрироваться' : 'Войти'),
             ),
+            if (!_register) ...[
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _busy || _resetting ? null : _requestPasswordReset,
+                child: const Text('Забыли пароль?'),
+              ),
+            ],
             if (_register) ...[
               const SizedBox(height: 8),
               Text(
@@ -345,7 +392,7 @@ class _AuthHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        Text('ChefBook', style: theme.textTheme.headlineSmall),
+        Text('BanquetOS', style: theme.textTheme.headlineSmall),
         const SizedBox(height: 4),
         Text(
           'Войдите в аккаунт или зарегистрируйтесь',
