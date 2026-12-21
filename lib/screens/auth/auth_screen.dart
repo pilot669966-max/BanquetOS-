@@ -1,0 +1,443 @@
+import 'package:lucide_icons/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../services/auth_service.dart';
+import '../../theme/app_theme.dart';
+
+/// Экран входа/регистрации по email и паролю.
+/// Показывается AuthGate, когда триал истёк и нет входа.
+class AuthScreen extends StatefulWidget {
+  const AuthScreen({super.key, this.service});
+
+  final AuthService? service;
+
+  @override
+  State<AuthScreen> createState() => _AuthScreenState();
+}
+
+class _AuthScreenState extends State<AuthScreen> {
+  late final AuthService _service;
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  final TextEditingController _emailCtrl = TextEditingController();
+  final TextEditingController _passwordCtrl = TextEditingController();
+
+  bool _register = false;
+  bool _obscure = true;
+  bool _busy = false;
+  bool _resending = false;
+
+  /// Email, ожидающий подтверждения после регистрации без сессии.
+  String? _pendingEmail;
+
+  @override
+  void initState() {
+    super.initState();
+    _service = widget.service ?? AuthService.instance;
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  static final RegExp _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+  String? _validateEmail(String? value) {
+    final v = (value ?? '').trim();
+    if (v.isEmpty) return 'Введите email';
+    return _emailRe.hasMatch(v) ? null : 'Некорректный email';
+  }
+
+  String? _validatePassword(String? value) {
+    final v = value ?? '';
+    if (v.isEmpty) return 'Введите пароль';
+    if (v.length < 6) return 'Пароль не короче 6 символов';
+    return null;
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _busy = true);
+    final email = _emailCtrl.text.trim();
+    final password = _passwordCtrl.text;
+    try {
+      final result = _register
+          ? await _service.signUp(email, password)
+          : await _service.signIn(email, password);
+      if (!mounted) return;
+      if (result.success) {
+        // Регистрация без сессии: показываем постоянный блок подтверждения.
+        if (result.emailConfirmationRequired) {
+          setState(() => _pendingEmail = email);
+          return;
+        }
+        // Информационное сообщение (например, о подтверждении email).
+        if (result.errorMessage != null) _snack(result.errorMessage!);
+        // Если экран открыт поверх приложения (из баннера/настроек) — закрываем;
+        // корневой экран переключит AuthGate по statusNotifier.
+        if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+      } else {
+        _snack(result.errorMessage ?? 'Не удалось выполнить вход');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resendConfirmation() async {
+    final email = _pendingEmail;
+    if (email == null || _resending) return;
+    setState(() => _resending = true);
+    try {
+      final result = await _service.resendConfirmation(email);
+      if (!mounted) return;
+      _snack(result.success
+          ? (result.errorMessage ?? 'Письмо отправлено повторно')
+          : (result.errorMessage ?? 'Не удалось отправить письмо'));
+    } finally {
+      if (mounted) setState(() => _resending = false);
+    }
+  }
+
+  void _goToLogin() {
+    setState(() {
+      _register = false;
+      _pendingEmail = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 8),
+              const _AuthHeader(),
+              const SizedBox(height: 16),
+              if (_pendingEmail != null)
+                _buildPendingEmail()
+              else
+                _buildAccountForm(theme),
+              const SizedBox(height: 16),
+              const _OfflineHint(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPendingEmail() {
+    return _PendingEmailCard(
+      email: _pendingEmail!,
+      resending: _resending,
+      onResend: _resendConfirmation,
+      onGoToLogin: _goToLogin,
+    );
+  }
+
+  Widget _buildAccountForm(ThemeData theme) {
+    return Container(
+      decoration: cardDecoration(),
+      padding: const EdgeInsets.all(16),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _SegmentButton(
+                    label: 'Вход',
+                    selected: !_register,
+                    onTap: () => setState(() => _register = false),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _SegmentButton(
+                    label: 'Регистрация',
+                    selected: _register,
+                    onTap: () => setState(() => _register = true),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _emailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autocorrect: false,
+              enabled: !_busy,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                prefixIcon: Icon(LucideIcons.mail, size: 18),
+              ),
+              validator: _validateEmail,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _passwordCtrl,
+              obscureText: _obscure,
+              enabled: !_busy,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                labelText: 'Пароль',
+                prefixIcon: const Icon(LucideIcons.lock, size: 18),
+                suffixIcon: IconButton(
+                  tooltip: _obscure ? 'Показать пароль' : 'Скрыть пароль',
+                  icon: Icon(
+                    _obscure ? LucideIcons.eye : LucideIcons.eyeOff,
+                    size: 18,
+                  ),
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                ),
+              ),
+              validator: _validatePassword,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: _busy ? null : _submit,
+              child: _busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.card,
+                      ),
+                    )
+                  : Text(_register ? 'Зарегистрироваться' : 'Войти'),
+            ),
+            if (_register) ...[
+              const SizedBox(height: 8),
+              Text(
+                'После регистрации на указанный email придёт письмо '
+                'для подтверждения.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+}
+
+/// Постоянный блок ожидания подтверждения email после регистрации.
+class _PendingEmailCard extends StatelessWidget {
+  const _PendingEmailCard({
+    required this.email,
+    required this.resending,
+    required this.onResend,
+    required this.onGoToLogin,
+  });
+
+  final String email;
+  final bool resending;
+  final VoidCallback onResend;
+  final VoidCallback onGoToLogin;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      decoration: cardDecoration(),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.badgeNewBg,
+                  borderRadius: BorderRadius.circular(kRadiusCard),
+                ),
+                child: const Icon(
+                  LucideIcons.mailCheck,
+                  size: 24,
+                  color: AppColors.badgeNewText,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  'Подтвердите email',
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Мы отправили письмо на $email. Перейдите по ссылке из письма, '
+            'затем вернитесь в приложение и войдите.',
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Если адрес новый — проверьте почту. '
+            'Если вы уже регистрировались — войдите.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton(
+            onPressed: resending ? null : onResend,
+            child: resending
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.card,
+                    ),
+                  )
+                : const Text('Отправить письмо ещё раз'),
+          ),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: resending ? null : onGoToLogin,
+            child: const Text('Перейти ко входу'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Шапка экрана: логотип и название приложения.
+class _AuthHeader extends StatelessWidget {
+  const _AuthHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Container(
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(
+            color: AppColors.badgeAgreedBg,
+            borderRadius: BorderRadius.circular(kRadiusCard),
+          ),
+          child: const Icon(
+            LucideIcons.chefHat,
+            size: 32,
+            color: AppColors.accent,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text('ChefBook', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 4),
+        Text(
+          'Войдите в аккаунт или зарегистрируйтесь',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+/// Кнопка-сегмент переключателя (активная — изумрудная).
+class _SegmentButton extends StatelessWidget {
+  const _SegmentButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: selected ? AppColors.accent : AppColors.card,
+      borderRadius: BorderRadius.circular(kRadiusButton),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(kRadiusButton),
+        child: Container(
+          height: 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(kRadiusButton),
+            border: Border.all(
+              color: selected ? AppColors.accent : AppColors.cardBorder,
+            ),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelMedium!.copyWith(
+              color: selected ? AppColors.card : AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Подсказка об офлайн-режиме.
+class _OfflineHint extends StatelessWidget {
+  const _OfflineHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.badgeNewBg,
+        borderRadius: BorderRadius.circular(kRadiusCard),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            LucideIcons.wifiOff,
+            size: 16,
+            color: AppColors.badgeNewText,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'После входа приложение работает без интернета.',
+              style: theme.textTheme.bodySmall!.copyWith(
+                color: AppColors.badgeNewText,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,648 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show SocketException;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+import '../models/auth_models.dart';
+import 'http_retry.dart';
+import 'keys_service.dart';
+
+/// Авторизация (Supabase Auth REST), сохранённая сессия и 14-дневный триал.
+///
+/// Реактивное состояние: [statusNotifier] — [ValueNotifier<AuthStatus>].
+/// Сессия и дата старта триала хранятся в [FlutterSecureStorage]
+/// (не в Hive), чтобы пользователь не мог обнулить триал очисткой кэша.
+///
+/// Для тестов конструктор принимает мок хранилища ([FlutterSecureStorage]
+/// через `setMockInitialValues` или подмену платформы) и HTTP-клиент.
+class AuthService {
+  AuthService({
+    FlutterSecureStorage? storage,
+    http.Client? client,
+    DateTime Function()? now,
+    String? supabaseUrl,
+    String? supabaseKey,
+    this.trialDays = defaultTrialDays,
+  })  : _storage = storage ?? const FlutterSecureStorage(aOptions: AndroidOptions()),
+        // Приватный named-параметр нельзя передать из тестов (другая library),
+        // поэтому имя параметра открытое, а поле приватное.
+        // ignore: prefer_initializing_formals
+        _client = client,
+        _now = now ?? DateTime.now,
+        // ignore: prefer_initializing_formals
+        _supabaseUrl = supabaseUrl,
+        // ignore: prefer_initializing_formals
+        _supabaseKey = supabaseKey;
+
+  /// Единственный экземпляр для продакшена (см. Этап 4 — main.dart).
+  static final AuthService instance = AuthService();
+
+  /// Длительность пробного периода по умолчанию.
+  static const int defaultTrialDays = 14;
+
+  /// Таймаут одного сетевого запроса к Supabase (секунды).
+  static const Duration networkTimeout = Duration(seconds: 6);
+
+  /// Допустимое расхождение системных часов назад (анти-чит триала).
+  static const Duration clockTolerance = Duration(minutes: 10);
+
+  /// Таймаут операций с secure storage: если плагин недоступен/завис,
+  /// приложение не блокируется навсегда и работает в памяти.
+  static const Duration storageTimeout = Duration(seconds: 2);
+
+  // Ключи в flutter_secure_storage.
+  static const kSessionTokenKey = 'auth_session_token';
+  static const kUserEmailKey = 'auth_user_email';
+  static const kTrialStartedAtKey = 'auth_trial_started_at';
+  static const kLastSeenAtKey = 'auth_last_seen_at';
+  static const kRefreshTokenKey = 'auth_refresh_token';
+  static const kUserIdKey = 'auth_user_id';
+  static const kTokenExpiresAtKey = 'auth_token_expires_at';
+
+  /// Запас до истечения access-токена, после которого нужен refresh.
+  static const Duration tokenRefreshLeeway = Duration(seconds: 30);
+
+  final FlutterSecureStorage _storage;
+  final http.Client? _client;
+  final DateTime Function() _now;
+  final String? _supabaseUrl;
+  final String? _supabaseKey;
+  final int trialDays;
+
+  /// Реактивный статус доступа — слушают AuthGate и UI-карточки.
+  final ValueNotifier<AuthStatus> statusNotifier =
+      ValueNotifier<AuthStatus>(const AuthStatus(state: AuthAccessState.unauthenticated));
+
+  String? _sessionToken;
+  String? _userEmail;
+  String? _refreshToken;
+  String? _userId;
+  DateTime? _tokenExpiresAt;
+  Future<bool>? _refreshInFlight;
+  int _sessionEpoch = 0;
+  DateTime? _trialStartedAt;
+  DateTime? _lastSeenAt;
+  bool _clockTampered = false;
+  bool _ready = false;
+  bool _offline = false;
+
+  bool get isReady => _ready;
+
+  bool get isLoggedIn => (_sessionToken ?? '').isNotEmpty;
+
+  /// Текущий access-токен сессии (null, если сессии нет).
+  String? get accessToken => isLoggedIn ? _sessionToken : null;
+
+  /// ID пользователя Supabase (null, если сессии нет или он неизвестен).
+  String? get userId => isLoggedIn ? _userId : null;
+
+  int get trialDaysLeft => trialDaysLeftAt(_trialStartedAt, now: _now(), trialDays: trialDays);
+
+  String? get userEmail => _userEmail;
+
+  // ---------- Инициализация и триал ----------
+
+  /// Идемпотентная инициализация: читает secure storage, при первом запуске
+  /// стартует 14-дневный триал (записывает `auth_trial_started_at`).
+  Future<void> init() async {
+    if (_ready) return;
+    try {
+      _sessionToken = await _readSecure(kSessionTokenKey);
+      _userEmail = await _readSecure(kUserEmailKey);
+      final refreshRaw = await _readSecure(kRefreshTokenKey);
+      _refreshToken = (refreshRaw != null && refreshRaw.isNotEmpty) ? refreshRaw : null;
+      final userIdRaw = await _readSecure(kUserIdKey);
+      _userId = (userIdRaw != null && userIdRaw.isNotEmpty) ? userIdRaw : null;
+      final expiresRaw = await _readSecure(kTokenExpiresAtKey);
+      _tokenExpiresAt = (expiresRaw != null && expiresRaw.isNotEmpty)
+          ? DateTime.tryParse(expiresRaw)?.toUtc()
+          : null;
+      final trialRaw = await _readSecure(kTrialStartedAtKey);
+      _trialStartedAt =
+          (trialRaw != null && trialRaw.isNotEmpty) ? DateTime.tryParse(trialRaw) : null;
+      final lastSeenRaw = await _readSecure(kLastSeenAtKey);
+      _lastSeenAt = (lastSeenRaw != null && lastSeenRaw.isNotEmpty)
+          ? DateTime.tryParse(lastSeenRaw)
+          : null;
+    } catch (_) {
+      // Хранилище недоступно (тесты/эмулятор) — работаем только в памяти.
+    }
+    // Сессия из хранилища ещё не подтверждена онлайн — офлайн-режим.
+    // Старые сессии без user_id/срока: восстанавливаем из payload JWT.
+    if (isLoggedIn) {
+      _offline = true;
+      final jwt = decodeJwtPayload(_sessionToken!);
+      if (jwt != null) {
+        if (_userId == null) {
+          final sub = jwt['sub'];
+          if (sub is String && sub.isNotEmpty) _userId = sub;
+        }
+        _tokenExpiresAt ??= _jwtExpiry(jwt);
+      }
+    }
+    // Анти-чит: перевод системных часов назад более чем на 10 минут.
+    final now = _now().toUtc();
+    final lastSeen = _lastSeenAt;
+    if (lastSeen != null && lastSeen.difference(now) > clockTolerance) {
+      _clockTampered = true;
+    } else {
+      _clockTampered = false;
+      if (lastSeen == null || now.isAfter(lastSeen)) {
+        _lastSeenAt = now;
+        try {
+          await _writeSecure(
+            kLastSeenAtKey,
+            now.toIso8601String(),
+          );
+        } catch (_) {}
+      }
+    }
+    // Авто-старт триала при первом запуске.
+    if (_trialStartedAt == null) {
+      _trialStartedAt = _now();
+      try {
+        await _writeSecure(
+          kTrialStartedAtKey,
+          _trialStartedAt!.toUtc().toIso8601String(),
+        );
+      } catch (_) {}
+    }
+    _ready = true;
+    _emit();
+  }
+
+  // ---------- Онлайн: Supabase Auth REST ----------
+
+  /// Вход по email+паролю: POST /auth/v1/token?grant_type=password.
+  Future<AuthResult> signIn(String email, String password) async {
+    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
+    final key = _supabaseKey ?? KeysService.instance.supabaseKey;
+    if (url == null || key == null) {
+      return const AuthResult.fail(
+          'Supabase не настроен: проверьте SUPABASE_URL и SUPABASE_ANON_KEY в .env.');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$url/auth/v1/token?grant_type=password'),
+        headers: _headers(key),
+        body: jsonEncode({'email': email, 'password': password}),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final session = _parseSessionResponse(_decodeJson(response), fallbackEmail: email);
+        if (session == null) {
+          return const AuthResult.fail('Не удалось получить токен сессии.');
+        }
+        await _saveSession(session);
+        return const AuthResult.ok();
+      }
+      if (response.statusCode == 400 || response.statusCode == 401) {
+        final data = _decodeJson(response);
+        final errorCode = data?['error_code'];
+        final message = (data?['message'] as String?) ?? '';
+        if (errorCode == 'email_not_confirmed' ||
+            message.toLowerCase().contains('email not confirmed')) {
+          return const AuthResult.fail(
+              'Подтвердите email по ссылке из письма, затем войдите.');
+        }
+        return const AuthResult.fail('Неверный email или пароль.');
+      }
+      return AuthResult.fail(_httpError(response));
+    } catch (e) {
+      return AuthResult.fail(_networkError(e));
+    }
+  }
+
+  /// Регистрация: POST /auth/v1/signup.
+  Future<AuthResult> signUp(String email, String password) async {
+    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
+    final key = _supabaseKey ?? KeysService.instance.supabaseKey;
+    if (url == null || key == null) {
+      return const AuthResult.fail(
+          'Supabase не настроен: проверьте SUPABASE_URL и SUPABASE_ANON_KEY в .env.');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$url/auth/v1/signup'),
+        headers: _headers(key),
+        body: jsonEncode({'email': email, 'password': password}),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final session = _parseSessionResponse(_decodeJson(response), fallbackEmail: email);
+        if (session != null) {
+          await _saveSession(session);
+          return const AuthResult.ok();
+        }
+        return const AuthResult.ok(
+          'Регистрация выполнена — подтвердите email по ссылке',
+          true,
+        );
+      }
+      if (response.statusCode == 422) {
+        return const AuthResult.fail('Такой email уже зарегистрирован');
+      }
+      return AuthResult.fail(_httpError(response));
+    } catch (e) {
+      return AuthResult.fail(_networkError(e));
+    }
+  }
+
+  /// Повторная отправка письма подтверждения: POST /auth/v1/resend.
+  Future<AuthResult> resendConfirmation(String email) async {
+    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
+    final key = _supabaseKey ?? KeysService.instance.supabaseKey;
+    if (url == null || key == null) {
+      return const AuthResult.fail(
+          'Supabase не настроен: проверьте SUPABASE_URL и SUPABASE_ANON_KEY в .env.');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$url/auth/v1/resend'),
+        headers: _headers(key),
+        body: jsonEncode({'type': 'signup', 'email': email}),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return const AuthResult.ok('Письмо отправлено повторно');
+      }
+      if (response.statusCode == 429) {
+        return const AuthResult.fail(
+            'Письмо уже отправлялось недавно. Попробуйте отправить его чуть позже.');
+      }
+      return AuthResult.fail(_httpError(response));
+    } catch (e) {
+      return AuthResult.fail(_networkError(e));
+    }
+  }
+
+  /// Продлевает сессию по refresh_token, если access-токен истёк
+  /// (порог [tokenRefreshLeeway]) или передан [force].
+  Future<bool> ensureFreshAccessToken({bool force = false}) {
+    if (accessToken == null) return Future.value(false);
+    if (!force && !_isAccessTokenExpired()) return Future.value(true);
+    final refreshToken = _refreshToken;
+    if (refreshToken == null || refreshToken.isEmpty) {
+      return Future.value(_markOffline(_sessionEpoch));
+    }
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final epoch = _sessionEpoch;
+    final future = _refreshAccessToken(refreshToken, epoch);
+    _refreshInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    });
+  }
+
+  /// Помечает сессию офлайн, если она ещё актуальна, и уведомляет UI
+  /// только при изменении флага. Всегда возвращает false.
+  bool _markOffline(int epoch) {
+    if (epoch != _sessionEpoch || !isLoggedIn) return false;
+    if (!_offline) {
+      _offline = true;
+      _emit();
+    }
+    return false;
+  }
+
+  /// Выход: best-effort POST /auth/v1/logout, очистка сессии.
+  /// Триал (`auth_trial_started_at`) и анти-чит (`auth_last_seen_at`) не сбрасываются.
+  Future<void> signOut() async {
+    // Сессия устаревает сразу: незавершённый refresh не применит результат.
+    _sessionEpoch++;
+    _refreshInFlight = null;
+    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
+    if (isLoggedIn && url != null) {
+      try {
+        await _post(
+          Uri.parse('$url/auth/v1/logout'),
+          headers: {
+            ..._headers(_supabaseKey ?? KeysService.instance.supabaseKey ?? ''),
+            'Authorization': 'Bearer $_sessionToken',
+          },
+        );
+        // Ошибки выхода игнорируются — сессия очищается локально в любом случае.
+      } catch (_) {}
+    }
+    _sessionToken = null;
+    _userEmail = null;
+    _refreshToken = null;
+    _userId = null;
+    _tokenExpiresAt = null;
+    _offline = false;
+    try {
+      await _deleteSecure(kSessionTokenKey);
+      await _deleteSecure(kUserEmailKey);
+      await _deleteSecure(kRefreshTokenKey);
+      await _deleteSecure(kUserIdKey);
+      await _deleteSecure(kTokenExpiresAtKey);
+      // auth_trial_started_at и auth_last_seen_at не удаляем:
+      // выход из аккаунта не должен сбрасывать триал и анти-чит часов.
+    } catch (_) {}
+    _emit();
+  }
+
+  // ---------- Внутреннее ----------
+
+  Future<void> _saveSession(_SessionData session) async {
+    _sessionEpoch++;
+    _refreshInFlight = null;
+    _offline = false;
+    await _applySession(session);
+    await _touchLastSeen();
+    _emit();
+  }
+
+  /// Записывает сессию в память и secure storage без событий статуса.
+  /// Отсутствующие в ответе поля очищают соответствующие ключи.
+  Future<void> _applySession(_SessionData session) async {
+    _sessionToken = session.token;
+    _userEmail = session.email;
+    _refreshToken = session.refreshToken;
+    _userId = session.userId;
+    _tokenExpiresAt = session.expiresAt?.toUtc();
+    try {
+      await _writeSecure(kSessionTokenKey, session.token);
+      await _writeSecure(kUserEmailKey, session.email);
+      final refresh = session.refreshToken;
+      if (refresh != null && refresh.isNotEmpty) {
+        await _writeSecure(kRefreshTokenKey, refresh);
+      } else {
+        await _deleteSecure(kRefreshTokenKey);
+      }
+      final userId = session.userId;
+      if (userId != null && userId.isNotEmpty) {
+        await _writeSecure(kUserIdKey, userId);
+      } else {
+        await _deleteSecure(kUserIdKey);
+      }
+      final expiresAt = session.expiresAt;
+      if (expiresAt != null) {
+        await _writeSecure(kTokenExpiresAtKey, expiresAt.toUtc().toIso8601String());
+      } else {
+        await _deleteSecure(kTokenExpiresAtKey);
+      }
+    } catch (_) {}
+  }
+
+  bool _isAccessTokenExpired() {
+    final expiresAt = _tokenExpiresAt;
+    if (expiresAt == null) return false;
+    final threshold = expiresAt.subtract(tokenRefreshLeeway);
+    return !_now().toUtc().isBefore(threshold);
+  }
+
+  Future<bool> _refreshAccessToken(String refreshToken, int epoch) async {
+    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
+    final key = _supabaseKey ?? KeysService.instance.supabaseKey;
+    if (url == null || key == null) return _markOffline(epoch);
+    try {
+      final response = await _post(
+        Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
+        headers: _headers(key),
+        body: jsonEncode({'refresh_token': refreshToken}),
+      );
+      if (epoch != _sessionEpoch) return false;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return _markOffline(epoch);
+      }
+      final session = _parseSessionResponse(
+        _decodeJson(response),
+        fallbackEmail: _userEmail ?? '',
+        fallbackRefreshToken: refreshToken,
+        fallbackUserId: _userId,
+      );
+      if (session == null) return _markOffline(epoch);
+      // Защита от signOut/смены аккаунта, пока шёл запрос.
+      if (epoch != _sessionEpoch || !isLoggedIn) return false;
+      await _applySession(session);
+      if (epoch != _sessionEpoch) return false;
+      _offline = false;
+      _emit();
+      return true;
+    } catch (_) {
+      return _markOffline(epoch);
+    }
+  }
+
+  _SessionData? _parseSessionResponse(
+    Map<String, dynamic>? data, {
+    required String fallbackEmail,
+    String? fallbackRefreshToken,
+    String? fallbackUserId,
+  }) {
+    if (data == null) return null;
+    final token = data['access_token'];
+    if (token is! String || token.isEmpty) return null;
+    final jwt = decodeJwtPayload(token);
+    final user = data['user'];
+    final userMap = user is Map<String, dynamic> ? user : const <String, dynamic>{};
+    final rawEmail = userMap['email'];
+    final email = rawEmail is String && rawEmail.isNotEmpty ? rawEmail : fallbackEmail;
+    final rawRefresh = data['refresh_token'];
+    final refreshToken =
+        rawRefresh is String && rawRefresh.isNotEmpty ? rawRefresh : fallbackRefreshToken;
+    final rawId = userMap['id'];
+    String? userId = rawId is String && rawId.isNotEmpty ? rawId : null;
+    if (userId == null) {
+      final sub = jwt?['sub'];
+      if (sub is String && sub.isNotEmpty) userId = sub;
+    }
+    userId ??= fallbackUserId;
+    final expiresAt = _parseExpiresAt(data) ?? _jwtExpiry(jwt);
+    return _SessionData(
+      token: token,
+      email: email,
+      refreshToken: refreshToken,
+      userId: userId,
+      expiresAt: expiresAt,
+    );
+  }
+
+  DateTime? _parseExpiresAt(Map<String, dynamic> data) {
+    final expiresAt = data['expires_at'];
+    if (expiresAt is num) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        (expiresAt * 1000).round(),
+        isUtc: true,
+      );
+    }
+    final expiresIn = data['expires_in'];
+    if (expiresIn is num) {
+      return _now().toUtc().add(Duration(milliseconds: (expiresIn * 1000).round()));
+    }
+    return null;
+  }
+
+  static DateTime? _jwtExpiry(Map<String, dynamic>? payload) {
+    final exp = payload?['exp'];
+    if (exp is num) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        (exp * 1000).round(),
+        isUtc: true,
+      );
+    }
+    return null;
+  }
+
+  /// Обновляет максимальное видимое время: если часы переведены назад
+  /// более чем на 10 минут — помечает статус как подделанный.
+  Future<void> _touchLastSeen() async {
+    final now = _now().toUtc();
+    final lastSeen = _lastSeenAt;
+    if (lastSeen != null && lastSeen.difference(now) > clockTolerance) {
+      _clockTampered = true;
+      return;
+    }
+    if (lastSeen == null || now.isAfter(lastSeen)) {
+      _lastSeenAt = now;
+      try {
+        await _writeSecure(kLastSeenAtKey, now.toIso8601String());
+      } catch (_) {}
+    }
+  }
+
+  // ---------- Secure storage (с таймаутом) ----------
+
+  Future<String?> _readSecure(String key) =>
+      _storage.read(key: key).timeout(storageTimeout);
+
+  Future<void> _writeSecure(String key, String value) =>
+      _storage.write(key: key, value: value).timeout(storageTimeout);
+
+  Future<void> _deleteSecure(String key) =>
+      _storage.delete(key: key).timeout(storageTimeout);
+
+  AuthAccessState _computeState() {
+    if (isLoggedIn) return AuthAccessState.authenticated;
+    // Подделка часов лишает пробного доступа: нужен вход.
+    if (_clockTampered) return AuthAccessState.trialExpired;
+    if (trialDaysLeft > 0) return AuthAccessState.trialActive;
+    if (_trialStartedAt != null) return AuthAccessState.trialExpired;
+    return AuthAccessState.unauthenticated;
+  }
+
+  void _emit() {
+    statusNotifier.value = AuthStatus(
+      state: _computeState(),
+      trialDaysLeft: trialDaysLeft,
+      userEmail: userEmail,
+      isOffline: _offline,
+      clockTampered: _clockTampered,
+    );
+  }
+
+  // ---------- HTTP ----------
+
+  // Без повторов: один запрос ограничен 6 секундами, чтобы UI не «висел».
+  Future<http.Response> _post(Uri uri,
+      {Map<String, String>? headers, Object? body}) {
+    final client = _client;
+    if (client != null) {
+      return HttpRetry.send(
+        () => client
+            .post(uri, headers: headers, body: body)
+            .timeout(networkTimeout),
+        label: 'Supabase auth',
+        retries: 0,
+      );
+    }
+    return HttpRetry.send(
+      () => http
+          .post(uri, headers: headers, body: body)
+          .timeout(networkTimeout),
+      label: 'Supabase auth',
+      retries: 0,
+    );
+  }
+
+  Map<String, String> _headers(String key) => {
+        'apikey': key,
+        'Authorization': 'Bearer $key',
+        'Content-Type': 'application/json',
+      };
+
+  Map<String, dynamic>? _decodeJson(http.Response response) {
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _httpError(http.Response response) {
+    String detail = '';
+    try {
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      if (body is Map<String, dynamic>) {
+        detail = (body['message'] as String?) ?? '';
+      }
+    } catch (_) {}
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      return 'Supabase отклонил запрос или доступ запрещён. $detail';
+    }
+    return 'Ошибка Supabase ${response.statusCode}. $detail';
+  }
+
+  String _networkError(Object e) {
+    if (e is TimeoutException) {
+      return 'Supabase не отвечает (таймаут). Проверьте интернет.';
+    }
+    if (e is SocketException) {
+      return 'Нет подключения к Supabase. Проверьте интернет.';
+    }
+    return 'Нет подключения к Supabase. Проверьте интернет.';
+  }
+
+  // ---------- Чистые функции (тестируемые без сети) ----------
+
+  /// Остаток дней триала на момент [now]: никогда не меньше 0.
+  /// Старт в будущем (расхождение часов) считается полным триалом.
+  static int trialDaysLeftAt(DateTime? startedAt,
+      {DateTime? now, int trialDays = defaultTrialDays}) {
+    if (startedAt == null) return 0;
+    final ref = now ?? DateTime.now();
+    final elapsedDays = ref.difference(startedAt).inDays;
+    if (elapsedDays <= 0) return trialDays;
+    final left = trialDays - elapsedDays;
+    return left < 0 ? 0 : left;
+  }
+
+  /// Декодирует payload JWT (base64url) без проверки подписи.
+  /// При ошибке или не-JWT возвращает null.
+  static Map<String, dynamic>? decodeJwtPayload(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    var payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
+    final remainder = payload.length % 4;
+    if (remainder == 1) return null;
+    if (remainder > 0) payload = payload.padRight(payload.length + (4 - remainder), '=');
+    try {
+      final decoded = utf8.decode(base64.decode(payload));
+      final json = jsonDecode(decoded);
+      return json is Map<String, dynamic> ? json : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+}
+
+/// Разобранные данные сессии из ответа Supabase Auth.
+class _SessionData {
+  const _SessionData({
+    required this.token,
+    required this.email,
+    required this.refreshToken,
+    required this.userId,
+    required this.expiresAt,
+  });
+
+  final String token;
+  final String email;
+  final String? refreshToken;
+  final String? userId;
+  final DateTime? expiresAt;
+}
