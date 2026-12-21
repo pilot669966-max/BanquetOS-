@@ -335,17 +335,13 @@ class _AuthHeader extends StatelessWidget {
     final theme = Theme.of(context);
     return Column(
       children: [
-        Container(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(
-            color: AppColors.badgeAgreedBg,
-            borderRadius: BorderRadius.circular(kRadiusCard),
-          ),
-          child: const Icon(
-            LucideIcons.chefHat,
-            size: 32,
-            color: AppColors.accent,
+        ClipRRect(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          child: Image.asset(
+            'assets/icon/app_icon.png',
+            width: 64,
+            height: 64,
+            fit: BoxFit.contain,
           ),
         ),
         const SizedBox(height: 12),
