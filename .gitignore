@@ -8,6 +8,7 @@
 .dart_tool/
 .packages
 build/
+symbols/
 .flutter-plugins
 .flutter-plugins-dependencies
 

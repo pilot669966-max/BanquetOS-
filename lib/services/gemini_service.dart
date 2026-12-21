@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../data/database_service.dart';
 import '../models/app_settings.dart';
 import '../models/scan_results.dart';
+import 'auth_service.dart';
 import 'http_retry.dart';
 import 'keys_service.dart';
 
@@ -94,11 +95,26 @@ class GeminiService {
   /// (без префикса `models/`). Первая — приоритетная.
   static List<String>? _cachedModels;
 
+  /// Возвращает заголовок Authorization для запросов к Cloudflare Worker.
+  /// Без активной сессии запрос не отправляется — сразу понятная ошибка для UI.
+  Future<String> _authorizationHeader() async {
+    final auth = AuthService.instance;
+    if (auth.accessToken == null) {
+      throw GeminiException('Требуется авторизация для использования ИИ-функций');
+    }
+    await auth.ensureFreshAccessToken();
+    final token = auth.accessToken;
+    if (token == null || token.isEmpty) {
+      throw GeminiException('Требуется авторизация для использования ИИ-функций');
+    }
+    return 'Bearer $token';
+  }
+
   /// Получает список моделей с поддержкой generateContent и `flash` в названии.
   /// Исключает pro/ultra/exp/preview, служебные и устаревшие модели 2.0/2.5;
   /// в приоритете `gemini-3.5-flash-lite`, затем актуальные flash-модели
   /// линеек gemini-3 / gemini-4 (новее — раньше).
-  Future<List<String>> _resolveModels(String key) async {
+  Future<List<String>> _resolveModels(String key, String authHeader) async {
     if (_cachedModels != null) return _cachedModels!;
 
     const excluded = [
@@ -109,7 +125,10 @@ class GeminiService {
     try {
       final uri = Uri.parse('$_proxyBase?key=$key');
       final response = await HttpRetry.send(
-        () => http.get(uri).timeout(_modelsTimeout),
+        () => http.get(
+          uri,
+          headers: {'Authorization': authHeader},
+        ).timeout(_modelsTimeout),
         label: 'Gemini models',
       );
       if (response.statusCode == 200) {
@@ -410,13 +429,18 @@ class GeminiService {
       if (steps != null && steps.trim().isNotEmpty) 'steps': steps.trim(),
     });
 
+    final authHeader = await _authorizationHeader();
+
     http.Response response;
     try {
       response = await HttpRetry.send(
         () => http
             .post(
               Uri.parse('$_normalizeBase/normalize-ingredients'),
-              headers: {'Content-Type': 'application/json'},
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': authHeader,
+              },
               body: payload,
             )
             .timeout(_timeout),
@@ -607,7 +631,8 @@ class GeminiService {
       );
     }
 
-    final models = await _resolveModels(key);
+    final authHeader = await _authorizationHeader();
+    final models = await _resolveModels(key, authHeader);
     final payload = jsonEncode({
       'contents': [
         {'role': 'user', 'parts': parts},
@@ -629,6 +654,7 @@ class GeminiService {
                 headers: {
                   'Content-Type': 'application/json',
                   'x-goog-api-key': key,
+                  'Authorization': authHeader,
                 },
                 body: payload,
               )
@@ -734,6 +760,7 @@ class GeminiService {
       case 400:
         return 'Ошибка запроса к Gemini $reason';
       case 401:
+        return 'Требуется авторизация для использования ИИ-функций (сессия истекла). Войдите заново $reason';
       case 403:
         return 'Ключ Gemini отклонен (проверьте ключ в .env или настройках) $reason';
       case 402:

@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import '../data/database_service.dart';
 import '../models/banquet_order.dart';
 import '../theme/app_theme.dart';
+import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
+import '../widgets/banquet_pattern_background.dart';
 import 'banquet_screen.dart';
 import 'order_form_sheet.dart';
 
@@ -44,8 +46,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Заказы')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Заказы')),
       body: Column(
         children: [
           Padding(
@@ -151,6 +155,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 }
@@ -235,16 +240,18 @@ class _OrderRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
-    return Material(
-      color: AppColors.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        side: kCardBorderSide,
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        onTap: onTap,
-        child: Padding(
+    return Container(
+      decoration: cardShadowDecoration(),
+      child: Material(
+        color: AppColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          side: kCardBorderSide,
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          onTap: onTap,
+          child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -289,14 +296,12 @@ class _OrderRow extends StatelessWidget {
                 child: Text(
                   AppFormats.money(order.totalAmount),
                   textAlign: TextAlign.right,
-                  style: AppTheme.number(
-                    theme.textTheme.bodyMedium!,
-                    bold: true,
-                  ).copyWith(fontSize: 13),
+                  style: AppTextStyles.priceLarge.copyWith(fontSize: 15),
                 ),
               ),
             ],
           ),
+        ),
         ),
       ),
     );

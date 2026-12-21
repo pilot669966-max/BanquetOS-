@@ -82,13 +82,23 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # Шрифт Roboto (кириллица) для генерации PDF списка закупки.
+  # Roboto (кириллица) используется генераторами PDF.
+  # GolosText и JetBrainsMono — локальные офлайн-шрифты интерфейса.
   # .env — ключи Gemini/Supabase для ИИ-сканеров и синхронизации (Этап 5).
   assets:
     - assets/fonts/
     - assets/data/
     - assets/icon/
+    - assets/images/
     - .env
+
+  fonts:
+    - family: GolosText
+      fonts:
+        - asset: assets/fonts/GolosText.ttf
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono.ttf
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

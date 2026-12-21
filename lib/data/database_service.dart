@@ -24,6 +24,8 @@ class DatabaseService extends ChangeNotifier {
   static const String settingsBox = 'settings';
   static const String ingredientAliasesBox = 'ingredient_aliases';
   static const String _settingsKey = 'app_settings';
+  static const String _waterPurchaseMigrationKey =
+      'migration_water_excluded_v1';
 
   Box<Map>? _products;
   Box<Map>? _recipes;
@@ -84,6 +86,7 @@ class DatabaseService extends ChangeNotifier {
       // обращения Product.wastePercentFor / wasteFactorFor.
       await WasteNorms().init();
       await _seedReferenceProducts();
+      await _migrateWaterPurchaseFlags();
       _initialized = true;
     } catch (_) {
       _initialized = false;
@@ -179,6 +182,27 @@ class DatabaseService extends ChangeNotifier {
       await _productsBox.put(product.id, product.toJson());
       existingNames.add(canonical);
     }
+  }
+
+  /// Одноразово исключает из закупки ранее созданные продукты «Вода»,
+  /// «Вода питьевая», у которых ещё не был выставлен флаг исключения.
+  Future<void> _migrateWaterPurchaseFlags() async {
+    if (_settingsBox.get(_waterPurchaseMigrationKey) != null) return;
+    final updates = <String, Map>{};
+    for (final key in _productsBox.keys) {
+      if (key is! String) continue;
+      final raw = _toStringMap(_productsBox.get(key));
+      if (raw == null) continue;
+      final name = raw['name'];
+      if (name is! String) continue;
+      final normalized = name.trim().toLowerCase();
+      if (normalized != 'вода' && normalized != 'вода питьевая') continue;
+      if (raw['isExcludedFromPurchase'] == true) continue;
+      raw['isExcludedFromPurchase'] = true;
+      updates[key] = raw;
+    }
+    if (updates.isNotEmpty) await _productsBox.putAll(updates);
+    await _settingsBox.put(_waterPurchaseMigrationKey, {'done': true});
   }
 
   // ---------- Продукты ----------

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/banquet_order.dart';
+import 'app_text_styles.dart';
 
 /// Дизайн-система BanquetOS (SPEC.md, раздел 2).
 /// Чистый высококонтрастный минимализм для работы на кухне одной рукой.
@@ -8,59 +9,88 @@ class AppColors {
   AppColors._();
 
   // Палитра
-  static const Color background = Color(0xFFF8F9FA); // теплый светло-серый фон экранов
+  static const Color background = Color(0xFFF4F7F5); // неконтрастный светло-зелёный фон
   static const Color card = Color(0xFFFFFFFF); // карточки — чисто белые
-  static const Color cardBorder = Color(0xFFE2E8F0); // легкая рамка карточек
-  static const Color textPrimary = Color(0xFF1E293B); // глубокий графит
-  static const Color textSecondary = Color(0xFF64748B); // приглушенный сланец
-  static const Color accent = Color(0xFF059669); // изумрудный/шалфейный — главный акцент
-  static const Color accentWarm = Color(0xFFD97706); // теплый терракотовый — доп. акцент
+  static const Color cardBorder = Color(0xFFE5ECE8); // тонкая рамка карточек
+  static const Color textPrimary = Color(0xFF18221E); // глубокий графит
+  static const Color textSecondary = Color(0xFF5C6B64); // приглушённый серо-зелёный
+  static const Color accent = Color(0xFF118A5D); // фирменный зелёный — главный акцент
+  static const Color accentWarm = Color(0xFFD97706); // тёплый терракотовый — доп. акцент
   static const Color danger = Color(0xFFDC2626); // ошибки / отмена
 
-  // Мягкие фоны пилюль-бейджей статусов
-  static const Color badgeNewBg = Color(0xFFE0F2FE);
-  static const Color badgeNewText = Color(0xFF0369A1);
-  static const Color badgeAgreedBg = Color(0xFFD1FAE5);
-  static const Color badgeAgreedText = Color(0xFF047857);
-  static const Color badgeContractBg = Color(0xFFFEF3C7);
-  static const Color badgeContractText = Color(0xFFB45309);
-  static const Color badgePrepayBg = Color(0xFFEDE9FE);
-  static const Color badgePrepayText = Color(0xFF6D28D9);
-  static const Color badgeEstimateBg = Color(0xFFFFEDD5);
-  static const Color badgeEstimateText = Color(0xFFC2410C);
-  static const Color badgeArchiveBg = Color(0xFFE2E8F0);
-  static const Color badgeArchiveText = Color(0xFF64748B);
+  // Семантика статусов заказа
+  static const Color badgeNewBg = Color(0xFFE7F0F6);
+  static const Color badgeNewText = Color(0xFF3E6178);
+  static const Color badgeAgreedBg = Color(0xFFFFF2D9);
+  static const Color badgeAgreedText = Color(0xFF946110);
+  static const Color badgeContractBg = Color(0xFFEDEAFB);
+  static const Color badgeContractText = Color(0xFF5B4B9A);
+  static const Color badgePrepayBg = Color(0xFF118A5D);
+  static const Color badgePrepayText = Color(0xFFFFFFFF);
+  static const Color badgeEstimateBg = Color(0xFFFDEEE2);
+  static const Color badgeEstimateText = Color(0xFFA85A2A);
+  static const Color badgeArchiveBg = Color(0xFFE9ECEA);
+  static const Color badgeArchiveText = Color(0xFF3A4441);
+
+  // Пастельные бейджи категорий
+  static const Color categoryMeatBg = Color(0xFFFBE7EC);
+  static const Color categoryMeatText = Color(0xFF8C2840);
+  static const Color categoryVegBg = Color(0xFFE2F4EB);
+  static const Color categoryVegText = Color(0xFF1E6B4B);
+  static const Color categoryFishBg = Color(0xFFE2F1FA);
+  static const Color categoryFishText = Color(0xFF1F6287);
+  static const Color categoryDairyBg = Color(0xFFFFF6DA);
+  static const Color categoryDairyText = Color(0xFF876410);
+  static const Color categoryGroceryBg = Color(0xFFECF1EE);
+  static const Color categoryGroceryText = Color(0xFF46584F);
 }
 
 /// Минимальная высота зон нажатия по SPEC (кнопки, строки списков).
 const double kMinTouchTarget = 48.0;
 
 /// Скругления по визуальному стандарту (AGENTS.md, раздел 4).
-const double kRadiusButton = 8.0;
-const double kRadiusCard = 12.0;
+const double kRadiusButton = 12.0;
+const double kRadiusCard = 14.0;
 const double kRadiusBadge = 6.0;
 
-/// Тонкая обводка 1px вместо теней.
+/// Тонкая обводка 1px.
 const BorderSide kCardBorderSide = BorderSide(color: AppColors.cardBorder, width: 1);
 
-/// Стандартная декорация карточки: белый фон, обводка 1px, без тени.
+/// Сверхлёгкая тень карточек.
+const List<BoxShadow> kCardShadow = [
+  BoxShadow(
+    color: Color(0x0A000000), // чёрный с прозрачностью 4%
+    blurRadius: 12,
+    offset: Offset(0, 4),
+  ),
+];
+
+/// Декорация только с тенью (для Material-карточек со скруглением).
+BoxDecoration cardShadowDecoration({double radius = kRadiusCard}) => BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      boxShadow: kCardShadow,
+    );
+
+/// Стандартная декорация карточки: белый фон, обводка 1px, мягкая тень.
 BoxDecoration cardDecoration({double radius = kRadiusCard}) => BoxDecoration(
       color: AppColors.card,
       borderRadius: BorderRadius.circular(radius),
       border: Border.fromBorderSide(kCardBorderSide),
+      boxShadow: kCardShadow,
     );
 
 class AppTheme {
   AppTheme._();
 
   /// Табулярные цифры: столбцы сумм BYN, граммовок и КБЖУ не «прыгают».
-  static const List<FontFeature> tabularFigures = [FontFeature.tabularFigures()];
+  static const List<FontFeature> tabularFigures = AppTextStyles.tabularFigures;
 
-  /// Стиль для чисел (суммы, граммовки, КБЖУ) поверх базового стиля текста.
+  /// Стиль для чисел (суммы, граммовки, КБЖУ): JetBrains Mono + табличные цифры.
   static TextStyle number(TextStyle base, {bool bold = false}) {
     return base.copyWith(
-      fontFeatures: tabularFigures,
+      fontFamily: 'JetBrainsMono',
       fontWeight: bold ? FontWeight.w700 : base.fontWeight,
+      fontFeatures: tabularFigures,
     );
   }
 
@@ -90,6 +120,48 @@ class AppTheme {
     }
   }
 
+  /// Палитра пастельного бейджа категории (фон + цвет текста).
+  static (Color bg, Color text) categoryBadge(String category) {
+    final c = category.toLowerCase();
+    bool has(List<String> keys) => keys.any(c.contains);
+    if (has(['мяс', 'птиц', 'курин', 'свин', 'говяд', 'телят', 'баранин'])) {
+      return (AppColors.categoryMeatBg, AppColors.categoryMeatText);
+    }
+    if (has(['овощ', 'зелен', 'фрукт', 'гриб', 'ягод', 'трав', 'салат'])) {
+      return (AppColors.categoryVegBg, AppColors.categoryVegText);
+    }
+    if (has(['рыб', 'морепрод', 'икр', 'ракообр'])) {
+      return (AppColors.categoryFishBg, AppColors.categoryFishText);
+    }
+    if (has(['молоч', 'сыр', 'творог', 'масл', 'сливк', 'сметан', 'яйц', 'кефир'])) {
+      return (AppColors.categoryDairyBg, AppColors.categoryDairyText);
+    }
+    return (AppColors.categoryGroceryBg, AppColors.categoryGroceryText);
+  }
+
+  /// Пастельный бейдж категории продукта/рецепта.
+  static Widget categoryBadgeWidget(String category) {
+    final (bg, text) = categoryBadge(category);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(kRadiusBadge),
+      ),
+      child: Text(
+        category,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11.0,
+          height: 1.2,
+          fontWeight: FontWeight.w600,
+          color: text,
+        ),
+      ),
+    );
+  }
+
   /// Виджет-пилюля статуса заказа.
   static Widget statusBadgeWidget(OrderStatus status, {String? label}) {
     final (bg, text) = statusBadge(status);
@@ -114,7 +186,7 @@ class AppTheme {
   static ThemeData get light {
     // Единая типографическая шкала: без кеглей меньше 12sp,
     // чтобы текст читался на кухне при ярком свете.
-    const textTheme = TextTheme(
+    const baseTextTheme = TextTheme(
       headlineSmall: TextStyle(
         fontSize: 24,
         height: 1.25,
@@ -174,6 +246,8 @@ class AppTheme {
       ),
     );
 
+    final textTheme = baseTextTheme.apply(fontFamily: 'GolosText');
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
@@ -196,26 +270,28 @@ class AppTheme {
       iconTheme: const IconThemeData(color: AppColors.textSecondary, size: 20),
       textSelectionTheme: const TextSelectionThemeData(
         cursorColor: AppColors.accent,
-        selectionColor: Color(0x33059669),
+        selectionColor: Color(0x33118A5D),
         selectionHandleColor: AppColors.accent,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.background,
+      appBarTheme: AppBarTheme(
+        backgroundColor: Colors.transparent,
         foregroundColor: AppColors.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
-        surfaceTintColor: Color(0x00000000),
+        surfaceTintColor: const Color(0x00000000),
         centerTitle: false,
-        titleTextStyle: TextStyle(
-          fontSize: 20,
+        titleTextStyle: const TextStyle(
+          fontFamily: 'GolosText',
+          fontSize: 22,
           fontWeight: FontWeight.w700,
-          color: AppColors.textPrimary,
+          letterSpacing: -0.3,
+          color: Color(0xFF18221E),
         ),
       ),
       cardTheme: CardThemeData(
         color: AppColors.card,
-        elevation: 0,
-        shadowColor: const Color(0x00000000),
+        elevation: 2,
+        shadowColor: const Color(0x0A000000),
         surfaceTintColor: const Color(0x00000000),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(

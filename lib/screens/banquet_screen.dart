@@ -5,7 +5,9 @@ import '../data/database_service.dart';
 import '../models/banquet_order.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
+import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
+import '../widgets/banquet_pattern_background.dart';
 import '../widgets/order_extra_expenses_section.dart';
 import 'banquet_estimate_preview_screen.dart';
 import 'kitchen_task_preview_screen.dart';
@@ -212,9 +214,11 @@ class _BanquetScreenState extends State<BanquetScreen> {
   @override
   Widget build(BuildContext context) {
     final order = _order;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Меню банкета'),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('Меню банкета'),
         actions: [
           IconButton(
             tooltip: 'Поделиться',
@@ -250,69 +254,103 @@ class _BanquetScreenState extends State<BanquetScreen> {
           ),
         ],
       ),
-      body: order == null
-          ? Center(
-              child: Text('Заказ не найден', style: Theme.of(context).textTheme.bodySmall),
-            )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-              children: [
-                _HeaderCard(
-                  order: order,
-                  onStatusChanged: _changeStatus,
-                  enabled: !_statusSaving,
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _pickDish,
-                    icon: const Icon(LucideIcons.plus, size: 16),
-                    label: const Text('Добавить блюдо'),
+          body: order == null
+              ? Center(
+                  child: Text(
+                    'Заказ не найден',
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
-                ),
-                const SizedBox(height: 8),
-                if (order.dishes.isEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: cardDecoration(),
-                    child: Text(
-                      'Смета пуста. Добавьте блюда из кулинарной книги.',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall,
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                  children: [
+                    _HeaderCard(
+                      order: order,
+                      onStatusChanged: _changeStatus,
+                      enabled: !_statusSaving,
                     ),
-                  )
-                else
-                  for (var i = 0; i < order.dishes.length; i++) ...[
-                    _DishCard(
-                      index: i + 1,
-                      dish: order.dishes[i],
-                      onTap: () => _openDishMenu(order.dishes[i]),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _pickDish,
+                        icon: const Icon(LucideIcons.plus, size: 16),
+                        label: const Text('Добавить блюдо'),
+                      ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
+                    if (order.dishes.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: cardDecoration(),
+                        child: Text(
+                          'Смета пуста. Добавьте блюда из кулинарной книги.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      )
+                    else
+                      for (var i = 0; i < order.dishes.length; i++) ...[
+                        _DishCard(
+                          index: i + 1,
+                          dish: order.dishes[i],
+                          onTap: () => _openDishMenu(order.dishes[i]),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                    OrderExtraExpensesSection(
+                      order: order,
+                      onAdd: _addExtraExpense,
+                      onEdit: _editExtraExpense,
+                      onDelete: _deleteExtraExpense,
+                    ),
                   ],
-                OrderExtraExpensesSection(
-                  order: order,
-                  onAdd: _addExtraExpense,
-                  onEdit: _editExtraExpense,
-                  onDelete: _deleteExtraExpense,
                 ),
-                const SizedBox(height: 8),
-                _TotalsCard(order: order),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => PurchaseListScreen(order: order)),
+        // Итоги и переход к закупке закреплены снизу и не уезжают при прокрутке.
+        bottomNavigationBar: order == null
+            ? null
+            : DecoratedBox(
+                decoration: const BoxDecoration(
+                  color: AppColors.card,
+                  border: Border(
+                    top: BorderSide(color: AppColors.cardBorder, width: 1),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x10000000),
+                      blurRadius: 16,
+                      offset: Offset(0, -4),
                     ),
-                    icon: const Icon(LucideIcons.shoppingCart, size: 18),
-                    label: const Text('Список закупки продуктов'),
+                  ],
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _TotalsCard(order: order),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PurchaseListScreen(order: order),
+                              ),
+                            ),
+                            icon: const Icon(LucideIcons.shoppingCart, size: 18),
+                            label: const Text('Список закупки продуктов'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ],
-            ),
+              ),
+      ),
     );
   }
 }
@@ -1128,57 +1166,52 @@ class _TotalsCard extends StatelessWidget {
     final prepayLabel = order.prepaymentAmount > 0
         ? 'Предоплата (фикс.)'
         : 'Предоплата (${AppFormats.percent(order.prepaymentPercent)})';
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: cardDecoration(),
-      child: Column(
-        children: [
-          _TotalRow(label: 'Общий вес банкета', value: AppFormats.kg(order.totalWeightKg)),
-          if (order.guestCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  '~${AppFormats.number(order.gramsPerGuest, decimals: 0)} г на гостя',
-                  style: AppTheme.number(Theme.of(context).textTheme.bodySmall!)
-                      .copyWith(color: AppColors.textSecondary),
-                ),
+    return Column(
+      children: [
+        _TotalRow(label: 'Общий вес банкета', value: AppFormats.kg(order.totalWeightKg)),
+        if (order.guestCount > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                '~${AppFormats.number(order.gramsPerGuest, decimals: 0)} г на гостя',
+                style: AppTextStyles.weightAndMacros,
               ),
             ),
-          const SizedBox(height: 6),
-          if (order.extraExpenses.isNotEmpty) ...[
-            _TotalRow(
-              label: 'Блюда меню',
-              value: AppFormats.money(order.dishesAmount),
-            ),
-            _TotalRow(
-              label: 'Доп. расходы и логистика',
-              value: AppFormats.money(order.extraExpensesClientTotal),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 6),
-              child: Divider(height: 1),
-            ),
-          ],
-          _TotalRow(
-            label: 'Итоговая сумма',
-            value: AppFormats.money(order.totalAmount),
-            valueStyle: AppTheme.total(context),
           ),
-          const SizedBox(height: 6),
-          _TotalRow(label: prepayLabel, value: AppFormats.money(order.prepaymentSum)),
+        const SizedBox(height: 6),
+        if (order.extraExpenses.isNotEmpty) ...[
+          _TotalRow(
+            label: 'Блюда меню',
+            value: AppFormats.money(order.dishesAmount),
+          ),
+          _TotalRow(
+            label: 'Доп. расходы и логистика',
+            value: AppFormats.money(order.extraExpensesClientTotal),
+          ),
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
+            padding: EdgeInsets.symmetric(vertical: 6),
             child: Divider(height: 1),
           ),
-          _TotalRow(
-            label: 'Остаток к доплате',
-            value: AppFormats.money(order.remainder),
-            valueStyle: AppTheme.total(context).copyWith(color: AppColors.accent),
-          ),
         ],
-      ),
+        _TotalRow(
+          label: 'Итоговая сумма',
+          value: AppFormats.money(order.totalAmount),
+          valueStyle: AppTheme.total(context),
+        ),
+        const SizedBox(height: 6),
+        _TotalRow(label: prepayLabel, value: AppFormats.money(order.prepaymentSum)),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Divider(height: 1),
+        ),
+        _TotalRow(
+          label: 'Остаток к доплате',
+          value: AppFormats.money(order.remainder),
+          valueStyle: AppTheme.total(context).copyWith(color: AppColors.accent),
+        ),
+      ],
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/database_service.dart';
 import '../models/product.dart';
 import '../theme/app_theme.dart';
+import '../widgets/banquet_pattern_background.dart';
 import '../widgets/product_row.dart';
 import 'import/file_import_screen.dart';
 import 'product_edit_screen.dart';
@@ -61,8 +62,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Продукты')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Продукты')),
       body: Column(
         children: [
           Padding(
@@ -212,6 +215,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

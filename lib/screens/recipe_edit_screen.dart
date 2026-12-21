@@ -754,9 +754,8 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                           controller: _yieldCtrl,
                           keyboardType:
                               const TextInputType.numberWithOptions(decimal: true),
-                          decoration: InputDecoration(
-                            labelText: 'Выход порции, г',
-                            hintText: 'Пусто — с учётом ужарки',
+                          decoration: const InputDecoration(
+                            labelText: 'Выход, г',
                           ),
                           validator: _validateNonNegative,
                         ),

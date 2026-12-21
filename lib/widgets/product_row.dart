@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/product.dart';
 import '../theme/app_theme.dart';
+import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
 
-/// Компактная строка продукта: название, брутто/нетто/отход, КБЖУ и цены.
+/// Компактная строка продукта: слева название, категория, вес и КБЖУ,
+/// справа — цена, единица измерения и цена за нетто-кг.
 class ProductRow extends StatelessWidget {
   const ProductRow({super.key, required this.product, required this.onTap});
 
@@ -20,146 +22,143 @@ class ProductRow extends StatelessWidget {
     final netto = product.nettoFromGrossFor(product.grossWeight, now);
     final pricePerKgNetto = product.pricePerKgNettoFor(now);
     final gross = AppFormats.number(product.grossWeight);
+    // Если все показатели КБЖУ нулевые — не выводим нулевую строку.
+    final hasNoKbju = product.kcal == 0 &&
+        product.protein == 0 &&
+        product.fat == 0 &&
+        product.carbs == 0;
     // При нулевом отходе нетто совпадает с брутто — показываем только вес.
     final weightLine = wastePercent <= 0
         ? '$gross г'
         : 'Брутто $gross г → Нетто ${AppFormats.number(netto)} г '
             '(-${AppFormats.percent(wastePercent)})';
-    return Material(
-      color: AppColors.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        side: kCardBorderSide,
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        // Бейдж не забирает больше половины строки, чтобы
-                        // название всегда помещалось даже на 320 px.
-                        final badgeMaxWidth =
-                            ((constraints.maxWidth - 8) * 0.5).clamp(0.0, 110.0).toDouble();
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                product.name,
-                                maxLines: 2,
-                                softWrap: true,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium!.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            ConstrainedBox(
-                              constraints: BoxConstraints(maxWidth: badgeMaxWidth),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.background,
-                                  borderRadius: BorderRadius.circular(kRadiusBadge),
-                                  border: Border.fromBorderSide(kCardBorderSide),
-                                ),
-                                child: Text(
-                                  product.category,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      weightLine,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 12.5),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      'К ${AppFormats.number(product.kcal, decimals: 1)} · '
-                      'Б ${AppFormats.number(product.protein, decimals: 1)} · '
-                      'Ж ${AppFormats.number(product.fat, decimals: 1)} · '
-                      'У ${AppFormats.number(product.carbs, decimals: 1)} на 100 г',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 12.5),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              // Правая колонка по содержимому: валюта BYN не обрезается.
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: IntrinsicWidth(
+    return Container(
+      decoration: cardShadowDecoration(),
+      child: Material(
+        color: AppColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          side: kCardBorderSide,
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (product.hasNoPrice)
+                      Text(
+                        product.name,
+                        maxLines: 2,
+                        softWrap: true,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium!.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      AppTheme.categoryBadgeWidget(product.category),
+                      const SizedBox(height: 6),
+                      Text(
+                        weightLine,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.weightAndMacros,
+                      ),
+                      const SizedBox(height: 4),
+                      if (hasNoKbju)
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
-                            color: AppColors.badgeContractBg,
+                            color: AppColors.categoryGroceryBg,
                             borderRadius: BorderRadius.circular(kRadiusBadge),
                           ),
-                          child: const Text(
-                            'Не указана цена',
-                            style: TextStyle(
-                              fontSize: 12,
+                          child: Text(
+                            'КБЖУ не задано',
+                            style: AppTextStyles.weightAndMacros.copyWith(
                               fontWeight: FontWeight.w600,
-                              color: AppColors.badgeContractText,
+                              color: AppColors.textSecondary,
                             ),
                           ),
                         )
                       else
-                        _PriceText(
-                          AppFormats.money(product.price),
-                          style: AppTheme.number(
-                            theme.textTheme.bodyMedium!,
-                            bold: true,
-                          ).copyWith(fontSize: 13),
+                        Text(
+                          'К ${AppFormats.number(product.kcal, decimals: 1)} · '
+                          'Б ${AppFormats.number(product.protein, decimals: 1)} · '
+                          'Ж ${AppFormats.number(product.fat, decimals: 1)} · '
+                          'У ${AppFormats.number(product.carbs, decimals: 1)} на 100 г',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.weightAndMacros,
                         ),
-                      const SizedBox(height: 1),
-                      _PriceText(
-                        product.priceBase.label,
-                        style: small.copyWith(fontSize: 12),
-                      ),
-                      const SizedBox(height: 1),
-                      _PriceText(
-                        'Нетто-кг: ${AppFormats.money(pricePerKgNetto)}',
-                        style: AppTheme.number(small, bold: true).copyWith(fontSize: 12),
-                      ),
                     ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                // Правая колонка по содержимому: валюта BYN не обрезается.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: IntrinsicWidth(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        if (product.hasNoPrice)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.badgeAgreedBg,
+                              borderRadius: BorderRadius.circular(kRadiusBadge),
+                            ),
+                            child: Text(
+                              'Цена не указана',
+                              style: AppTextStyles.weightAndMacros.copyWith(
+                                color: AppColors.badgeAgreedText,
+                              ),
+                            ),
+                          )
+                        else
+                          _PriceText(
+                            AppFormats.money(product.price),
+                            style: AppTextStyles.priceLarge,
+                          ),
+                        const SizedBox(height: 2),
+                        _PriceText(
+                          product.priceBase.label,
+                          style: small.copyWith(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        _PriceText(
+                          'Нетто-кг',
+                          style: small.copyWith(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        _PriceText(
+                          AppFormats.money(pricePerKgNetto),
+                          style: AppTextStyles.priceAccent,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

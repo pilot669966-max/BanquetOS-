@@ -78,7 +78,7 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Сканер чеков и накладных')),
+      appBar: AppBar(title: const Text('Сканер чеков')),
       body: _loading
           ? const ScanLoading(text: 'Распознавание чека…')
           : _items != null

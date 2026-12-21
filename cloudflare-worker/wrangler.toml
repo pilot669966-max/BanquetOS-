@@ -1,0 +1,19 @@
+name = "gemini-proxy"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Обязательные переменные окружения Worker:
+#   SUPABASE_URL       — например https://<project-ref>.supabase.co
+#   SUPABASE_ANON_KEY  — anon-ключ Supabase (для /auth/v1/user)
+#   GEMINI_API_KEY     — ключ Gemini API (для /v1beta/normalize-ingredients)
+#
+# Секреты задаются командами:
+#   wrangler secret put SUPABASE_URL
+#   wrangler secret put SUPABASE_ANON_KEY
+#   wrangler secret put GEMINI_API_KEY
+#
+# Необязательные:
+#   GEMINI_MODEL            — модель для нормализации (по умолчанию gemini-2.5-flash)
+#   RATE_LIMIT_PER_MINUTE   — лимит запросов на user.id в минуту (по умолчанию 30)
+[vars]
+RATE_LIMIT_PER_MINUTE = "30"

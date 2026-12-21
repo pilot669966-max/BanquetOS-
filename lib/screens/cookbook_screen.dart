@@ -5,8 +5,10 @@ import '../data/database_service.dart';
 import '../models/product.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
+import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
+import '../widgets/banquet_pattern_background.dart';
 import 'recipe_edit_screen.dart';
 import 'scanner/recipe_scan_screen.dart';
 
@@ -54,8 +56,10 @@ class _CookbookScreenState extends State<CookbookScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Кулинарная книга')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Кулинарная книга')),
       body: Column(
         children: [
           Padding(
@@ -192,6 +196,7 @@ class _CookbookScreenState extends State<CookbookScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 }
@@ -289,18 +294,19 @@ class _RecipeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final small = theme.textTheme.bodySmall!;
-    return Material(
-      color: AppColors.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        side: kCardBorderSide,
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    return Container(
+      decoration: cardShadowDecoration(),
+      child: Material(
+        color: AppColors.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          side: kCardBorderSide,
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(kRadiusCard),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -321,37 +327,14 @@ class _RecipeRow extends StatelessWidget {
                     Row(
                       children: [
                         Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.background,
-                              borderRadius: BorderRadius.circular(kRadiusBadge),
-                              border: Border.fromBorderSide(kCardBorderSide),
-                            ),
-                            child: Text(
-                              recipe.category,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ),
+                          child: AppTheme.categoryBadgeWidget(recipe.category),
                         ),
                         const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'Выход ${AppFormats.number(recipe.outputWeightGrams)} г · '
-                            '${recipe.ingredients.length} ингр.',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTheme.number(small).copyWith(fontSize: 12.5),
-                          ),
+                        Text(
+                          'Выход ${AppFormats.number(recipe.outputWeightGrams)} г',
+                          softWrap: false,
+                          maxLines: 1,
+                          style: AppTextStyles.weightAndMacros,
                         ),
                       ],
                     ),
@@ -369,24 +352,22 @@ class _RecipeRow extends StatelessWidget {
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(
-                        theme.textTheme.bodyMedium!,
-                        bold: true,
-                      ).copyWith(fontSize: 13),
+                      style: AppTextStyles.priceLarge.copyWith(fontSize: 15),
                     ),
-                    const SizedBox(height: 1),
+                    const SizedBox(height: 2),
                     Text(
                       'Себест. ${AppFormats.money(_cost)}',
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small).copyWith(fontSize: 12),
+                      style: AppTextStyles.weightAndMacros,
                     ),
                   ],
                 ),
               ),
             ],
           ),
+        ),
         ),
       ),
     );

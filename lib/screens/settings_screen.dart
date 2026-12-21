@@ -6,6 +6,7 @@ import '../models/app_settings.dart';
 import '../models/product.dart';
 import '../services/gemini_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/banquet_pattern_background.dart';
 import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
 import '../widgets/auth_status_card.dart';
@@ -319,8 +320,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final foodCost =
         salePrice.isFinite && salePrice > 0 ? cost / salePrice * 100 : 0.0;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Настройки')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Настройки')),
       body: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -435,8 +438,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           controller: _costCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           decoration: const InputDecoration(
-                            labelText: 'Себестоимость 1 порции',
-                            suffixText: 'BYN',
+                            labelText: 'Себест., BYN',
                           ),
                         ),
                       ),
@@ -446,11 +448,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           key: ValueKey(_calcCategory),
                           initialValue: _calcCategory,
                           isExpanded: true,
-                          decoration: const InputDecoration(labelText: 'Категория'),
+                          decoration: const InputDecoration(
+                            labelText: 'Категория',
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10.0,
+                              vertical: 12.0,
+                            ),
+                          ),
                           items: [
-                            const DropdownMenuItem<String?>(
+                            DropdownMenuItem<String?>(
                               value: null,
-                              child: Text('Базовая наценка', overflow: TextOverflow.ellipsis),
+                              child: Text(
+                                'База (${_formatMarkup(_baseMarkup)}%)',
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                             for (final category in _recipeCategories)
                               DropdownMenuItem<String?>(
@@ -531,6 +542,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
