@@ -7,8 +7,9 @@ import '../models/product.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../utils/recipe_resolver.dart';
 import '../widgets/category_manager_sheet.dart';
-import '../widgets/product_picker.dart';
+import '../widgets/recipe_ingredient_picker.dart';
 
 /// Экран 2.1: «Карточка блюда (ТТК)» — просмотр, создание и редактирование.
 /// Живой авторасчёт брутто, себестоимости, продажной цены и КБЖУ.
@@ -21,21 +22,30 @@ class RecipeEditScreen extends StatefulWidget {
   State<RecipeEditScreen> createState() => _RecipeEditScreenState();
 }
 
-/// Ингредиент в форме: продукт + контроллер веса брутто (г).
+/// Ингредиент в форме: продукт или полуфабрикат + контроллер веса (г).
+/// Для продукта вводится брутто и нетто считается по проценту отхода,
+/// для П/Ф введённый вес сразу является закладкой нетто.
 class _IngredientDraft {
   _IngredientDraft({
-    required this.product,
+    this.product,
+    this.subRecipe,
     double netto = 0,
     this.rawName,
     this.needsClarification = false,
     this.candidates = const [],
-  }) : grossCtrl = TextEditingController(
+  })  : assert(product != null || subRecipe != null),
+        grossCtrl = TextEditingController(
           text: netto == 0
               ? ''
-              : _formatNumber(product.grossFromNettoFor(netto, DateTime.now())),
+              : _formatNumber(
+                  product != null
+                      ? product.grossFromNettoFor(netto, DateTime.now())
+                      : netto,
+                ),
         );
 
-  Product product;
+  Product? product;
+  Recipe? subRecipe;
   final TextEditingController grossCtrl;
 
   /// Исходное название до нормализации (для повторного сопоставления).
@@ -47,10 +57,18 @@ class _IngredientDraft {
   /// Канонические варианты для быстрого уточнения.
   List<String> candidates;
 
+  bool get isSubRecipe => subRecipe != null;
+
   double get gross => parseDecimal(grossCtrl.text) ?? 0;
 
-  /// Нетто рассчитывается из брутто по сезонному проценту отхода продукта.
-  double get netto => product.nettoFromGrossFor(gross, DateTime.now());
+  /// Нетто: для продукта — из брутто по проценту отхода, для П/Ф — закладка.
+  double get netto {
+    final value = gross;
+    if (subRecipe != null) return value.isFinite && value > 0 ? value : 0;
+    final p = product;
+    if (p == null) return 0;
+    return p.nettoFromGrossFor(value, DateTime.now());
+  }
 
   void dispose() => grossCtrl.dispose();
 
@@ -66,10 +84,12 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   late final TextEditingController _nameCtrl;
   late final TextEditingController _yieldCtrl;
+  late final TextEditingController _lossCtrl;
   late final TextEditingController _markupCtrl;
   late final TextEditingController _descriptionCtrl;
 
   late String _category;
+  late bool _isSemiFinished;
   final List<_IngredientDraft> _ingredients = [];
   bool _saving = false;
 
@@ -83,6 +103,11 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     _yieldCtrl = TextEditingController(
       text: r == null || r.yieldGrams == 0 ? '' : _IngredientDraft._formatNumber(r.yieldGrams),
     );
+    _lossCtrl = TextEditingController(
+      text: r == null || r.safeCookingLossPercent == 0
+          ? ''
+          : _IngredientDraft._formatNumber(r.safeCookingLossPercent),
+    );
     _markupCtrl = TextEditingController(
       text: r?.markupPercentOverride == null
           ? ''
@@ -95,18 +120,32 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     if (!categories.contains(_category)) {
       _category = categories.isNotEmpty ? categories.first : kDefaultRecipeCategory;
     }
+    _isSemiFinished = r?.isSemiFinished ?? false;
 
     for (final ing in r?.ingredients ?? <RecipeIngredient>[]) {
-      // Продукт мог быть удалён из базы — показываем заглушку с ценой 0.
-      final product = db.getProduct(ing.productId) ??
-          Product(id: ing.productId, name: ing.productName);
-      final draft = _IngredientDraft(
-        product: product,
-        netto: ing.nettoGrams,
-        rawName: ing.rawName,
-        needsClarification: ing.needsClarification,
-        candidates: ing.candidates,
-      );
+      final _IngredientDraft draft;
+      if (ing.isSubRecipe) {
+        final sub = db.getRecipe(ing.subRecipeId!) ??
+            Recipe(id: ing.subRecipeId!, name: ing.productName);
+        draft = _IngredientDraft(
+          subRecipe: sub,
+          netto: ing.nettoGrams,
+          rawName: ing.rawName,
+          needsClarification: ing.needsClarification,
+          candidates: ing.candidates,
+        );
+      } else {
+        // Продукт мог быть удалён из базы — показываем заглушку с ценой 0.
+        final product = db.getProduct(ing.productId ?? '') ??
+            Product(id: ing.productId ?? '', name: ing.productName);
+        draft = _IngredientDraft(
+          product: product,
+          netto: ing.nettoGrams,
+          rawName: ing.rawName,
+          needsClarification: ing.needsClarification,
+          candidates: ing.candidates,
+        );
+      }
       draft.grossCtrl.addListener(_recalc);
       _ingredients.add(draft);
     }
@@ -120,6 +159,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   void dispose() {
     _nameCtrl.dispose();
     _yieldCtrl.dispose();
+    _lossCtrl.dispose();
     _markupCtrl.dispose();
     _descriptionCtrl.dispose();
     for (final draft in _ingredients) {
@@ -142,23 +182,50 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   double get _totalGross =>
       _ingredients.fold(0, (sum, draft) => sum + draft.gross);
 
-  /// Себестоимость 1 порции (BYN): нетто (кг) × цена 1 кг нетто.
+  /// Себестоимость 1 порции (BYN): продукты и полуфабрикаты с учётом ratio.
   double get _cost {
+    final db = DatabaseService.instance;
+    final recipes = {for (final r in db.getRecipes()) r.id: r};
+    final products = {for (final p in db.getProducts()) p.id: p};
+    final now = DateTime.now();
     var total = 0.0;
     for (final draft in _ingredients) {
       final netto = draft.netto;
       if (!netto.isFinite || netto <= 0) continue;
-      final price = draft.product.pricePerKgNettoFor(DateTime.now());
+      final sub = draft.subRecipe;
+      if (sub != null) {
+        final output = sub.finalOutputWeight;
+        if (!output.isFinite || output <= 0) continue;
+        final ratio = netto / output;
+        if (!ratio.isFinite) continue;
+        total += recipeCostPerPortion(sub, recipes, products, now) * ratio;
+        continue;
+      }
+      final product = draft.product;
+      if (product == null) continue;
+      final price = product.pricePerKgNettoFor(now);
       if (!price.isFinite) continue;
       total += price * netto / 1000;
     }
     return total.isFinite ? total : 0;
   }
 
-  /// Выход 1 порции (г): вручную или сумма нетто ингредиентов.
+  /// Потери при тепловой обработке (ужарка / уварка), 0–80 %.
+  double get _cookingLoss {
+    final value = parseDecimal(_lossCtrl.text) ?? 0;
+    if (!value.isFinite) return 0;
+    return value.clamp(0.0, kMaxCookingLossPercent).toDouble();
+  }
+
+  /// Выход после тепловой обработки: нетто × (1 − потери / 100).
+  double get _finalOutput => _totalNetto * (1 - _cookingLoss / 100);
+
+  /// Выход 1 порции (г): вручную или расчёт с учётом ужарки.
   double get _yield {
     final manual = parseDecimal(_yieldCtrl.text) ?? 0;
-    return manual > 0 ? manual : _totalNetto;
+    if (manual > 0) return manual;
+    final value = _finalOutput;
+    return value.isFinite && value > 0 ? value : 0;
   }
 
   double? get _markupOverride => parseDecimal(_markupCtrl.text);
@@ -184,17 +251,35 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     return 0;
   }
 
-  /// КБЖУ на 1 порцию: сумма по ингредиентам (нетто г / 100 × КБЖУ на 100 г).
+  /// КБЖУ на 1 порцию: продукты и развёрнутые полуфабрикаты.
   ({double kcal, double protein, double fat, double carbs}) get _portionKbju {
+    final db = DatabaseService.instance;
+    final recipes = {for (final r in db.getRecipes()) r.id: r};
+    final products = {for (final p in db.getProducts()) p.id: p};
     var kcal = 0.0, protein = 0.0, fat = 0.0, carbs = 0.0;
     for (final draft in _ingredients) {
       final netto = draft.netto;
       if (!netto.isFinite || netto <= 0) continue;
+      final sub = draft.subRecipe;
+      if (sub != null) {
+        final output = sub.finalOutputWeight;
+        if (!output.isFinite || output <= 0) continue;
+        final ratio = netto / output;
+        if (!ratio.isFinite) continue;
+        final kbju = recipeKbjuPerPortion(sub, recipes, products);
+        kcal += kbju.kcal * ratio;
+        protein += kbju.protein * ratio;
+        fat += kbju.fat * ratio;
+        carbs += kbju.carbs * ratio;
+        continue;
+      }
+      final product = draft.product;
+      if (product == null) continue;
       final factor = netto / 100;
-      kcal += draft.product.kcal * factor;
-      protein += draft.product.protein * factor;
-      fat += draft.product.fat * factor;
-      carbs += draft.product.carbs * factor;
+      kcal += product.kcal * factor;
+      protein += product.protein * factor;
+      fat += product.fat * factor;
+      carbs += product.carbs * factor;
     }
     return (
       kcal: kcal.isFinite ? kcal : 0,
@@ -204,20 +289,45 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     );
   }
 
-  int get _noPriceCount =>
-      _ingredients.where((d) => d.product.hasNoPrice).length;
+  int get _noPriceCount {
+    final db = DatabaseService.instance;
+    final recipes = {for (final r in db.getRecipes()) r.id: r};
+    final products = {for (final p in db.getProducts()) p.id: p};
+    var count = 0;
+    for (final draft in _ingredients) {
+      final sub = draft.subRecipe;
+      if (sub != null) {
+        final hasMissing = resolveRecipeIngredients(sub, recipes).any((ing) {
+          final p = products[ing.productId];
+          return p == null || p.hasNoPrice;
+        });
+        if (hasMissing) count++;
+      } else if (draft.product?.hasNoPrice ?? false) {
+        count++;
+      }
+    }
+    return count;
+  }
 
   // ---------- Ингредиенты ----------
 
-  /// Выбор продукта из базы «Продукты» с живым поиском и быстрыми вариантами.
-  Future<Product?> _pickProduct({List<String> candidates = const []}) {
-    return showProductPicker(context, quickNames: candidates);
+  /// Выбор продукта или полуфабриката из базы с живым поиском.
+  Future<RecipeIngredientPick?> _pickIngredient({
+    List<String> candidates = const [],
+  }) {
+    return showRecipeIngredientPicker(
+      context,
+      currentRecipe: widget.recipe,
+      quickNames: candidates,
+    );
   }
 
   Future<void> _addIngredient() async {
-    final product = await _pickProduct();
-    if (product == null || !mounted) return;
-    final draft = _IngredientDraft(product: product);
+    final pick = await _pickIngredient();
+    if (pick == null || !mounted) return;
+    final draft = pick.subRecipe != null
+        ? _IngredientDraft(subRecipe: pick.subRecipe)
+        : _IngredientDraft(product: pick.product);
     draft.grossCtrl.addListener(_recalc);
     setState(() => _ingredients.add(draft));
   }
@@ -225,17 +335,27 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   Future<void> _changeProduct(int index) async {
     if (index < 0 || index >= _ingredients.length) return;
     final draft = _ingredients[index];
-    final product = await _pickProduct(candidates: draft.candidates);
-    if (product == null || !mounted) return;
+    final pick = await _pickIngredient(candidates: draft.candidates);
+    if (pick == null || !mounted) return;
     if (!_ingredients.contains(draft)) return;
     setState(() {
       final netto = draft.netto;
-      draft.product = product;
-      draft.grossCtrl.text = netto <= 0
-          ? ''
-          : _IngredientDraft._formatNumber(
-              product.grossFromNettoFor(netto, DateTime.now()),
-            );
+      final product = pick.product;
+      final sub = pick.subRecipe;
+      if (product != null) {
+        draft.product = product;
+        draft.subRecipe = null;
+        draft.grossCtrl.text = netto <= 0
+            ? ''
+            : _IngredientDraft._formatNumber(
+                product.grossFromNettoFor(netto, DateTime.now()),
+              );
+      } else if (sub != null) {
+        draft.product = null;
+        draft.subRecipe = sub;
+        draft.grossCtrl.text =
+            netto <= 0 ? '' : _IngredientDraft._formatNumber(netto);
+      }
       draft.needsClarification = false;
       draft.candidates = const [];
     });
@@ -254,6 +374,16 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     if (text.isEmpty) return null;
     final parsed = parseDecimal(text);
     if (parsed == null || parsed < 0) return 'Введите число от 0';
+    return null;
+  }
+
+  String? _validateCookingLoss(String? value) {
+    final text = (value ?? '').trim();
+    if (text.isEmpty) return null;
+    final parsed = parseDecimal(text);
+    if (parsed == null || parsed < 0 || parsed > kMaxCookingLossPercent) {
+      return 'Введите число от 0 до ${kMaxCookingLossPercent.toStringAsFixed(0)}';
+    }
     return null;
   }
 
@@ -303,30 +433,68 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
         : 0.0;
 
     final existing = widget.recipe;
+    final recipeId = existing?.id ?? newId();
     final recipe = Recipe(
-      id: existing?.id ?? newId(),
+      id: recipeId,
       name: _nameCtrl.text.trim(),
       category: category,
       ingredients: [
         for (final draft in _ingredients)
-          RecipeIngredient(
-            productId: draft.product.id,
-            productName: draft.product.name,
-            nettoGrams: draft.netto,
-            rawName: draft.rawName,
-            needsClarification: draft.needsClarification,
-            candidates: draft.candidates,
-          ),
+          if (draft.subRecipe != null)
+            RecipeIngredient(
+              subRecipeId: draft.subRecipe!.id,
+              productName: draft.subRecipe!.name,
+              nettoGrams: draft.netto,
+              rawName: draft.rawName,
+              needsClarification: draft.needsClarification,
+              candidates: draft.candidates,
+            )
+          else
+            RecipeIngredient(
+              productId: draft.product?.id,
+              productName: draft.product?.name ?? '',
+              nettoGrams: draft.netto,
+              rawName: draft.rawName,
+              needsClarification: draft.needsClarification,
+              candidates: draft.candidates,
+            ),
       ],
       yieldGrams: parseDecimal(_yieldCtrl.text) ?? 0,
+      cookingLossPercent: _cookingLoss,
+      isSemiFinished: _isSemiFinished,
       salePrice: salePrice,
       markupPercentOverride: _markupOverride,
       description: _descriptionCtrl.text.trim(),
       createdAt: existing?.createdAt,
     );
 
+    // Защита от циклических зависимостей и слишком глубокой вложенности.
+    final db = DatabaseService.instance;
+    final recipesMap = {for (final r in db.getRecipes()) r.id: r};
+    recipesMap[recipe.id] = recipe;
+    final hasCycle = recipe.ingredients.any((ing) {
+      if (!ing.isSubRecipe) return false;
+      if (ing.subRecipeId == recipe.id) return true;
+      final sub = recipesMap[ing.subRecipeId!];
+      return sub != null && recipeDependsOn(recipe.id, sub, recipesMap);
+    });
+    final tooDeep = recipeNestingDepth(recipe, recipesMap) > kMaxRecipeNestingDepth;
+    if (hasCycle || tooDeep) {
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            hasCycle
+                ? 'Нельзя добавить рецепт: циклическая зависимость'
+                : 'Превышена максимальная глубина вложенности П/Ф ($kMaxRecipeNestingDepth)',
+          ),
+        ),
+      );
+      return;
+    }
+
     try {
-      await DatabaseService.instance.saveRecipe(recipe);
+      await db.saveRecipe(recipe);
       if (!mounted) return;
       FocusManager.instance.primaryFocus?.unfocus();
       Navigator.of(context).pop('saved');
@@ -462,6 +630,27 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  // Своя прозрачная Material-подложка: иначе список-плитка
+                  // рисует ink поверх декорированного контейнера секции.
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text(
+                        'Полуфабрикат (П/Ф)',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        'Можно добавлять ингредиентом в другие блюда',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                      value: _isSemiFinished,
+                      onChanged: (value) =>
+                          setState(() => _isSemiFinished = value),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -549,7 +738,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                   OutlinedButton.icon(
                     onPressed: _addIngredient,
                     icon: const Icon(LucideIcons.plus, size: 16),
-                    label: const Text('Добавить ингредиент'),
+                    label: const Text('Добавить продукт или П/Ф'),
                   ),
                 ],
               ),
@@ -566,8 +755,8 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                           keyboardType:
                               const TextInputType.numberWithOptions(decimal: true),
                           decoration: InputDecoration(
-                            labelText: 'Выход 1 порции, г',
-                            hintText: 'Пусто — сумма нетто',
+                            labelText: 'Выход порции, г',
+                            hintText: 'Пусто — с учётом ужарки',
                           ),
                           validator: _validateNonNegative,
                         ),
@@ -590,6 +779,27 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _lossCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Ужарка / уварка, %',
+                      hintText: '0–80',
+                    ),
+                    validator: _validateCookingLoss,
+                    onChanged: (_) => _recalc(),
+                  ),
+                  if (_totalNetto > 0) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Нетто до обработки: ${AppFormats.grams(_totalNetto)} → '
+                      'готовый выход: ${AppFormats.grams(_finalOutput)} '
+                      '(−${AppFormats.number(_cookingLoss, decimals: 1)}%)',
+                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   Text(
                     '$markupSource: ${AppFormats.percent(markup)}',
@@ -681,7 +891,8 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                   const SizedBox(height: 4),
                   Text(
                     yieldGrams > 0
-                        ? 'Расчёт на выход ${AppFormats.grams(yieldGrams)}.'
+                        ? 'Расчёт на выход ${AppFormats.grams(yieldGrams)}'
+                            '${_cookingLoss > 0 ? ' (ужарка ${AppFormats.number(_cookingLoss, decimals: 1)}%)' : ''}.'
                         : 'Укажите выход порции или веса ингредиентов.',
                     style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                   ),
@@ -747,7 +958,12 @@ class _IngredientRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final product = draft.product;
+    final subRecipe = draft.subRecipe;
     final netto = draft.netto;
+    final name = subRecipe?.name ?? product?.name ?? 'Без названия';
+    final subtitle = subRecipe != null
+        ? 'П/Ф · выход ${AppFormats.grams(subRecipe.outputWeightGrams)}'
+        : 'Отход ${AppFormats.percent(product?.wastePercentFor(DateTime.now()) ?? 0)}';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -761,7 +977,7 @@ class _IngredientRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    product.name,
+                    name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium!.copyWith(
@@ -770,7 +986,7 @@ class _IngredientRow extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    'Отход ${AppFormats.percent(product.wastePercentFor(DateTime.now()))}',
+                    subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTheme.number(theme.textTheme.bodySmall!)

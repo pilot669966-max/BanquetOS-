@@ -6,6 +6,7 @@ import '../models/product.dart';
 import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../utils/product_purchase_flags.dart';
 
 /// Позиция предпросмотра с правками пользователя: название, цена, флаг сохранения.
 class EditedScanItem {
@@ -155,6 +156,7 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
         nettoWeight: weight,
         price: safePrice,
         priceBase: row.priceBase,
+        isExcludedFromPurchase: isWaterProductName(name),
       );
       existingByName[key] = product;
       toSave.add(product);

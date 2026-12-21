@@ -6,24 +6,53 @@ import '../models/product.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
+/// Результат выбора в пикере продукта: существующий продукт или «Создать новый».
+class ProductPickerResult {
+  const ProductPickerResult.selected(Product this.product) : createNew = false;
+
+  const ProductPickerResult.createNew()
+      : product = null,
+        createNew = true;
+
+  final Product? product;
+  final bool createNew;
+}
+
 /// BottomSheet выбора продукта из базы «Продукты» с живым поиском.
 /// [quickNames] — канонические варианты нормализации, которые показываются
 /// вверху как быстрый выбор «Уточнить».
 Future<Product?> showProductPicker(
   BuildContext context, {
   List<String> quickNames = const [],
+}) async {
+  final result = await showProductPickerResult(context, quickNames: quickNames);
+  return result?.product;
+}
+
+/// То же, что [showProductPicker], но с возможностью вернуть «Создать новый».
+Future<ProductPickerResult?> showProductPickerResult(
+  BuildContext context, {
+  List<String> quickNames = const [],
+  bool allowCreateNew = false,
 }) {
-  return showModalBottomSheet<Product>(
+  return showModalBottomSheet<ProductPickerResult>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _ProductPickerSheet(quickNames: quickNames),
+    builder: (_) => _ProductPickerSheet(
+      quickNames: quickNames,
+      allowCreateNew: allowCreateNew,
+    ),
   );
 }
 
 class _ProductPickerSheet extends StatefulWidget {
-  const _ProductPickerSheet({required this.quickNames});
+  const _ProductPickerSheet({
+    required this.quickNames,
+    this.allowCreateNew = false,
+  });
 
   final List<String> quickNames;
+  final bool allowCreateNew;
 
   @override
   State<_ProductPickerSheet> createState() => _ProductPickerSheetState();
@@ -55,7 +84,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
     final quick = <Product>[];
     if (_query.isEmpty) {
       for (final name in widget.quickNames) {
-        final p = db.findProductByCanonicalName(name);
+        final p = db.findProductByCanonicalName(name) ?? db.findProductByName(name);
         if (p != null && quick.every((e) => e.id != p.id)) quick.add(p);
       }
     }
@@ -111,6 +140,21 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
                       ],
                     ),
             ),
+            if (widget.allowCreateNew) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context)
+                        .pop(const ProductPickerResult.createNew()),
+                    icon: const Icon(LucideIcons.plus, size: 17),
+                    label: const Text('Создать новый'),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -167,7 +211,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
               ),
             )
           : null,
-      onTap: () => Navigator.of(context).pop(p),
+      onTap: () => Navigator.of(context).pop(ProductPickerResult.selected(p)),
     );
   }
 }

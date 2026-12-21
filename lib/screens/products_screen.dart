@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/database_service.dart';
 import '../models/product.dart';
 import '../theme/app_theme.dart';
-import '../utils/formatters.dart';
+import '../widgets/product_row.dart';
 import 'import/file_import_screen.dart';
 import 'product_edit_screen.dart';
 import 'scanner/receipt_scan_screen.dart';
@@ -200,7 +200,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
                         itemCount: products.length,
                         separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (context, index) => _ProductRow(
+                        itemBuilder: (context, index) => ProductRow(
                           product: products[index],
                           onTap: () => _openProductForm(products[index]),
                         ),
@@ -279,160 +279,6 @@ class _EmptyProducts extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Компактная строка продукта: название, брутто/нетто/отход, КБЖУ и цены.
-class _ProductRow extends StatelessWidget {
-  const _ProductRow({required this.product, required this.onTap});
-
-  final Product product;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final small = theme.textTheme.bodySmall!;
-    final now = DateTime.now();
-    final wastePercent = product.wastePercentFor(now);
-    final pricePerKgNetto = product.pricePerKgNettoFor(now);
-    return Material(
-      color: AppColors.card,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        side: kCardBorderSide,
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(kRadiusCard),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            product.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium!.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 110),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.background,
-                              borderRadius: BorderRadius.circular(kRadiusBadge),
-                              border: Border.fromBorderSide(kCardBorderSide),
-                            ),
-                            child: Text(
-                              product.category,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Брутто ${AppFormats.number(product.grossWeight)} г · '
-                      'Нетто ${AppFormats.number(product.nettoWeight)} г · '
-                      'Отход ${AppFormats.percent(wastePercent)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 12.5),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      'К ${AppFormats.number(product.kcal, decimals: 1)} · '
-                      'Б ${AppFormats.number(product.protein, decimals: 1)} · '
-                      'Ж ${AppFormats.number(product.fat, decimals: 1)} · '
-                      'У ${AppFormats.number(product.carbs, decimals: 1)} на 100 г',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: false).copyWith(fontSize: 12.5),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 120,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (product.hasNoPrice)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppColors.badgeContractBg,
-                          borderRadius: BorderRadius.circular(kRadiusBadge),
-                        ),
-                        child: const Text(
-                          'Не указана цена',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.badgeContractText,
-                          ),
-                        ),
-                      )
-                    else
-                      Text(
-                        AppFormats.money(product.price),
-                        textAlign: TextAlign.right,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTheme.number(
-                          theme.textTheme.bodyMedium!,
-                          bold: true,
-                        ).copyWith(fontSize: 13),
-                      ),
-                    const SizedBox(height: 1),
-                    Text(
-                      product.priceBase.label,
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: small.copyWith(fontSize: 12),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      'Нетто-кг: ${AppFormats.money(pricePerKgNetto)}',
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.number(small, bold: true).copyWith(fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

@@ -106,6 +106,80 @@ class OrderDish {
       );
 }
 
+/// Категория непищевого расхода заказа.
+enum OrderExtraExpenseCategory {
+  staff('Персонал'),
+  delivery('Доставка'),
+  tablewareRental('Аренда посуды'),
+  consumables('Расходники');
+
+  const OrderExtraExpenseCategory(this.label);
+  final String label;
+
+  static OrderExtraExpenseCategory fromName(String? name) =>
+      OrderExtraExpenseCategory.values.firstWhere(
+        (e) => e.name == name,
+        orElse: () => OrderExtraExpenseCategory.staff,
+      );
+}
+
+/// Непищевой расход заказа (персонал, доставка, аренда посуды, расходники).
+class OrderExtraExpense {
+  OrderExtraExpense({
+    required this.id,
+    required this.title,
+    this.category = OrderExtraExpenseCategory.staff,
+    this.costPrice = 0,
+    this.clientPrice = 0,
+  });
+
+  final String id;
+  String title;
+  OrderExtraExpenseCategory category;
+
+  /// Себестоимость расхода (BYN) — только для внутреннего учёта.
+  double costPrice;
+
+  /// Цена для клиента (BYN) — попадает в смету.
+  double clientPrice;
+
+  OrderExtraExpense copyWith({
+    String? title,
+    OrderExtraExpenseCategory? category,
+    double? costPrice,
+    double? clientPrice,
+  }) {
+    return OrderExtraExpense(
+      id: id,
+      title: title ?? this.title,
+      category: category ?? this.category,
+      costPrice: costPrice ?? this.costPrice,
+      clientPrice: clientPrice ?? this.clientPrice,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'category': category.name,
+        'costPrice': costPrice,
+        'clientPrice': clientPrice,
+      };
+
+  factory OrderExtraExpense.fromJson(Map<String, dynamic> json) {
+    final rawCategory = json['category'];
+    return OrderExtraExpense(
+      id: _requiredId(json, 'id'),
+      title: _stringOr(json, 'title'),
+      category: OrderExtraExpenseCategory.fromName(
+        rawCategory is String ? rawCategory : null,
+      ),
+      costPrice: _doubleOr(json, 'costPrice', 0),
+      clientPrice: _doubleOr(json, 'clientPrice', 0),
+    );
+  }
+}
+
 /// Банкетный заказ.
 class BanquetOrder {
   BanquetOrder({
@@ -117,11 +191,13 @@ class BanquetOrder {
     this.prepaymentPercent = 0,
     this.prepaymentAmount = 0,
     List<OrderDish>? dishes,
+    List<OrderExtraExpense>? extraExpenses,
     this.comment = '',
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : eventDate = eventDate ?? DateTime.now(),
         dishes = dishes ?? [],
+        extraExpenses = extraExpenses ?? [],
         createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
@@ -147,6 +223,9 @@ class BanquetOrder {
   /// Таблица блюд в заказе (смета).
   List<OrderDish> dishes;
 
+  /// Непищевые расходы и логистика заказа.
+  List<OrderExtraExpense> extraExpenses;
+
   /// Произвольный комментарий к заказу.
   String comment;
 
@@ -159,9 +238,53 @@ class BanquetOrder {
     return value.isFinite ? value : 0;
   }
 
-  /// Итоговая сумма банкета (BYN).
-  double get totalAmount {
+  /// Общий вес банкета (г).
+  double get totalWeightGrams => totalWeightKg * 1000;
+
+  /// Выход еды на одного гостя (г); 0, если гости не указаны.
+  double get gramsPerGuest {
+    if (guestCount <= 0) return 0;
+    final value = totalWeightGrams / guestCount;
+    return value.isFinite ? value : 0;
+  }
+
+  /// Сумма блюд сметы (BYN) без дополнительных расходов.
+  double get dishesAmount {
     final value = dishes.fold<double>(0, (sum, d) => sum + d.total);
+    return value.isFinite ? value : 0;
+  }
+
+  /// Себестоимость блюд для внутреннего учёта (в модели заказа хранится
+  /// продажная сумма позиций — используем её как базу food-cost).
+  double get foodCost => dishesAmount;
+
+  /// Себестоимость непищевых расходов (BYN).
+  double get extraExpensesCost {
+    final value = extraExpenses.fold<double>(
+      0,
+      (sum, e) => sum + (e.costPrice.isFinite ? e.costPrice : 0),
+    );
+    return value.isFinite ? value : 0;
+  }
+
+  /// Сумма непищевых расходов по ценам для клиента (BYN).
+  double get extraExpensesClientTotal {
+    final value = extraExpenses.fold<double>(
+      0,
+      (sum, e) => sum + (e.clientPrice.isFinite ? e.clientPrice : 0),
+    );
+    return value.isFinite ? value : 0;
+  }
+
+  /// Полная себестоимость заказа (блюда + непищевые расходы).
+  double get totalOrderCost {
+    final value = foodCost + extraExpensesCost;
+    return value.isFinite ? value : 0;
+  }
+
+  /// Итоговая сумма банкета для клиента (блюда + доп. расходы), BYN.
+  double get totalAmount {
+    final value = dishesAmount + extraExpensesClientTotal;
     return value.isFinite ? value : 0;
   }
 
@@ -188,6 +311,7 @@ class BanquetOrder {
     double? prepaymentPercent,
     double? prepaymentAmount,
     List<OrderDish>? dishes,
+    List<OrderExtraExpense>? extraExpenses,
     String? comment,
   }) {
     return BanquetOrder(
@@ -199,6 +323,7 @@ class BanquetOrder {
       prepaymentPercent: prepaymentPercent ?? this.prepaymentPercent,
       prepaymentAmount: prepaymentAmount ?? this.prepaymentAmount,
       dishes: dishes ?? this.dishes,
+      extraExpenses: extraExpenses ?? this.extraExpenses,
       comment: comment ?? this.comment,
       createdAt: createdAt,
       updatedAt: DateTime.now(),
@@ -214,6 +339,7 @@ class BanquetOrder {
         'prepaymentPercent': prepaymentPercent,
         'prepaymentAmount': prepaymentAmount,
         'dishes': dishes.map((e) => e.toJson()).toList(),
+        'extraExpenses': extraExpenses.map((e) => e.toJson()).toList(),
         'comment': comment,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
@@ -233,6 +359,19 @@ class BanquetOrder {
         }
       }
     }
+    final extraExpenses = <OrderExtraExpense>[];
+    final rawExtraExpenses = json['extraExpenses'];
+    if (rawExtraExpenses is List) {
+      for (final raw in rawExtraExpenses) {
+        final map = _stringMap(raw);
+        if (map == null) continue;
+        try {
+          extraExpenses.add(OrderExtraExpense.fromJson(map));
+        } catch (_) {
+          // Повреждённый расход пропускаем, остальные сохраняем.
+        }
+      }
+    }
     final rawGuestCount = json['guestCount'];
     final rawStatus = json['status'];
     return BanquetOrder(
@@ -244,6 +383,7 @@ class BanquetOrder {
       prepaymentPercent: _doubleOr(json, 'prepaymentPercent', 0),
       prepaymentAmount: _doubleOr(json, 'prepaymentAmount', 0),
       dishes: dishes,
+      extraExpenses: extraExpenses,
       comment: _stringOr(json, 'comment'),
       createdAt: _dateOr(json, 'createdAt'),
       updatedAt: _dateOr(json, 'updatedAt'),

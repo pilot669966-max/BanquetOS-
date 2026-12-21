@@ -72,7 +72,10 @@ Future<Uint8List> buildBanquetEstimatePdf(BanquetOrder order) async {
       pageFormat: PdfPageFormat.a4,
       margin: const pw.EdgeInsets.all(32),
       build: (context) => [
-        pw.Text('Смета банкета', style: base.copyWith(font: bold, fontSize: 18)),
+        pw.Text(
+          'Коммерческое предложение (смета банкета)',
+          style: base.copyWith(font: bold, fontSize: 18),
+        ),
         pw.SizedBox(height: 6),
         pw.Text('Заказчик: ${order.customer}', style: base.copyWith(fontSize: 12)),
         pw.Text(
@@ -94,6 +97,36 @@ Future<Uint8List> buildBanquetEstimatePdf(BanquetOrder order) async {
             },
             children: rows,
           ),
+        if (order.extraExpenses.isNotEmpty) ...[
+          pw.SizedBox(height: 12),
+          pw.Text(
+            'Дополнительные услуги и логистика',
+            style: base.copyWith(font: bold, fontSize: 12),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Table(
+            border: pw.TableBorder.all(color: PdfColors.blueGrey200, width: 0.5),
+            columnWidths: const {
+              0: pw.FlexColumnWidth(),
+              1: pw.FixedColumnWidth(120),
+              2: pw.FixedColumnWidth(95),
+            },
+            children: [
+              for (final expense in order.extraExpenses)
+                pw.TableRow(
+                  children: [
+                    cell(expense.title.trim().isEmpty
+                        ? expense.category.label
+                        : expense.title.trim()),
+                    cell(expense.category.label,
+                        align: pw.Alignment.centerLeft),
+                    cell(AppFormats.money(expense.clientPrice),
+                        align: pw.Alignment.centerRight),
+                  ],
+                ),
+            ],
+          ),
+        ],
         pw.SizedBox(height: 10),
         pw.Align(
           alignment: pw.Alignment.centerRight,
@@ -106,6 +139,13 @@ Future<Uint8List> buildBanquetEstimatePdf(BanquetOrder order) async {
               ),
               pw.SizedBox(height: 2),
               pw.Text('Общий вес: ${AppFormats.kg(order.totalWeightKg)}', style: secondary),
+              pw.SizedBox(height: 4),
+              pw.Text('Предоплата: ${AppFormats.money(order.prepaymentSum)}', style: secondary),
+              pw.SizedBox(height: 2),
+              pw.Text(
+                'Остаток к доплате: ${AppFormats.money(order.remainder)}',
+                style: base.copyWith(font: bold, fontSize: 12),
+              ),
             ],
           ),
         ),

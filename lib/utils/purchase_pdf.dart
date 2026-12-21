@@ -41,19 +41,37 @@ Future<Uint8List> buildPurchasePdf(BanquetOrder order, PurchaseList list) async 
         cell('Сумма, BYN', header: true, align: pw.Alignment.centerRight),
       ],
     ),
-    for (var i = 0; i < list.items.length; i++)
+  ];
+  var rowIndex = 0;
+  for (final group in list.groups) {
+    if (group.items.isEmpty) continue;
+    rows.add(
       pw.TableRow(
         children: [
-          cell('${i + 1}'),
-          cell(list.items[i].name),
-          cell(list.items[i].quantityLabel, align: pw.Alignment.centerRight),
-          cell(
-            list.items[i].hasPrice ? AppFormats.money(list.items[i].cost) : 'цена не указана',
-            align: pw.Alignment.centerRight,
-          ),
+          cell('', boldText: true, bg: PdfColors.blueGrey100),
+          cell(group.title, boldText: true, bg: PdfColors.blueGrey100),
+          cell('', bg: PdfColors.blueGrey100),
+          cell('', bg: PdfColors.blueGrey100),
         ],
       ),
-  ];
+    );
+    for (final item in group.items) {
+      rowIndex++;
+      rows.add(
+        pw.TableRow(
+          children: [
+            cell('$rowIndex'),
+            cell(item.displayName),
+            cell(item.quantityLabel, align: pw.Alignment.centerRight),
+            cell(
+              item.hasPrice ? AppFormats.money(item.cost) : 'цена не указана',
+              align: pw.Alignment.centerRight,
+            ),
+          ],
+        ),
+      );
+    }
+  }
 
   final doc = pw.Document();
   doc.addPage(
@@ -74,7 +92,7 @@ Future<Uint8List> buildPurchasePdf(BanquetOrder order, PurchaseList list) async 
           columnWidths: const {
             0: pw.FixedColumnWidth(28),
             1: pw.FlexColumnWidth(),
-            2: pw.FixedColumnWidth(80),
+            2: pw.FixedColumnWidth(120),
             3: pw.FixedColumnWidth(95),
           },
           children: rows,
@@ -98,6 +116,14 @@ Future<Uint8List> buildPurchasePdf(BanquetOrder order, PurchaseList list) async 
             child: pw.Text(
               'Внимание: блюд без ТТК в книге: ${list.missingRecipeDishes} — их ингредиенты не учтены.',
               style: secondary.copyWith(color: PdfColors.orange800),
+            ),
+          ),
+        if (list.excludedSummary.isNotEmpty)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 8),
+            child: pw.Text(
+              'Базовые расходники (не включены в закуп): ${list.excludedSummary}',
+              style: secondary.copyWith(fontSize: 9),
             ),
           ),
       ],

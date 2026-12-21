@@ -8,6 +8,7 @@ import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/category_manager_sheet.dart';
+import '../widgets/product_save_bar.dart';
 import 'scanner/kbju_scan.dart';
 
 /// Карточка продукта: ручное добавление/редактирование, брутто/нетто,
@@ -26,8 +27,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
 
   late final TextEditingController _nameCtrl;
   late final TextEditingController _priceCtrl;
+
   late final TextEditingController _grossCtrl;
   late final TextEditingController _nettoCtrl;
+  late final TextEditingController _wasteCtrl;
   late final TextEditingController _kcalCtrl;
   late final TextEditingController _proteinCtrl;
   late final TextEditingController _fatCtrl;
@@ -36,8 +39,14 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   late String _category;
   late ProductUnit _unit;
   late PriceBase _priceBase;
+
+  /// Базовый расходник (вода, специи): не попадает в список закупки.
+  late bool _isExcludedFromPurchase;
   bool _saving = false;
   bool _kbjuBusy = false;
+
+  /// Защита от рекурсивного срабатывания слушателей при синхронизации полей.
+  bool _syncing = false;
 
   /// Вариант обработки для сезонной нормы (MVP: дефолтный очищенный/базовый).
   /// TODO: добавить выбор «очищенный/неочищенный» в карточке продукта.
@@ -53,8 +62,18 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     _priceCtrl = TextEditingController(
       text: p == null || p.price == 0 ? '' : _initialNumber(p.price),
     );
+    final now = DateTime.now();
+    final hasNorm = p != null && WasteNorms().findWastePercent(p.name, now) != null;
     _grossCtrl = TextEditingController(text: _initialNumber(p?.grossWeight ?? 1000));
     _nettoCtrl = TextEditingController(text: _initialNumber(p?.nettoWeight ?? 1000));
+    _wasteCtrl = TextEditingController(text: _initialWasteText(p, now, hasNorm));
+    // При сезонной норме нетто производное от брутто, а не ручное значение.
+    if (p != null && hasNorm) {
+      final nettoFromNorm = p.nettoFromGrossFor(p.grossWeight, now);
+      if (nettoFromNorm > 0) {
+        _nettoCtrl.text = AppFormats.number(nettoFromNorm, decimals: 2);
+      }
+    }
     _kcalCtrl = TextEditingController(text: p == null || p.kcal == 0 ? '' : _initialNumber(p.kcal));
     _proteinCtrl =
         TextEditingController(text: p == null || p.protein == 0 ? '' : _initialNumber(p.protein));
@@ -67,11 +86,13 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     }
     _unit = p?.unit ?? ProductUnit.kilogram;
     _priceBase = p?.priceBase ?? PriceBase.perKg;
+    _isExcludedFromPurchase = p?.isExcludedFromPurchase ?? false;
 
-    for (final c in [_priceCtrl, _grossCtrl, _nettoCtrl]) {
-      c.addListener(_recalc);
-    }
-    _nameCtrl.addListener(_recalc);
+    _priceCtrl.addListener(_recalc);
+    _grossCtrl.addListener(_onGrossChanged);
+    _nettoCtrl.addListener(_onNettoChanged);
+    _wasteCtrl.addListener(_onWasteChanged);
+    _nameCtrl.addListener(_onNameChanged);
   }
 
   static String _initialNumber(double value) {
@@ -80,8 +101,128 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     return value.toString().replaceAll('.', ',');
   }
 
+  /// Начальный процент отхода: норма, либо ручной расчёт без обрезки сверху,
+  /// чтобы некорректные данные (> 99%) сразу показывали ошибку.
+  static String _initialWasteText(Product? p, DateTime now, bool hasNorm) {
+    if (p == null) return '0';
+    if (hasNorm) return AppFormats.number(p.wastePercentFor(now), decimals: 2);
+    if (!p.grossWeight.isFinite || p.grossWeight <= 0) return '0';
+    final raw = (p.grossWeight - p.nettoWeight) / p.grossWeight * 100;
+    if (!raw.isFinite) return '0';
+    return AppFormats.number(raw < 0 ? 0 : raw, decimals: 2);
+  }
+
   void _recalc() {
     if (mounted) setState(() {});
+  }
+
+  /// Сезонная норма отхода по текущему названию (приоритетнее ручного ввода).
+  double? _seasonalNorm() {
+    final norm = WasteNorms().findWastePercent(
+      _nameCtrl.text.trim(),
+      DateTime.now(),
+      _processingVariant,
+    );
+    if (norm == null || !norm.isFinite) return null;
+    return norm.clamp(0.0, Product.maxWastePercent).toDouble();
+  }
+
+  /// Ручной отход по введённым брутто/нетто без обрезки сверху:
+  /// значения > 99% должны показать ошибку, а не подменяться молча.
+  double? _rawManualWastePercent() {
+    final gross = _gross;
+    if (gross <= 0) return null;
+    final percent = (gross - _netto) / gross * 100;
+    return percent.isFinite ? percent : null;
+  }
+
+  /// Записать текст в поле, не запуская слушатели синхронизации.
+  void _setSyncedText(TextEditingController ctrl, String text) {
+    _syncing = true;
+    try {
+      if (ctrl.text != text) ctrl.text = text;
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  /// Синхронизировать поле «Отход, %» с эффективным процентом продукта
+  /// (сезонная норма приоритетнее ручного ввода). Ручной отход > 99%
+  /// остаётся в поле как есть — валидатор покажет ошибку и заблокирует сохранение.
+  void _syncWasteFromWeights() {
+    if (_syncing) return;
+    final norm = _seasonalNorm();
+    double? percent;
+    if (norm != null) {
+      percent = norm;
+    } else {
+      final raw = _rawManualWastePercent();
+      if (raw == null) return;
+      // Нетто больше брутто — зона валидатора нетто, отход показываем нулём.
+      percent = raw < 0 ? 0 : raw;
+    }
+    _setSyncedText(_wasteCtrl, AppFormats.number(percent, decimals: 2));
+  }
+
+  /// Нетто по сезонной норме от текущего брутто.
+  void _syncNettoFromNorm() {
+    final norm = _seasonalNorm();
+    if (norm == null) return;
+    final gross = _gross;
+    if (gross <= 0) return;
+    final netto = gross * (1 - norm / 100);
+    if (!netto.isFinite || netto <= 0) return;
+    _setSyncedText(_nettoCtrl, AppFormats.number(netto, decimals: 2));
+  }
+
+  void _onGrossChanged() {
+    if (_syncing) return;
+    _syncNettoFromNorm();
+    _syncWasteFromWeights();
+    _recalc();
+  }
+
+  /// При сезонной норме нетто задаёт брутто; при ручном режиме — процент отхода.
+  void _onNettoChanged() {
+    if (_syncing) return;
+    final norm = _seasonalNorm();
+    if (norm != null) {
+      final netto = _netto;
+      if (netto > 0) {
+        final gross = netto * 100 / (100 - norm);
+        if (gross.isFinite && gross > 0) {
+          _setSyncedText(_grossCtrl, AppFormats.number(gross, decimals: 2));
+        }
+      }
+    }
+    _syncWasteFromWeights();
+    _recalc();
+  }
+
+  void _onNameChanged() {
+    if (_syncing) return;
+    _syncNettoFromNorm();
+    _syncWasteFromWeights();
+    _recalc();
+  }
+
+  /// При ручном вводе валидного процента пересчитать нетто от брутто.
+  void _onWasteChanged() {
+    if (_syncing) return;
+    final percent = parseDecimal(_wasteCtrl.text);
+    if (percent != null &&
+        percent.isFinite &&
+        percent >= 0 &&
+        percent <= Product.maxWastePercent) {
+      final gross = _gross;
+      if (gross > 0) {
+        final netto = gross * (1 - percent / 100);
+        if (netto.isFinite && netto > 0) {
+          _setSyncedText(_nettoCtrl, AppFormats.number(netto, decimals: 2));
+        }
+      }
+    }
+    _recalc();
   }
 
   /// Применить сезонную норму отхода к весам брутто/нетто.
@@ -94,7 +235,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
       _processingVariant,
     );
     if (normPercent == null || !normPercent.isFinite) return;
-    final safePercent = normPercent.clamp(0.0, 99.9).toDouble();
+    final safePercent = normPercent.clamp(0.0, Product.maxWastePercent).toDouble();
     final netto = _netto;
     if (netto > 0) {
       final gross = netto * 100 / (100 - safePercent);
@@ -117,12 +258,17 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
       _priceCtrl,
       _grossCtrl,
       _nettoCtrl,
+      _wasteCtrl,
       _kcalCtrl,
       _proteinCtrl,
       _fatCtrl,
       _carbsCtrl,
     ]) {
       c.removeListener(_recalc);
+      c.removeListener(_onGrossChanged);
+      c.removeListener(_onNettoChanged);
+      c.removeListener(_onNameChanged);
+      c.removeListener(_onWasteChanged);
       c.dispose();
     }
     super.dispose();
@@ -159,9 +305,39 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     return null;
   }
 
+  String? _validateWaste(String? value) {
+    final parsed = parseDecimal(value ?? '');
+    if (parsed == null ||
+        !parsed.isFinite ||
+        parsed < 0 ||
+        parsed > Product.maxWastePercent) {
+      return 'Введите отход от 0 до 99%';
+    }
+    return null;
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final now = DateTime.now();
+    final preview = _preview;
+    final wastePercent = preview.wastePercentFor(now);
+    final netto = preview.nettoFromGrossFor(_gross, now);
+    final validWaste = wastePercent.isFinite &&
+        wastePercent >= 0 &&
+        wastePercent <= Product.maxWastePercent;
+    if (!validWaste || !netto.isFinite || netto <= 0) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Проверьте брутто и отход от 0 до 99%'),
+          ),
+        );
+      }
+      return;
+    }
     setState(() => _saving = true);
 
     final existing = widget.product;
@@ -171,9 +347,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
       category: _activeCategory,
       unit: _unit,
       grossWeight: _gross,
-      nettoWeight: _netto,
+      nettoWeight: netto,
       price: _price,
       priceBase: _priceBase,
+      isExcludedFromPurchase: _isExcludedFromPurchase,
       kcal: parseDecimal(_kcalCtrl.text) ?? 0,
       protein: parseDecimal(_proteinCtrl.text) ?? 0,
       fat: parseDecimal(_fatCtrl.text) ?? 0,
@@ -410,6 +587,21 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                       if (value != null) setState(() => _unit = value);
                     },
                   ),
+                  const SizedBox(height: 4),
+                  // Своя прозрачная Material-подложка: иначе список-плитка
+                  // рисует ink поверх декорированного контейнера секции.
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('Не включать в список закупки'),
+                      subtitle: const Text('Вода, базовые специи и т. п.'),
+                      value: _isExcludedFromPurchase,
+                      onChanged: (value) =>
+                          setState(() => _isExcludedFromPurchase = value),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -456,6 +648,18 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _wasteCtrl,
+                    readOnly: seasonalNorm != null,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Отход, %',
+                      suffixText: '%',
+                      helperText: seasonalNorm != null ? 'По сезонной норме' : null,
+                    ),
+                    validator: _validateWaste,
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -669,14 +873,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              ElevatedButton.icon(
-                onPressed: _saving ? null : _save,
-                icon: const Icon(LucideIcons.save, size: 18),
-                label: Text(_saving ? 'Сохранение…' : 'Сохранить'),
-              ),
-              if (_isEditing) ...[
-                const SizedBox(height: 8),
+              if (_isEditing)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.danger,
@@ -686,10 +883,13 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                   icon: const Icon(LucideIcons.trash2, size: 17),
                   label: const Text('Удалить продукт'),
                 ),
-              ],
             ],
           ),
         ),
+      ),
+      bottomNavigationBar: ProductSaveBar(
+        saving: _saving,
+        onPressed: _save,
       ),
     );
   }

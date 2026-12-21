@@ -61,6 +61,7 @@ class Product {
     required this.id,
     required this.name,
     this.category = defaultCategory,
+    this.isExcludedFromPurchase = false,
     this.unit = ProductUnit.kilogram,
     this.grossWeight = 1000,
     this.nettoWeight = 1000,
@@ -82,6 +83,9 @@ class Product {
 
   /// Категория продукта (из редактируемого списка настроек).
   String category;
+
+  /// Не включать продукт в список закупки (вода, базовые специи и т. п.).
+  bool isExcludedFromPurchase;
 
   /// Единица учета при закупке (кг/л/шт...).
   ProductUnit unit;
@@ -110,56 +114,49 @@ class Product {
   /// Признак «Не указана цена» (продукт создан сканером рецепта).
   bool get hasNoPrice => price <= 0;
 
+  /// Максимально допустимый процент отхода: 100% и выше запрещены,
+  /// иначе вес/цена нетто делятся на ноль.
+  static const double maxWastePercent = 99.0;
+
   static double _finite(double value, [double fallback = 0]) =>
       value.isFinite ? value : fallback;
+
+  /// Приведение процента отхода к безопасному диапазону [0, maxWastePercent].
+  /// Нечисловые значения (NaN/Infinity) и отрицательные дают 0.
+  static double _normalizeWastePercent(double? value) {
+    if (value == null || !value.isFinite || value <= 0) return 0;
+    return value.clamp(0, maxWastePercent).toDouble();
+  }
 
   /// Ручной процент отхода по брутто/нетто (fallback, если норма не найдена).
   double get _manualWastePercent {
     if (!grossWeight.isFinite || grossWeight <= 0) return 0;
     final netto = _finite(nettoWeight);
     final waste = (grossWeight - netto) / grossWeight * 100;
-    if (!waste.isFinite) return 0;
-    return waste.clamp(0, 100).toDouble();
-  }
-
-  /// Ручной коэффициент отхода по брутто/нетто (fallback).
-  double get _manualWasteFactor {
-    if (!nettoWeight.isFinite || nettoWeight <= 0) return 1;
-    if (!grossWeight.isFinite || grossWeight < 0) return 1;
-    final factor = grossWeight / nettoWeight;
-    return factor.isFinite && factor > 0 ? factor : 1;
+    return _normalizeWastePercent(waste);
   }
 
   /// Процент отхода на заданную дату: сезонная норма (если продукт сопоставлен),
   /// иначе fallback на ручной расчёт из grossWeight / nettoWeight.
   double wastePercentFor(DateTime date) {
     final normPercent = WasteNorms().findWastePercent(name, date);
-    if (normPercent != null &&
-        normPercent.isFinite &&
-        normPercent >= 0 &&
-        normPercent <= 100) {
-      return normPercent;
-    }
+    if (normPercent != null) return _normalizeWastePercent(normPercent);
     return _manualWastePercent;
   }
 
   /// Коэффициент отхода (нетто -> брутто) на заданную дату.
   double wasteFactorFor(DateTime date) {
-    final normPercent = WasteNorms().findWastePercent(name, date);
-    if (normPercent != null &&
-        normPercent.isFinite &&
-        normPercent >= 0 &&
-        normPercent <= 100) {
-      if (normPercent >= 100) return 10.0; // защита от деления на 0
-      final factor = 100 / (100 - normPercent);
-      return factor.isFinite && factor > 0 ? factor : 1.0;
-    }
-    return _manualWasteFactor;
+    final percent = wastePercentFor(date);
+    final factor = 100 / (100 - percent);
+    return factor.isFinite && factor > 0 ? factor : 1.0;
   }
 
   /// Цена 1 кг нетто на заданную дату с учётом сезонной нормы.
+  /// Цена нетто = цена брутто / (1 - отход / 100).
   double pricePerKgNettoFor(DateTime date) {
-    return _finite(pricePerKgGross * wasteFactorFor(date));
+    final nettoShare = 1 - wastePercentFor(date) / 100;
+    if (!nettoShare.isFinite || nettoShare <= 0) return 0;
+    return _finite(pricePerKgGross / nettoShare);
   }
 
   /// Брутто (г) из нетто (г) на заданную дату.
@@ -169,11 +166,13 @@ class Product {
   }
 
   /// Нетто (г) из брутто (г) на заданную дату.
+  /// Нетто = брутто × (1 - отход / 100).
   double nettoFromGrossFor(double grossGrams, DateTime date) {
     final safeGross = _finite(grossGrams);
     if (safeGross <= 0) return 0;
-    final wp = wastePercentFor(date);
-    final netto = safeGross * (1 - wp / 100);
+    final percent = wastePercentFor(date);
+    if (percent <= 0) return safeGross;
+    final netto = safeGross * (1 - percent / 100);
     return netto.isFinite && netto > 0 ? netto : 0;
   }
 
@@ -184,18 +183,19 @@ class Product {
   double get wasteFactor => wasteFactorFor(DateTime.now());
 
   /// Цена 1 кг брутто в BYN (приведение к единой базе).
+  /// Цена за кг брутто = цена закупки / брутто (г) × 1000.
   double get pricePerKgGross {
     final safePrice = _finite(price);
+    if (safePrice <= 0) return 0;
     switch (priceBase) {
       case PriceBase.perKg:
         return safePrice;
       case PriceBase.per100g:
-        return safePrice * 10;
+        return _finite(safePrice * 10);
       case PriceBase.perUnit:
         // Для штучных продуктов цена за кг считается через средний вес штуки.
-        if (!grossWeight.isFinite || grossWeight <= 0) return safePrice;
-        final perKg = safePrice / (grossWeight / 1000);
-        return perKg.isFinite ? perKg : 0;
+        if (!grossWeight.isFinite || grossWeight <= 0) return 0;
+        return _finite(safePrice / grossWeight * 1000);
     }
   }
 
@@ -219,6 +219,7 @@ class Product {
   Product copyWith({
     String? name,
     String? category,
+    bool? isExcludedFromPurchase,
     ProductUnit? unit,
     double? grossWeight,
     double? nettoWeight,
@@ -233,6 +234,8 @@ class Product {
       id: id,
       name: name ?? this.name,
       category: category ?? this.category,
+      isExcludedFromPurchase:
+          isExcludedFromPurchase ?? this.isExcludedFromPurchase,
       unit: unit ?? this.unit,
       grossWeight: grossWeight ?? this.grossWeight,
       nettoWeight: nettoWeight ?? this.nettoWeight,
@@ -251,6 +254,7 @@ class Product {
         'id': id,
         'name': name,
         'category': category,
+        'isExcludedFromPurchase': isExcludedFromPurchase,
         'unit': unit.name,
         'grossWeight': grossWeight,
         'nettoWeight': nettoWeight,
@@ -272,6 +276,7 @@ class Product {
       id: _requiredId(json, 'id'),
       name: _stringOr(json, 'name'),
       category: rawCategory.isEmpty ? defaultCategory : rawCategory,
+      isExcludedFromPurchase: json['isExcludedFromPurchase'] == true,
       unit: ProductUnit.fromName(rawUnit is String ? rawUnit : null),
       grossWeight: _doubleOr(json, 'grossWeight', 1000),
       nettoWeight: _doubleOr(json, 'nettoWeight', 1000),

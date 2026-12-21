@@ -47,6 +47,41 @@ class AppFormats {
   }
 }
 
+/// Заглавная первая буква, остальные строчные.
+/// Бренды/аббревиатуры с заглавной не на первой позиции («BBQ», «McDonald's»)
+/// и ведущие кавычки/скобки (««масло»») сохраняют исходный вид.
+String capitalizeFirst(String value) {
+  final normalized = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (normalized.isEmpty) return '';
+  const leading = '«"\'([{';
+  String normalizeWord(String word, {required bool upperFirst}) {
+    var start = 0;
+    while (start < word.length && leading.contains(word[start])) {
+      start++;
+    }
+    if (start >= word.length) return word;
+    final head = word.substring(0, start);
+    final body = word.substring(start);
+    final tail = body.substring(1);
+    final hasInnerUpper = RegExp(r'[A-ZА-ЯЁ]').hasMatch(tail);
+    final hasLower = RegExp(r'[a-zа-яё]').hasMatch(body);
+    // Смешанный регистр внутри слова (McDonald's, iPhone) — бренд, не трогаем.
+    if (hasInnerUpper && hasLower) return '$head$body';
+    // Короткие аббревиатуры (BBQ, XL, США) оставляем как есть.
+    if (hasInnerUpper && body.length <= 3) return '$head$body';
+    final lower = body.toLowerCase();
+    final first = upperFirst ? lower[0].toUpperCase() : lower[0];
+    return '$head$first${lower.substring(1)}';
+  }
+
+  final words = normalized.split(' ');
+  final result = <String>[normalizeWord(words.first, upperFirst: true)];
+  for (var i = 1; i < words.length; i++) {
+    result.add(normalizeWord(words[i], upperFirst: false));
+  }
+  return result.join(' ');
+}
+
 /// Парсинг числа из поля ввода: допускает запятую и точку как разделитель.
 double? parseDecimal(String text) {
   final normalized = text.trim().replaceAll(',', '.').replaceAll(' ', '');

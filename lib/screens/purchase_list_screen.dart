@@ -74,11 +74,40 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
     }
   }
 
+  /// Строки закупки по группам категорий со сквозной нумерацией.
+  List<Widget> _buildGroupRows(BuildContext context, PurchaseList list) {
+    final theme = Theme.of(context);
+    final widgets = <Widget>[];
+    var index = 0;
+    for (final group in list.groups) {
+      if (group.items.isEmpty) continue;
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
+          child: Text(
+            group.title,
+            style: theme.textTheme.titleSmall!.copyWith(
+              fontWeight: FontWeight.w700,
+              color: theme.colorScheme.primary,
+            ),
+          ),
+        ),
+      );
+      for (final item in group.items) {
+        index++;
+        widgets.add(_PurchaseRow(index: index, item: item));
+        widgets.add(const SizedBox(height: 6));
+      }
+    }
+    return widgets;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final order = widget.order;
     final list = buildPurchaseList(order);
+    final isEmpty = list.items.isEmpty && list.excludedItems.isEmpty;
     return Scaffold(
       appBar: AppBar(title: const Text('Список закупки')),
       body: Column(
@@ -104,7 +133,7 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: list.items.isEmpty
+            child: isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
@@ -139,34 +168,87 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
                         ),
                         const SizedBox(height: 8),
                       ],
-                      for (var i = 0; i < list.items.length; i++) ...[
-                        _PurchaseRow(index: i + 1, item: list.items[i]),
-                        const SizedBox(height: 6),
-                      ],
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: cardDecoration(),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Итого закупка (${list.items.length} поз.)',
-                                style: theme.textTheme.bodyMedium!
-                                    .copyWith(fontWeight: FontWeight.w600),
+                      ..._buildGroupRows(context, list),
+                      if (list.items.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: cardDecoration(),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Итого закупка (${list.items.length} поз.)',
+                                  style: theme.textTheme.bodyMedium!
+                                      .copyWith(fontWeight: FontWeight.w600),
+                                ),
                               ),
-                            ),
-                            Text(
-                              AppFormats.money(list.totalCost),
-                              style: AppTheme.total(context),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              Text(
+                                AppFormats.money(list.totalCost),
+                                style: AppTheme.total(context),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      if (list.noPriceCount > 0) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          'Позиций без цены: ${list.noPriceCount} — уточните стоимость.',
-                          style: theme.textTheme.bodySmall,
+                        if (list.noPriceCount > 0) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Позиций без цены: ${list.noPriceCount} — уточните стоимость.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ],
+                      if (list.excludedItems.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          decoration: cardDecoration(),
+                          child: Theme(
+                            data: theme.copyWith(dividerColor: Colors.transparent),
+                            child: ExpansionTile(
+                              initiallyExpanded: false,
+                              shape: const Border(),
+                              collapsedShape: const Border(),
+                              tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                              childrenPadding: const EdgeInsets.only(bottom: 8),
+                              title: Text(
+                                'Базовые расходники (не включены в закуп)',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium!.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              children: [
+                                for (final item in list.excludedItems)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 4,
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            item.displayName,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          item.quantityLabel,
+                                          style: AppTheme.number(theme.textTheme.bodySmall!)
+                                              .copyWith(fontSize: 12),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ],
@@ -183,7 +265,7 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: list.items.isEmpty || _busy ? null : () => _shareText(list),
+                  onPressed: isEmpty || _busy ? null : () => _shareText(list),
                   icon: const Icon(LucideIcons.share2, size: 16),
                   label: const FittedBox(
                     fit: BoxFit.scaleDown,
@@ -198,7 +280,7 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: list.items.isEmpty || _busy ? null : () => _savePdf(list),
+                  onPressed: isEmpty || _busy ? null : () => _savePdf(list),
                   icon: const Icon(LucideIcons.fileDown, size: 18),
                   label: const Text('Сохранить в PDF', maxLines: 1),
                 ),
@@ -237,7 +319,7 @@ class _PurchaseRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  item.name,
+                  item.displayName,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium!.copyWith(
@@ -248,6 +330,8 @@ class _PurchaseRow extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   item.quantityLabel,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12),
                 ),
               ],

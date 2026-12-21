@@ -7,6 +7,7 @@ import '../models/product.dart';
 import '../services/gemini_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../utils/recipe_resolver.dart';
 import '../widgets/auth_status_card.dart';
 import 'sync_section.dart';
 
@@ -173,16 +174,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<int> _recalcRecipePrices(AppSettings settings) async {
     final db = DatabaseService.instance;
     final products = {for (final p in db.getProducts()) p.id: p};
+    final allRecipes = db.getRecipes();
+    final recipesMap = {for (final r in allRecipes) r.id: r};
     final now = DateTime.now();
     var changed = 0;
-    for (final recipe in db.getRecipes()) {
-      var cost = 0.0;
-      for (final ingredient in recipe.ingredients) {
-        final product = products[ingredient.productId];
-        if (product != null) {
-          cost += product.pricePerKgNettoFor(now) * ingredient.nettoGrams / 1000;
-        }
-      }
+    for (final recipe in allRecipes) {
+      final cost = recipeCostPerPortion(recipe, recipesMap, products, now);
       final rawMarkup =
           recipe.markupPercentOverride ?? settings.markupFor(recipe.category);
       final markup = rawMarkup.isFinite ? rawMarkup : 0.0;

@@ -11,6 +11,7 @@ import '../../services/ingredient_mapper.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
 import '../../utils/image_pick.dart';
+import '../../utils/product_purchase_flags.dart';
 import '../../widgets/product_picker.dart';
 import '../../widgets/scan_loading.dart';
 
@@ -118,16 +119,43 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
         draft.rawName = norm.rawName;
         draft.mappedProduct = mapping.product;
         draft.needsClarification = mapping.needsClarification;
-        draft.candidates = norm.candidates;
+        draft.candidates = mapping.candidates.isNotEmpty
+            ? mapping.candidates.map((p) => p.name).toList()
+            : norm.candidates;
         changed = true;
       }
       if (changed && mounted) setState(() {});
       return null;
     } catch (e) {
       debugPrint('Recipe normalization failed: $e');
-      // Нормализация недоступна — оставляем сырые названия.
+      // Нормализация недоступна — сопоставляем сырые названия локально.
+      await _applyLocalFuzzy();
       return 'Не удалось уточнить ингредиенты — используются исходные названия';
     }
+  }
+
+  /// Локальное нечёткое сопоставление сырых названий с базой продуктов
+  /// (fallback, если воркер нормализации недоступен).
+  Future<void> _applyLocalFuzzy() async {
+    final mapper = IngredientMapper.instance;
+    final updates = <(_IngredientDraft, IngredientMapping)>[];
+    for (final draft in _ingredients) {
+      if (!_isDraftActive(draft)) continue;
+      final mapping = await mapper.map(NormalizedIngredient(
+        rawName: draft.nameCtrl.text.trim(),
+      ));
+      if (!mounted) return;
+      updates.add((draft, mapping));
+    }
+    var changed = false;
+    for (final (draft, mapping) in updates) {
+      if (!_isDraftActive(draft)) continue;
+      draft.mappedProduct = mapping.product;
+      draft.needsClarification = mapping.needsClarification;
+      draft.candidates = mapping.candidates.map((p) => p.name).toList();
+      changed = true;
+    }
+    if (changed && mounted) setState(() {});
   }
 
   bool _isDraftActive(_IngredientDraft draft) =>
@@ -227,7 +255,13 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
           product = pendingByName[key];
           if (product == null) {
             // Правило SPEC: новый продукт создается со статусом «Не указана цена».
-            product = Product(id: newId(), name: ingredientName, price: 0);
+            // Вода сразу помечается как базовый расходник (вне списка закупки).
+            product = Product(
+              id: newId(),
+              name: ingredientName,
+              price: 0,
+              isExcludedFromPurchase: isWaterProductName(ingredientName),
+            );
             pendingByName[key] = product;
             newProducts.add(product);
             created++;
@@ -488,13 +522,24 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   /// кандидатов (отфильтрованных по базе) или поиск по всему справочнику.
   Future<void> _pickClarification(int index) async {
     final draft = _ingredients[index];
-    final product = await showProductPicker(context, quickNames: draft.candidates);
-    if (product == null || !mounted) return;
+    final result = await showProductPickerResult(
+      context,
+      quickNames: draft.candidates,
+      allowCreateNew: true,
+    );
+    if (result == null || !mounted) return;
     setState(() {
-      draft.mappedProduct = product;
-      draft.needsClarification = false;
-      draft.nameCtrl.text = product.name;
       draft.manuallyEdited = true;
+      draft.needsClarification = false;
+      if (result.createNew) {
+        // Пользователь выбрал новый продукт: уйдёт в «Прочее» без цены.
+        draft.mappedProduct = null;
+        draft.candidates = const [];
+      } else {
+        final product = result.product!;
+        draft.mappedProduct = product;
+        draft.nameCtrl.text = product.name;
+      }
     });
   }
 
@@ -505,13 +550,13 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     final String status;
     final Color statusColor;
     if (draft.needsClarification) {
-      status = 'Требует уточнения';
+      status = draft.candidates.isNotEmpty ? 'Уточнить товар' : 'Требует уточнения';
       statusColor = AppColors.accentWarm;
     } else if (product != null) {
       status = 'В базе: ${product.name}';
       statusColor = AppColors.accent;
     } else {
-      status = 'Новый продукт (без цены)';
+      status = 'Новый (без цены)';
       statusColor = AppColors.accentWarm;
     }
     return Container(
@@ -535,6 +580,9 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
                   ),
                   onChanged: (_) {
                     draft.manuallyEdited = true;
+                    draft.mappedProduct = null;
+                    draft.needsClarification = false;
+                    draft.candidates = const [];
                     setState(() {});
                   },
                 ),

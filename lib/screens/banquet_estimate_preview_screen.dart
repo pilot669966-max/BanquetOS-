@@ -228,6 +228,53 @@ class _BanquetEstimatePreviewScreenState
                               ),
                               const SizedBox(height: 6),
                             ],
+                            if (order.extraExpenses.isNotEmpty) ...[
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: cardDecoration(),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Дополнительные услуги и логистика',
+                                      style: theme.textTheme.bodyMedium!
+                                          .copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    for (final expense
+                                        in order.extraExpenses) ...[
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              expense.title.trim().isEmpty
+                                                  ? expense.category.label
+                                                  : '${expense.title.trim()} '
+                                                      '(${expense.category.label})',
+                                              style: theme.textTheme.bodySmall,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            AppFormats.money(
+                                              expense.clientPrice,
+                                            ),
+                                            style: AppTheme.number(
+                                              theme.textTheme.bodySmall!,
+                                              bold: true,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 2),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                            ],
                             Container(
                               padding: const EdgeInsets.all(12),
                               decoration: cardDecoration(),

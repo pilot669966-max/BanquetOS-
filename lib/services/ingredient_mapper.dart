@@ -1,6 +1,7 @@
 import '../data/database_service.dart';
 import '../models/product.dart';
 import '../models/scan_results.dart';
+import '../utils/product_name_match.dart';
 
 /// Результат маппинга ингредиента на продукт локальной БД.
 class IngredientMapping {
@@ -8,6 +9,7 @@ class IngredientMapping {
     this.product,
     this.needsClarification = false,
     this.candidates = const [],
+    this.score,
   });
 
   /// Сопоставленный продукт (null — требуется уточнение).
@@ -18,6 +20,9 @@ class IngredientMapping {
 
   /// Кандидаты из локального справочника (для быстрого выбора).
   final List<Product> candidates;
+
+  /// Схожесть названия с лучшим найденным продуктом (0..1), если она есть.
+  final double? score;
 }
 
 /// Сервис маппинга нормализованных ингредиентов на локальные продукты.
@@ -63,15 +68,55 @@ class IngredientMapper {
       final product = db.findProductByCanonicalName(canonical);
       if (product != null) {
         if (!homonym) await db.saveIngredientAlias(rawKey, product.id);
-        return IngredientMapping(product: product);
+        return IngredientMapping(product: product, score: 1);
       }
     }
 
-    // 3. Омоним / не найдено / требует уточнения.
-    return IngredientMapping(
-      needsClarification: true,
-      candidates: filterCandidates(ing.candidates),
-    );
+    // 3. Нечёткое сопоставление по всей локальной базе продуктов.
+    final query = canonical.isNotEmpty ? canonical : ing.rawName;
+    final matches = matchProductsByName(query, db.getProducts());
+    final top = matches.isEmpty ? null : matches.first;
+    final workerCandidates = filterCandidates(ing.candidates);
+
+    if (top != null && top.score >= kAutoMatchThreshold) {
+      // Омонимы (масло/мука/сливки/молоко) не привязываем автоматически,
+      // если это не полное совпадение названия.
+      if (!homonym || top.score >= 0.999) {
+        if (!homonym) {
+          await db.saveIngredientAlias(rawKey, top.product.id);
+        }
+        return IngredientMapping(product: top.product, score: top.score);
+      }
+    }
+
+    if (top != null && top.score >= kClarifyMatchThreshold) {
+      final candidates = <Product>[
+        for (final match in matches) match.product,
+      ];
+      for (final candidate in workerCandidates) {
+        if (candidates.every((p) => p.id != candidate.id)) {
+          candidates.add(candidate);
+        }
+      }
+      return IngredientMapping(
+        needsClarification: true,
+        candidates: candidates,
+        score: top.score,
+      );
+    }
+
+    // 4. Совпадений меньше порога: омоним/кандидаты воркера требуют
+    // уточнения, иначе ингредиент станет новым продуктом «Прочее».
+    if (ing.needsClarification ||
+        homonym ||
+        workerCandidates.isNotEmpty) {
+      return IngredientMapping(
+        needsClarification: true,
+        candidates: workerCandidates,
+        score: top?.score,
+      );
+    }
+    return IngredientMapping(score: top?.score);
   }
 
   /// Кандидаты от воркера, отфильтрованные по локальному справочнику.

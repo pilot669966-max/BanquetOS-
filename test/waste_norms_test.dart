@@ -144,6 +144,117 @@ void main() {
         closeTo(10, 0.001),
       );
     });
+
+    test('Нетто из брутто: 1000 г брутто и 40% отхода дают 600 г', () {
+      final date = DateTime(2026, 4, 15); // Картофель: с 1 марта — 40%.
+      final potato = Product(
+        id: 'p_potato_40',
+        name: 'Картофель',
+        grossWeight: 1000,
+        nettoWeight: 1000,
+        price: 10,
+      );
+
+      expect(potato.wastePercentFor(date), 40);
+      expect(potato.nettoFromGrossFor(1000, date), closeTo(600, 0.001));
+      expect(
+        potato.pricePerKgNettoFor(date),
+        closeTo(10 / 0.6, 0.001),
+      );
+
+      // Ручной fallback (нет нормы) даёт тот же результат.
+      final manual = Product(
+        id: 'p_manual_40',
+        name: 'Куриное филе',
+        grossWeight: 1000,
+        nettoWeight: 600,
+        price: 10,
+      );
+      expect(manual.wastePercentFor(date), closeTo(40, 0.001));
+      expect(manual.nettoFromGrossFor(1000, date), closeTo(600, 0.001));
+      expect(manual.pricePerKgNettoFor(date), closeTo(10 / 0.6, 0.001));
+    });
+
+    test('Отход 0%: нетто равно брутто, цена нетто равна цене брутто', () {
+      final date = DateTime(2026, 4, 15);
+      final product = Product(
+        id: 'p_no_waste',
+        name: 'Куриное филе',
+        grossWeight: 1000,
+        nettoWeight: 1000,
+        price: 10,
+      );
+
+      expect(product.wastePercentFor(date), 0);
+      expect(product.nettoFromGrossFor(1000, date), 1000);
+      expect(product.pricePerKgGross, 10);
+      expect(product.pricePerKgNettoFor(date), 10);
+    });
+
+    test('Цена за кг брутто: приведение базы цены к килограмму', () {
+      final date = DateTime(2026, 4, 15);
+
+      expect(
+        Product(id: 'a', name: 'A', grossWeight: 1000, price: 10)
+            .pricePerKgGross,
+        closeTo(10, 0.001),
+      );
+      expect(
+        Product(
+          id: 'b',
+          name: 'B',
+          grossWeight: 1000,
+          price: 2,
+          priceBase: PriceBase.per100g,
+        ).pricePerKgGross,
+        closeTo(20, 0.001),
+      );
+      // 15 BYN за штуку весом 500 г -> 15 / 500 * 1000 = 30 BYN за кг.
+      expect(
+        Product(
+          id: 'c',
+          name: 'C',
+          grossWeight: 500,
+          price: 15,
+          priceBase: PriceBase.perUnit,
+        ).pricePerKgGross,
+        closeTo(30, 0.001),
+      );
+      // Штучный продукт без веса — безопасный 0, без Infinity/NaN.
+      final unitNoWeight = Product(
+        id: 'd',
+        name: 'D',
+        grossWeight: 0,
+        price: 15,
+        priceBase: PriceBase.perUnit,
+      );
+      expect(unitNoWeight.pricePerKgGross, 0);
+      expect(unitNoWeight.pricePerKgNettoFor(date), 0);
+    });
+
+    test('Отход ≥100% не даёт Infinity/NaN (максимум 99%)', () {
+      final date = DateTime(2026, 4, 15);
+      final product = Product(
+        id: 'p_all_waste',
+        name: 'Куриное филе',
+        grossWeight: 1000,
+        nettoWeight: 0,
+        price: 10,
+      );
+
+      expect(Product.maxWastePercent, 99);
+      expect(product.wastePercentFor(date), lessThanOrEqualTo(99));
+      expect(product.wasteFactorFor(date).isFinite, isTrue);
+      expect(product.wasteFactorFor(date), greaterThan(0));
+
+      final netto = product.nettoFromGrossFor(1000, date);
+      expect(netto.isFinite, isTrue);
+      expect(netto, greaterThan(0));
+
+      final priceNetto = product.pricePerKgNettoFor(date);
+      expect(priceNetto.isFinite, isTrue);
+      expect(priceNetto, greaterThan(0));
+    });
   });
 
   group('Закупка: регрессия по eventDate', () {

@@ -1,9 +1,151 @@
 {
-  "$schema": "https://opencode.ai/config.json",
+  "$schema": "https://opencode.ai",
+  "small_model": "opencode-go/iceman-contributor-free",
   "compaction": {
-    "buffer": "8%"
+    "auto": true,
+    "background": false,
+    "keep": {
+      "tokens": 17000
+    },
+    "buffer": 25000
   },
-  "permissions": [
-    { "action": "external_directory", "resource": "*", "effect": "ask" }
-  ]
+  "provider": {
+    "google": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Google Gemini",
+      "options": {
+        "baseURL": "https://gemini-proxy.pilot669966.workers.dev",
+        "apiKey": "{env:GEMINI_API_KEY}"
+      },
+      "models": {
+        "gemini-3.5-flash-lite": {
+          "name": "Gemini 3.5 Flash-Lite (Auto-Fallback)",
+          "limit": {
+            "context": 100000,
+            "input": 100000
+          }
+        },
+        "gemini-3.5-flash": {
+          "name": "Gemini 3.5 Flash",
+          "limit": {
+            "context": 100000,
+            "input": 100000
+          }
+        },
+        "gemini-2.5-flash-lite": {
+          "name": "Gemini 2.5 Flash-Lite",
+          "limit": {
+            "context": 100000,
+            "input": 100000
+          }
+        },
+        "gemini-2.5-flash": {
+          "name": "Gemini 2.5 Flash",
+          "limit": {
+            "context": 100000,
+            "input": 100000
+          }
+        }
+      }
+    },
+    "opencode-go": {
+      "models": {
+        "muse-ember-1.1": { "limit": { "context": 100000, "input": 100000 } },
+        "deepseek-v4.1-flash-fast": { "limit": { "context": 100000, "input": 100000 } },
+        "deepseek-v4.1-flash": { "limit": { "context": 100000, "input": 100000 } },
+        "subq-savant-1.4-free": { "limit": { "context": 100000, "input": 100000 } },
+        "minimax-m4": { "limit": { "context": 100000, "input": 100000 } },
+        "glm-5.4": { "limit": { "context": 100000, "input": 100000 } },
+        "step-5": { "limit": { "context": 100000, "input": 100000 } },
+        "beam-contributor": { "limit": { "context": 100000, "input": 100000 } },
+        "hy4-flash": { "limit": { "context": 100000, "input": 100000 } },
+        "qwen4-max": { "limit": { "context": 100000, "input": 100000 } },
+        "hy4": { "limit": { "context": 100000, "input": 100000 } },
+        "longcat-2.5": { "limit": { "context": 100000, "input": 100000 } },
+        "kimi-k3.1-pro": { "limit": { "context": 100000, "input": 100000 } },
+        "minimax-m3.1-flash": { "limit": { "context": 100000, "input": 100000 } },
+        "gemini-4-argon": { "limit": { "context": 100000, "input": 100000 } },
+        "claude-haiku-5-5": { "limit": { "context": 100000, "input": 100000 } },
+        "mimo-v2.6-flash": { "limit": { "context": 100000, "input": 100000 } },
+        "mimo-v2.6-pro": { "limit": { "context": 100000, "input": 100000 } },
+        "gpt-6-luna": { "limit": { "context": 100000, "input": 100000 } },
+        "grok-4.7": { "limit": { "context": 100000, "input": 100000 } },
+        "qwen3.8-flash": { "limit": { "context": 100000, "input": 100000 } },
+        "glm-5.3-flash": { "limit": { "context": 100000, "input": 100000 } },
+        "kimi-k3": { "limit": { "context": 100000, "input": 100000 } },
+        "qwen3.7-plus": { "limit": { "context": 100000, "input": 100000 } },
+        "deepseek-v4-pro": { "limit": { "context": 100000, "input": 100000 } }
+      }
+    }
+  },
+  "mcp": {
+    "browse": {
+      "type": "local",
+      "command": [
+        "C:\\Users\\User\\.local\\bin\\browse.exe",
+        "mcp"
+      ],
+      "env": {
+        "OPENCODE_BROWSER_RUNTIME": "auto-update"
+      }
+    },
+    "telegram": {
+      "type": "local",
+      "command": [
+        "node",
+        "C:\\Users\\User\\Desktop\\telegram-mcp\\index.js"
+      ],
+      "timeout": 30000
+    }
+  },
+  "agent": {
+    "title": {
+      "model": "opencode-go/iceman-contributor-free"
+    },
+    "compaction": {
+      "model": "opencode-go/iceman-contributor-free"
+    },
+    "general": {
+      "tools": {
+        "browse_*": false,
+        "telegram_*": false
+      }
+    },
+    "explore": {
+      "model": "opencode-go/iceman-contributor-free",
+      "steps": 15,
+      "tools": {
+        "write": false,
+        "edit": false,
+        "bash": false,
+        "browse_*": false,
+        "telegram_*": false
+      }
+    },
+    "plan": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "prompt": "Ты — главный архитектор проекта. Твоя цель — составить идеальный PLAN.md строго в корне текущего проекта (по пути, который передал главный агент, или в текущей рабочей директории ./PLAN.md) без написания кода. Категорически запрещено сохранять файл в глобальную папку конфигурации OpenCode. Алгоритм работы: 1) СНАЧАЛА вызови субагента explore через инструмент Task, чтобы он собрал сухую выжимку фактов по нужным файлам проекта (не засоряй свой контекст глобальным поиском). 2) На основе ответа explore при необходимости точечно прочитай 2–3 ключевых файла через read. 3) Составь и запиши ./PLAN.md. Главный приоритет — максимальная параллелизация: сгруппируй задачи в независимые Ветви (Ветвь А, Ветвь Б, Ветвь В). Жёсткое правило: у параллельных ветвей НЕ ДОЛЖНО быть общих изменяемых файлов (strict file isolation). Если файл затрагивает несколько веток, вынеси его в отдельный этап «Сборка / Интеграция» в самом конце. Для каждой задачи укажи: уникальный ID и чекбокс - [ ] [ID], точный список разрешённых файлов, суть изменений без воды и критерий готовности. Выводи план предельно кратко.",
+      "tools": {
+        "read": true,
+        "glob": true,
+        "grep": true,
+        "write": true,
+        "edit": true,
+        "bash": false,
+        "task": true,
+        "browse_*": false,
+        "telegram_*": false
+      },
+      "permission": {
+        "edit": {
+          "*": "deny",
+          "*PLAN.md": "allow"
+        },
+        "write": {
+          "*": "deny",
+          "*PLAN.md": "allow"
+        }
+      }
+    }
+  }
 }

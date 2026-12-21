@@ -6,6 +6,7 @@ import '../models/product.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../utils/recipe_resolver.dart';
 import 'recipe_edit_screen.dart';
 import 'scanner/recipe_scan_screen.dart';
 
@@ -144,7 +145,9 @@ class _CookbookScreenState extends State<CookbookScreen> {
                 final filterCategory =
                     categories.contains(_category) ? _category : null;
                 final products = {for (final p in db.getProducts()) p.id: p};
-                final recipes = db.getRecipes().where((r) {
+                final allRecipes = db.getRecipes();
+                final recipeMap = {for (final r in allRecipes) r.id: r};
+                final recipes = allRecipes.where((r) {
                   if (filterCategory != null && r.category != filterCategory) {
                     return false;
                   }
@@ -177,6 +180,7 @@ class _CookbookScreenState extends State<CookbookScreen> {
                         itemBuilder: (context, index) => _RecipeRow(
                           recipe: recipes[index],
                           products: products,
+                          recipes: recipeMap,
                           onTap: () => _openRecipeForm(recipes[index]),
                         ),
                       ),
@@ -265,25 +269,22 @@ class _RecipeRow extends StatelessWidget {
   const _RecipeRow({
     required this.recipe,
     required this.products,
+    required this.recipes,
     required this.onTap,
   });
 
   final Recipe recipe;
   final Map<String, Product> products;
+  final Map<String, Recipe> recipes;
   final VoidCallback onTap;
 
   /// Себестоимость 1 порции по текущим ценам продуктов.
-  double get _cost {
-    final now = DateTime.now();
-    var cost = 0.0;
-    for (final ing in recipe.ingredients) {
-      final product = products[ing.productId];
-      if (product != null) {
-        cost += product.pricePerKgNettoFor(now) * ing.nettoGrams / 1000;
-      }
-    }
-    return cost;
-  }
+  double get _cost => recipeCostPerPortion(
+        recipe,
+        recipes,
+        products,
+        DateTime.now(),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -345,7 +346,7 @@ class _RecipeRow extends StatelessWidget {
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
+                            'Выход ${AppFormats.number(recipe.outputWeightGrams)} г · '
                             '${recipe.ingredients.length} ингр.',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

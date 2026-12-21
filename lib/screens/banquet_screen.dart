@@ -6,7 +6,9 @@ import '../models/banquet_order.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/order_extra_expenses_section.dart';
 import 'banquet_estimate_preview_screen.dart';
+import 'kitchen_task_preview_screen.dart';
 import 'order_form_sheet.dart';
 import 'purchase_list_screen.dart';
 
@@ -68,13 +70,26 @@ class _BanquetScreenState extends State<BanquetScreen> {
     if (saved && mounted) setState(_reload);
   }
 
-  /// Предпросмотр сметы для заказчика с правкой цены и отправкой PDF/текста.
-  Future<void> _openEstimate() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => BanquetEstimatePreviewScreen(orderId: widget.orderId),
-      ),
+  /// Выбор формата экспорта: коммерческое предложение клиенту или задание кухне.
+  Future<void> _openShareSheet() async {
+    final format = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => const _ShareFormatSheet(),
     );
+    if (format == null || !mounted) return;
+    if (format == 'client') {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => BanquetEstimatePreviewScreen(orderId: widget.orderId),
+        ),
+      );
+    } else if (format == 'kitchen') {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => KitchenTaskPreviewScreen(orderId: widget.orderId),
+        ),
+      );
+    }
     if (mounted) setState(_reload);
   }
 
@@ -107,7 +122,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
     final dish = OrderDish(
       recipeId: recipe.id,
       dishName: recipe.name,
-      yieldGrams: recipe.yieldGrams,
+      yieldGrams: recipe.outputWeightGrams,
       portions: portions,
       pricePerPortion: recipe.salePrice,
     );
@@ -118,6 +133,31 @@ class _BanquetScreenState extends State<BanquetScreen> {
   void _removeDish(OrderDish dish) {
     setState(() => _order!.dishes.remove(dish));
     _save();
+  }
+
+  Future<void> _addExtraExpense() async {
+    final expense = await showOrderExtraExpenseSheet(context);
+    if (expense == null || !mounted) return;
+    setState(() => _order!.extraExpenses.add(expense));
+    await _save();
+  }
+
+  Future<void> _editExtraExpense(OrderExtraExpense expense) async {
+    final updated = await showOrderExtraExpenseSheet(
+      context,
+      expense: expense,
+    );
+    if (updated == null || !mounted) return;
+    final list = _order!.extraExpenses;
+    final index = list.indexWhere((e) => e.id == expense.id);
+    if (index < 0) return;
+    setState(() => list[index] = updated);
+    await _save();
+  }
+
+  Future<void> _deleteExtraExpense(OrderExtraExpense expense) async {
+    setState(() => _order!.extraExpenses.removeWhere((e) => e.id == expense.id));
+    await _save();
   }
 
   /// Контекстное меню блюда: количество порций, правка выхода/цены
@@ -177,19 +217,36 @@ class _BanquetScreenState extends State<BanquetScreen> {
         title: const Text('Меню банкета'),
         actions: [
           IconButton(
-            tooltip: 'Смета для заказчика',
+            tooltip: 'Поделиться',
             icon: const Icon(LucideIcons.share2, size: 18),
-            onPressed: order == null ? null : _openEstimate,
+            onPressed: order == null ? null : _openShareSheet,
           ),
-          IconButton(
-            tooltip: 'Параметры заказа',
-            icon: const Icon(LucideIcons.pencil, size: 18),
-            onPressed: order == null ? null : _editOrder,
-          ),
-          IconButton(
-            tooltip: 'Удалить заказ',
-            icon: const Icon(LucideIcons.trash2, size: 18),
-            onPressed: order == null ? null : _deleteOrder,
+          // Удаление и параметры вынесены в меню, чтобы заголовок
+          // «Меню банкета» не обрезался на узких экранах.
+          PopupMenuButton<String>(
+            tooltip: 'Действия с заказом',
+            enabled: order != null,
+            icon: const Icon(LucideIcons.moreVertical, size: 18),
+            onSelected: (value) {
+              if (value == 'edit') {
+                _editOrder();
+              } else if (value == 'delete') {
+                _deleteOrder();
+              }
+            },
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: 'edit',
+                child: Text('Параметры заказа'),
+              ),
+              const PopupMenuItem(
+                value: 'delete',
+                child: Text(
+                  'Удалить заказ',
+                  style: TextStyle(color: AppColors.danger),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -235,6 +292,13 @@ class _BanquetScreenState extends State<BanquetScreen> {
                     ),
                     const SizedBox(height: 6),
                   ],
+                OrderExtraExpensesSection(
+                  order: order,
+                  onAdd: _addExtraExpense,
+                  onEdit: _editExtraExpense,
+                  onDelete: _deleteExtraExpense,
+                ),
+                const SizedBox(height: 8),
                 _TotalsCard(order: order),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -339,7 +403,7 @@ class _DishPickerSheetState extends State<_DishPickerSheet> {
                           ),
                           subtitle: Text(
                             '${recipe.category} · '
-                            'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
+                            'Выход ${AppFormats.number(recipe.outputWeightGrams)} г · '
                             '${AppFormats.money(recipe.salePrice)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -586,7 +650,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final recipe = widget.recipe;
-    final totalWeightKg = recipe.yieldGrams * _portions / 1000;
+    final totalWeightKg = recipe.outputWeightGrams * _portions / 1000;
     final totalSum = recipe.salePrice * _portions;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -620,7 +684,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
               const SizedBox(height: 2),
               Text(
                 '${recipe.category} · '
-                'Выход ${AppFormats.number(recipe.yieldGrams)} г · '
+                'Выход ${AppFormats.number(recipe.outputWeightGrams)} г · '
                 '${AppFormats.money(recipe.salePrice)}',
                 style: AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12.5),
               ),
@@ -956,6 +1020,103 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
   }
 }
 
+/// Шторка выбора формата экспорта заказа.
+class _ShareFormatSheet extends StatelessWidget {
+  const _ShareFormatSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Поделиться заказом', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Text(
+              'Выберите, какой документ подготовить.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            _ShareFormatTile(
+              icon: LucideIcons.fileText,
+              title: 'Коммерческое предложение (для клиента)',
+              subtitle: 'Блюда, цены, итог, предоплата и остаток к доплате',
+              onTap: () => Navigator.of(context).pop('client'),
+            ),
+            const SizedBox(height: 8),
+            _ShareFormatTile(
+              icon: LucideIcons.chefHat,
+              title: 'Задание для кухни (для поваров)',
+              subtitle: 'Блюда, порции, вес и раскладка ингредиентов без цен',
+              onTap: () => Navigator.of(context).pop('kitchen'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ShareFormatTile extends StatelessWidget {
+  const _ShareFormatTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: AppColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        side: kCardBorderSide,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: AppColors.accent),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyMedium!.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(subtitle, style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(LucideIcons.chevronRight, size: 18),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Итоговая карточка: общий вес, сумма, предоплата и остаток к доплате.
 class _TotalsCard extends StatelessWidget {
   const _TotalsCard({required this.order});
@@ -973,7 +1134,33 @@ class _TotalsCard extends StatelessWidget {
       child: Column(
         children: [
           _TotalRow(label: 'Общий вес банкета', value: AppFormats.kg(order.totalWeightKg)),
+          if (order.guestCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '~${AppFormats.number(order.gramsPerGuest, decimals: 0)} г на гостя',
+                  style: AppTheme.number(Theme.of(context).textTheme.bodySmall!)
+                      .copyWith(color: AppColors.textSecondary),
+                ),
+              ),
+            ),
           const SizedBox(height: 6),
+          if (order.extraExpenses.isNotEmpty) ...[
+            _TotalRow(
+              label: 'Блюда меню',
+              value: AppFormats.money(order.dishesAmount),
+            ),
+            _TotalRow(
+              label: 'Доп. расходы и логистика',
+              value: AppFormats.money(order.extraExpensesClientTotal),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Divider(height: 1),
+            ),
+          ],
           _TotalRow(
             label: 'Итоговая сумма',
             value: AppFormats.money(order.totalAmount),

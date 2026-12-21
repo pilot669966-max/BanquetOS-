@@ -62,25 +62,34 @@ String normalizeRecipeCategory(String? raw) {
   return _legacyRecipeCategoryNames[text] ?? text;
 }
 
-/// Ингредиент в ТТК: продукт из базы + вес нетто (г).
-/// Брутто считается автоматически по коэффициенту отхода продукта.
+/// Ингредиент в ТТК: продукт из базы либо полуфабрикат (вложенный рецепт)
+/// + вес нетто (г).
+/// Брутто продукта считается автоматически по коэффициенту отхода.
 class RecipeIngredient {
   RecipeIngredient({
-    required this.productId,
+    this.productId,
+    this.subRecipeId,
     required this.productName,
     this.nettoGrams = 0,
     this.rawName,
     this.needsClarification = false,
     this.candidates = const [],
-  });
+  }) : assert(productId != null || subRecipeId != null,
+            'Нужен productId или subRecipeId');
 
-  final String productId;
+  /// Ссылка на продукт справочника; null для полуфабриката.
+  final String? productId;
 
-  /// Наименование продукта (денормализовано для отображения и экспорта).
+  /// Ссылка на рецепт-полуфабрикат; null для обычного продукта.
+  final String? subRecipeId;
+
+  /// Наименование продукта или полуфабриката (денормализовано).
   String productName;
 
-  /// Вес нетто (г) на 1 порцию блюда.
+  /// Вес нетто (г) на 1 порцию блюда (для П/Ф — требуемая закладка).
   double nettoGrams;
+
+  bool get isSubRecipe => subRecipeId != null && subRecipeId!.isNotEmpty;
 
   /// Исходное название до нормализации (для повторного сопоставления).
   final String? rawName;
@@ -92,7 +101,8 @@ class RecipeIngredient {
   final List<String> candidates;
 
   Map<String, dynamic> toJson() => {
-        'productId': productId,
+        if (productId != null) 'productId': productId,
+        if (subRecipeId != null) 'subRecipeId': subRecipeId,
         'productName': productName,
         'nettoGrams': nettoGrams,
         if (rawName != null) 'rawName': rawName,
@@ -101,10 +111,22 @@ class RecipeIngredient {
       };
 
   factory RecipeIngredient.fromJson(Map<String, dynamic> json) {
+    final rawProductId = json['productId'];
+    final rawSubRecipeId = json['subRecipeId'];
+    final productId = rawProductId is String && rawProductId.trim().isNotEmpty
+        ? rawProductId
+        : null;
+    final subRecipeId = rawSubRecipeId is String && rawSubRecipeId.trim().isNotEmpty
+        ? rawSubRecipeId
+        : null;
+    if (productId == null && subRecipeId == null) {
+      throw const FormatException('Некорректная ссылка ингредиента');
+    }
     final rawName = json['rawName'];
     final rawCandidates = json['candidates'];
     return RecipeIngredient(
-      productId: _requiredId(json, 'productId'),
+      productId: productId,
+      subRecipeId: subRecipeId,
       productName: _stringOr(json, 'productName'),
       nettoGrams: _doubleOr(json, 'nettoGrams', 0),
       rawName: rawName is String ? rawName : null,
@@ -116,6 +138,9 @@ class RecipeIngredient {
   }
 }
 
+/// Максимально допустимые потери при тепловой обработке (ужарка / уварка), %.
+const double kMaxCookingLossPercent = 80.0;
+
 /// Рецепт / технологическая карта блюда (ТТК).
 class Recipe {
   Recipe({
@@ -124,6 +149,8 @@ class Recipe {
     this.category = kDefaultRecipeCategory,
     List<RecipeIngredient>? ingredients,
     this.yieldGrams = 0,
+    this.cookingLossPercent = 0.0,
+    this.isSemiFinished = false,
     this.salePrice = 0,
     this.markupPercentOverride,
     this.description = '',
@@ -144,8 +171,15 @@ class Recipe {
   /// Таблица ингредиентов (нетто, г на 1 порцию).
   List<RecipeIngredient> ingredients;
 
-  /// Выход 1 порции готового блюда (г).
+  /// Выход 1 порции готового блюда (г). 0 — рассчитать автоматически
+  /// по сырому нетто и проценту тепловой обработки.
   double yieldGrams;
+
+  /// Потери массы при тепловой обработке (ужарка / уварка), 0–80 %.
+  double cookingLossPercent;
+
+  /// Полуфабрикат (соус, бульон, заготовка) — можно вкладывать в другие блюда.
+  bool isSemiFinished;
 
   /// Продажная цена 1 порции (BYN): себестоимость + наценка.
   double salePrice;
@@ -168,11 +202,37 @@ class Recipe {
     return value.isFinite ? value : 0;
   }
 
+  /// Сырой вес нетто всех ингредиентов (г на 1 порцию).
+  double get rawNetWeight => totalNettoGrams;
+
+  /// Процент ужарки/уварки с защитой от некорректных значений.
+  double get safeCookingLossPercent {
+    final value = cookingLossPercent;
+    if (!value.isFinite) return 0;
+    return value.clamp(0.0, kMaxCookingLossPercent).toDouble();
+  }
+
+  /// Итоговый выход готового блюда после тепловой обработки (г).
+  double get finalOutputWeight {
+    final value =
+        rawNetWeight * (1 - safeCookingLossPercent / 100);
+    return value.isFinite && value > 0 ? value : 0;
+  }
+
+  /// Выход порции для расчётов: ручной override или расчётный после ужарки.
+  double get outputWeightGrams {
+    final manual = yieldGrams;
+    if (manual.isFinite && manual > 0) return manual;
+    return finalOutputWeight;
+  }
+
   Recipe copyWith({
     String? name,
     String? category,
     List<RecipeIngredient>? ingredients,
     double? yieldGrams,
+    double? cookingLossPercent,
+    bool? isSemiFinished,
     double? salePrice,
     double? markupPercentOverride,
     bool clearMarkupOverride = false,
@@ -184,6 +244,8 @@ class Recipe {
       category: category ?? this.category,
       ingredients: ingredients ?? this.ingredients,
       yieldGrams: yieldGrams ?? this.yieldGrams,
+      cookingLossPercent: cookingLossPercent ?? this.cookingLossPercent,
+      isSemiFinished: isSemiFinished ?? this.isSemiFinished,
       salePrice: salePrice ?? this.salePrice,
       markupPercentOverride:
           clearMarkupOverride ? null : (markupPercentOverride ?? this.markupPercentOverride),
@@ -199,6 +261,8 @@ class Recipe {
         'category': category,
         'ingredients': ingredients.map((e) => e.toJson()).toList(),
         'yieldGrams': yieldGrams,
+        'cookingLossPercent': cookingLossPercent,
+        'isSemiFinished': isSemiFinished,
         'salePrice': salePrice,
         'markupPercentOverride': markupPercentOverride,
         'description': description,
@@ -222,6 +286,7 @@ class Recipe {
     }
     final rawCategory = json['category'];
     final rawMarkup = json['markupPercentOverride'];
+    final rawCookingLoss = _doubleOr(json, 'cookingLossPercent', 0.0);
     return Recipe(
       id: _requiredId(json, 'id'),
       name: _stringOr(json, 'name'),
@@ -230,6 +295,10 @@ class Recipe {
       ),
       ingredients: ingredients,
       yieldGrams: _doubleOr(json, 'yieldGrams', 0),
+      cookingLossPercent: rawCookingLoss.isFinite
+          ? rawCookingLoss.clamp(0.0, kMaxCookingLossPercent).toDouble()
+          : 0.0,
+      isSemiFinished: json['isSemiFinished'] == true,
       salePrice: _doubleOr(json, 'salePrice', 0),
       markupPercentOverride: rawMarkup is num ? rawMarkup.toDouble() : null,
       description: _stringOr(json, 'description'),
