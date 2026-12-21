@@ -1,5 +1,28 @@
 import '../data/waste_norms.dart';
 
+String _requiredId(Map<String, dynamic> json, String field) {
+  final value = json[field];
+  if (value is! String || value.trim().isEmpty) {
+    throw FormatException('Некорректное поле "$field"');
+  }
+  return value;
+}
+
+String _stringOr(Map<String, dynamic> json, String field, [String fallback = '']) {
+  final value = json[field];
+  return value is String ? value : fallback;
+}
+
+double _doubleOr(Map<String, dynamic> json, String field, double fallback) {
+  final value = json[field];
+  return value is num ? value.toDouble() : fallback;
+}
+
+DateTime? _dateOr(Map<String, dynamic> json, String field) {
+  final value = json[field];
+  return value is String ? DateTime.tryParse(value) : null;
+}
+
 /// Единица измерения продукта в базе сырья.
 enum ProductUnit {
   gram('г'),
@@ -242,22 +265,24 @@ class Product {
       };
 
   factory Product.fromJson(Map<String, dynamic> json) {
-    final rawCategory = (json['category'] as String?)?.trim() ?? '';
+    final rawCategory = _stringOr(json, 'category').trim();
+    final rawUnit = json['unit'];
+    final rawPriceBase = json['priceBase'];
     return Product(
-        id: json['id'] as String,
-        name: (json['name'] as String?) ?? '',
-        category: rawCategory.isEmpty ? defaultCategory : rawCategory,
-        unit: ProductUnit.fromName(json['unit'] as String?),
-        grossWeight: (json['grossWeight'] as num?)?.toDouble() ?? 1000,
-        nettoWeight: (json['nettoWeight'] as num?)?.toDouble() ?? 1000,
-        price: (json['price'] as num?)?.toDouble() ?? 0,
-        priceBase: PriceBase.fromName(json['priceBase'] as String?),
-        kcal: (json['kcal'] as num?)?.toDouble() ?? 0,
-        protein: (json['protein'] as num?)?.toDouble() ?? 0,
-        fat: (json['fat'] as num?)?.toDouble() ?? 0,
-        carbs: (json['carbs'] as num?)?.toDouble() ?? 0,
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? ''),
-        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? ''),
-      );
+      id: _requiredId(json, 'id'),
+      name: _stringOr(json, 'name'),
+      category: rawCategory.isEmpty ? defaultCategory : rawCategory,
+      unit: ProductUnit.fromName(rawUnit is String ? rawUnit : null),
+      grossWeight: _doubleOr(json, 'grossWeight', 1000),
+      nettoWeight: _doubleOr(json, 'nettoWeight', 1000),
+      price: _doubleOr(json, 'price', 0),
+      priceBase: PriceBase.fromName(rawPriceBase is String ? rawPriceBase : null),
+      kcal: _doubleOr(json, 'kcal', 0),
+      protein: _doubleOr(json, 'protein', 0),
+      fat: _doubleOr(json, 'fat', 0),
+      carbs: _doubleOr(json, 'carbs', 0),
+      createdAt: _dateOr(json, 'createdAt'),
+      updatedAt: _dateOr(json, 'updatedAt'),
+    );
   }
 }

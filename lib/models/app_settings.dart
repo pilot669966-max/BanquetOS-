@@ -10,6 +10,7 @@ class AppSettings {
     this.autoRecalcPrices = true,
     this.syncEnabled = false,
     this.lastSyncAt,
+    this.updatedAt,
   })  : categoryMarkups = categoryMarkups ?? {},
         recipeCategories = recipeCategories == null
             ? List.of(kDefaultRecipeCategories)
@@ -70,6 +71,9 @@ class AppSettings {
   /// Время последней успешной синхронизации.
   DateTime? lastSyncAt;
 
+  /// Время последнего пользовательского изменения настроек (для слияния).
+  DateTime? updatedAt;
+
   /// Наценка (%) для категории: индивидуальная или базовая.
   double markupFor(String category) {
     final value = categoryMarkups[category] ?? baseMarkupPercent;
@@ -107,6 +111,7 @@ class AppSettings {
     bool? autoRecalcPrices,
     bool? syncEnabled,
     DateTime? lastSyncAt,
+    DateTime? updatedAt,
   }) {
     return AppSettings(
       baseMarkupPercent: baseMarkupPercent ?? this.baseMarkupPercent,
@@ -116,6 +121,7 @@ class AppSettings {
       autoRecalcPrices: autoRecalcPrices ?? this.autoRecalcPrices,
       syncEnabled: syncEnabled ?? this.syncEnabled,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -128,6 +134,7 @@ class AppSettings {
         'autoRecalcPrices': autoRecalcPrices,
         'syncEnabled': syncEnabled,
         'lastSyncAt': lastSyncAt?.toIso8601String(),
+        'updatedAt': updatedAt?.toIso8601String(),
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -142,8 +149,14 @@ class AppSettings {
     }
     final rawRecipeCats = json['recipeCategories'];
     final rawProductCats = json['productCategories'];
+    final rawBaseMarkup = json['baseMarkupPercent'];
+    final rawAutoRecalc = json['autoRecalcPrices'];
+    final rawSyncEnabled = json['syncEnabled'];
+    final rawLastSyncAt = json['lastSyncAt'];
+    final rawUpdatedAt = json['updatedAt'];
     return AppSettings(
-      baseMarkupPercent: (json['baseMarkupPercent'] as num?)?.toDouble() ?? 250,
+      baseMarkupPercent:
+          rawBaseMarkup is num ? rawBaseMarkup.toDouble() : 250,
       categoryMarkups: markups,
       recipeCategories: rawRecipeCats is List
           ? _sanitizeCategories(rawRecipeCats, kDefaultRecipeCategories)
@@ -151,9 +164,12 @@ class AppSettings {
       productCategories: rawProductCats is List
           ? _sanitizeCategories(rawProductCats, kDefaultProductCategories)
           : null,
-      autoRecalcPrices: (json['autoRecalcPrices'] as bool?) ?? true,
-      syncEnabled: (json['syncEnabled'] as bool?) ?? false,
-      lastSyncAt: DateTime.tryParse(json['lastSyncAt'] as String? ?? ''),
+      autoRecalcPrices: rawAutoRecalc is bool ? rawAutoRecalc : true,
+      syncEnabled: rawSyncEnabled is bool ? rawSyncEnabled : false,
+      lastSyncAt: rawLastSyncAt is String
+          ? DateTime.tryParse(rawLastSyncAt)
+          : null,
+      updatedAt: rawUpdatedAt is String ? DateTime.tryParse(rawUpdatedAt) : null,
     );
   }
 }

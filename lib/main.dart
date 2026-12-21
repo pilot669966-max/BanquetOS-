@@ -14,20 +14,113 @@ import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final error = await _initApp();
+  if (error != null) {
+    runApp(_StartupErrorApp(initialError: error));
+    return;
+  }
+  runApp(const ChefBookApp());
+}
+
+/// Инициализация сервисов до запуска UI. Возвращает ошибку вместо падения.
+Future<Object?> _initApp() async {
   // Локальная офлайн-БД (Hive) инициализируется до запуска UI.
-  await DatabaseService.instance.init();
+  try {
+    await DatabaseService.instance.init();
+  } catch (e) {
+    return e;
+  }
   // Ключи Gemini/Supabase: .env (asset) + пользовательские из secure storage.
   try {
     await dotenv.load(fileName: '.env');
   } catch (_) {
     // Без .env приложение работает офлайн; ключи можно задать в настройках.
   }
-  await KeysService.instance.init();
-  // Авторизация/сессия/триал: читаем secure storage до запуска UI.
-  await AuthService.instance.init();
-  // Автосинхронизация с облаком (если включена в настройках).
-  SyncService.instance.start();
-  runApp(const ChefBookApp());
+  try {
+    await KeysService.instance.init();
+    // Авторизация/сессия/триал: читаем secure storage до запуска UI.
+    await AuthService.instance.init();
+    // Автосинхронизация с облаком (если включена в настройках).
+    SyncService.instance.start();
+  } catch (e) {
+    return e;
+  }
+  return null;
+}
+
+class _StartupErrorApp extends StatefulWidget {
+  const _StartupErrorApp({required this.initialError});
+
+  final Object initialError;
+
+  @override
+  State<_StartupErrorApp> createState() => _StartupErrorAppState();
+}
+
+class _StartupErrorAppState extends State<_StartupErrorApp> {
+  late Object _error = widget.initialError;
+  bool _retrying = false;
+
+  Future<void> _retry() async {
+    if (_retrying) return;
+    setState(() => _retrying = true);
+    final error = await _initApp();
+    if (!mounted) return;
+    if (error == null) {
+      runApp(const ChefBookApp());
+      return;
+    }
+    setState(() {
+      _error = error;
+      _retrying = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'BanquetOS',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light,
+      home: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.storage_rounded, size: 56),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Не удалось запустить приложение',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Локальная база данных недоступна. '
+                    'Проверьте свободное место и повторите попытку.\n$_error',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  ElevatedButton(
+                    onPressed: _retrying ? null : _retry,
+                    child: Text(
+                      _retrying ? 'Повторная попытка…' : 'Повторить',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class ChefBookApp extends StatelessWidget {

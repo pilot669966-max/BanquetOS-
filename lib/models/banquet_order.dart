@@ -1,3 +1,36 @@
+String _requiredId(Map<String, dynamic> json, String field) {
+  final value = json[field];
+  if (value is! String || value.trim().isEmpty) {
+    throw FormatException('Некорректное поле "$field"');
+  }
+  return value;
+}
+
+String _stringOr(Map<String, dynamic> json, String field, [String fallback = '']) {
+  final value = json[field];
+  return value is String ? value : fallback;
+}
+
+double _doubleOr(Map<String, dynamic> json, String field, double fallback) {
+  final value = json[field];
+  return value is num ? value.toDouble() : fallback;
+}
+
+DateTime? _dateOr(Map<String, dynamic> json, String field) {
+  final value = json[field];
+  return value is String ? DateTime.tryParse(value) : null;
+}
+
+Map<String, dynamic>? _stringMap(Object? value) {
+  if (value is! Map) return null;
+  final result = <String, dynamic>{};
+  for (final entry in value.entries) {
+    if (entry.key is! String) return null;
+    result[entry.key as String] = entry.value;
+  }
+  return result;
+}
+
 /// Статус банкетного заказа (SPEC.md, экран 1).
 enum OrderStatus {
   newOrder('Новый'),
@@ -65,11 +98,11 @@ class OrderDish {
       };
 
   factory OrderDish.fromJson(Map<String, dynamic> json) => OrderDish(
-        recipeId: json['recipeId'] as String,
-        dishName: (json['dishName'] as String?) ?? '',
-        yieldGrams: (json['yieldGrams'] as num?)?.toDouble() ?? 0,
-        portions: (json['portions'] as num?)?.toDouble() ?? 0,
-        pricePerPortion: (json['pricePerPortion'] as num?)?.toDouble() ?? 0,
+        recipeId: _requiredId(json, 'recipeId'),
+        dishName: _stringOr(json, 'dishName'),
+        yieldGrams: _doubleOr(json, 'yieldGrams', 0),
+        portions: _doubleOr(json, 'portions', 0),
+        pricePerPortion: _doubleOr(json, 'pricePerPortion', 0),
       );
 }
 
@@ -186,19 +219,34 @@ class BanquetOrder {
         'updatedAt': updatedAt.toIso8601String(),
       };
 
-  factory BanquetOrder.fromJson(Map<String, dynamic> json) => BanquetOrder(
-        id: json['id'] as String,
-        customer: (json['customer'] as String?) ?? '',
-        guestCount: (json['guestCount'] as num?)?.toInt() ?? 0,
-        eventDate: DateTime.tryParse(json['eventDate'] as String? ?? ''),
-        status: OrderStatus.fromName(json['status'] as String?),
-        prepaymentPercent: (json['prepaymentPercent'] as num?)?.toDouble() ?? 0,
-        prepaymentAmount: (json['prepaymentAmount'] as num?)?.toDouble() ?? 0,
-        dishes: (json['dishes'] as List<dynamic>? ?? [])
-            .map((e) => OrderDish.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList(),
-        comment: (json['comment'] as String?) ?? '',
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? ''),
-        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? ''),
-      );
+  factory BanquetOrder.fromJson(Map<String, dynamic> json) {
+    final dishes = <OrderDish>[];
+    final rawDishes = json['dishes'];
+    if (rawDishes is List) {
+      for (final raw in rawDishes) {
+        final map = _stringMap(raw);
+        if (map == null) continue;
+        try {
+          dishes.add(OrderDish.fromJson(map));
+        } catch (_) {
+          // Повреждённое блюдо пропускаем, остальные сохраняем.
+        }
+      }
+    }
+    final rawGuestCount = json['guestCount'];
+    final rawStatus = json['status'];
+    return BanquetOrder(
+      id: _requiredId(json, 'id'),
+      customer: _stringOr(json, 'customer'),
+      guestCount: rawGuestCount is num ? rawGuestCount.toInt() : 0,
+      eventDate: _dateOr(json, 'eventDate'),
+      status: OrderStatus.fromName(rawStatus is String ? rawStatus : null),
+      prepaymentPercent: _doubleOr(json, 'prepaymentPercent', 0),
+      prepaymentAmount: _doubleOr(json, 'prepaymentAmount', 0),
+      dishes: dishes,
+      comment: _stringOr(json, 'comment'),
+      createdAt: _dateOr(json, 'createdAt'),
+      updatedAt: _dateOr(json, 'updatedAt'),
+    );
+  }
 }

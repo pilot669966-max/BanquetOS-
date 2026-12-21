@@ -21,6 +21,39 @@ const Map<String, String> _legacyRecipeCategoryNames = {
   'drinks': 'Напитки',
 };
 
+String _requiredId(Map<String, dynamic> json, String field) {
+  final value = json[field];
+  if (value is! String || value.trim().isEmpty) {
+    throw FormatException('Некорректное поле "$field"');
+  }
+  return value;
+}
+
+String _stringOr(Map<String, dynamic> json, String field, [String fallback = '']) {
+  final value = json[field];
+  return value is String ? value : fallback;
+}
+
+double _doubleOr(Map<String, dynamic> json, String field, double fallback) {
+  final value = json[field];
+  return value is num ? value.toDouble() : fallback;
+}
+
+DateTime? _dateOr(Map<String, dynamic> json, String field) {
+  final value = json[field];
+  return value is String ? DateTime.tryParse(value) : null;
+}
+
+Map<String, dynamic>? _stringMap(Object? value) {
+  if (value is! Map) return null;
+  final result = <String, dynamic>{};
+  for (final entry in value.entries) {
+    if (entry.key is! String) return null;
+    result[entry.key as String] = entry.value;
+  }
+  return result;
+}
+
 /// Приводит сохранённое значение категории к русской подписи.
 /// Поддерживает старые enum-имена и произвольные пользовательские категории.
 String normalizeRecipeCategory(String? raw) {
@@ -67,16 +100,20 @@ class RecipeIngredient {
         'candidates': candidates,
       };
 
-  factory RecipeIngredient.fromJson(Map<String, dynamic> json) => RecipeIngredient(
-        productId: json['productId'] as String,
-        productName: (json['productName'] as String?) ?? '',
-        nettoGrams: (json['nettoGrams'] as num?)?.toDouble() ?? 0,
-        rawName: json['rawName'] as String?,
-        needsClarification: json['needsClarification'] == true,
-        candidates: (json['candidates'] as List<dynamic>? ?? [])
-            .map((e) => e.toString())
-            .toList(),
-      );
+  factory RecipeIngredient.fromJson(Map<String, dynamic> json) {
+    final rawName = json['rawName'];
+    final rawCandidates = json['candidates'];
+    return RecipeIngredient(
+      productId: _requiredId(json, 'productId'),
+      productName: _stringOr(json, 'productName'),
+      nettoGrams: _doubleOr(json, 'nettoGrams', 0),
+      rawName: rawName is String ? rawName : null,
+      needsClarification: json['needsClarification'] == true,
+      candidates: rawCandidates is List
+          ? rawCandidates.map((e) => e.toString()).toList()
+          : const <String>[],
+    );
+  }
 }
 
 /// Рецепт / технологическая карта блюда (ТТК).
@@ -169,18 +206,35 @@ class Recipe {
         'updatedAt': updatedAt.toIso8601String(),
       };
 
-  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(
-        id: json['id'] as String,
-        name: (json['name'] as String?) ?? '',
-        category: normalizeRecipeCategory(json['category'] as String?),
-        ingredients: (json['ingredients'] as List<dynamic>? ?? [])
-            .map((e) => RecipeIngredient.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList(),
-        yieldGrams: (json['yieldGrams'] as num?)?.toDouble() ?? 0,
-        salePrice: (json['salePrice'] as num?)?.toDouble() ?? 0,
-        markupPercentOverride: (json['markupPercentOverride'] as num?)?.toDouble(),
-        description: (json['description'] as String?) ?? '',
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? ''),
-        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? ''),
-      );
+  factory Recipe.fromJson(Map<String, dynamic> json) {
+    final ingredients = <RecipeIngredient>[];
+    final rawIngredients = json['ingredients'];
+    if (rawIngredients is List) {
+      for (final raw in rawIngredients) {
+        final map = _stringMap(raw);
+        if (map == null) continue;
+        try {
+          ingredients.add(RecipeIngredient.fromJson(map));
+        } catch (_) {
+          // Повреждённый ингредиент пропускаем, остальные сохраняем.
+        }
+      }
+    }
+    final rawCategory = json['category'];
+    final rawMarkup = json['markupPercentOverride'];
+    return Recipe(
+      id: _requiredId(json, 'id'),
+      name: _stringOr(json, 'name'),
+      category: normalizeRecipeCategory(
+        rawCategory is String ? rawCategory : null,
+      ),
+      ingredients: ingredients,
+      yieldGrams: _doubleOr(json, 'yieldGrams', 0),
+      salePrice: _doubleOr(json, 'salePrice', 0),
+      markupPercentOverride: rawMarkup is num ? rawMarkup.toDouble() : null,
+      description: _stringOr(json, 'description'),
+      createdAt: _dateOr(json, 'createdAt'),
+      updatedAt: _dateOr(json, 'updatedAt'),
+    );
+  }
 }

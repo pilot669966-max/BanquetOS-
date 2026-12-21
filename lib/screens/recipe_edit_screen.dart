@@ -123,9 +123,15 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     _markupCtrl.dispose();
     _descriptionCtrl.dispose();
     for (final draft in _ingredients) {
-      draft.dispose();
+      _disposeDraft(draft);
     }
     super.dispose();
+  }
+
+  /// Снимает слушатель авторасчёта и освобождает контроллер черновика.
+  void _disposeDraft(_IngredientDraft draft) {
+    draft.grossCtrl.removeListener(_recalc);
+    draft.dispose();
   }
 
   // ---------- Живой авторасчёт ----------
@@ -237,8 +243,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   void _removeIngredient(int index) {
     final draft = _ingredients.removeAt(index);
-    draft.grossCtrl.removeListener(_recalc);
-    draft.dispose();
+    _disposeDraft(draft);
     setState(() {});
   }
 

@@ -1,4 +1,4 @@
-STATUS: ACTIVE
+STATUS: COMPLETED
 
 # План: исправление находок аудита (краши, синхронизация, утечки, UI)
 
@@ -58,26 +58,26 @@ STATUS: ACTIVE
 - `test/sync_service_test.dart`
 - `test/storage_robustness_test.dart` (новый)
 
-- [ ] [B-1] Безопасная инициализация Hive:
+- [x] [B-1] Безопасная инициализация Hive:
   - в `DatabaseService.init` обернуть открытие боксов/загрузку норм/сид в `try/catch`; при ошибке закрывать уже открытые боксы, сбрасывать ссылки и `_initialized = false`, пробрасывать ошибку;
   - учитывать открытые боксы отдельным списком/полями и добавить `Future<void> close()` для безопасного закрытия и сброса состояния (для повторной инициализации/тестов);
   - в `lib/main.dart` обернуть `await DatabaseService.instance.init()` в `try/catch`, не падать до `runApp`: при сбое показывать аварийный экран с понятным текстом (и, при возможности, кнопкой повторной инициализации) вместо краша приложения.
-- [ ] [B-2] Безопасное чтение моделей и записей:
+- [x] [B-2] Безопасное чтение моделей и записей:
   - `Product.fromJson`, `Recipe.fromJson`, `RecipeIngredient.fromJson`, `BanquetOrder.fromJson`, `OrderDish.fromJson`: валидировать обязательные `id`/`productId`/`recipeId` как непустые `String`; при неверном типе/отсутствии выбрасывать `FormatException` (а не `TypeError`); вложенные `ingredients`/`dishes` фильтровать от не-`Map` элементов, невалидные вложенные записи пропускать;
   - `DatabaseService.getProducts()`, `getRecipes()`, `getOrders()` (и точечные getters): перехватывать `FormatException` по каждой записи, пропускать повреждённую запись и возвращать остальные, не роняя весь список.
-- [ ] [B-3] Атомарное слияние и конфликт настроек:
+- [x] [B-3] Атомарное слияние и конфликт настроек:
   - `AppSettings`: добавить `DateTime? updatedAt` (сериализация/десериализация, обратная совместимость со старыми JSON); в `DatabaseService.saveSettings` обновлять `updatedAt` при пользовательских изменениях, но не при служебной отметке синхронизации (добавить параметр/отдельный метод, например `touch: false`);
   - в `SyncService._markSynced` не менять пользовательский `updatedAt` настроек;
   - `DatabaseService.mergeAll`: сначала разобрать и провалидировать все боксы и настройки, затем записывать; невалидные записи пропускать, не роняя слияние; при ошибке записи не оставлять частично применённые данные (предварительные снимки/откат уже изменённых боксов);
   - в `mergeAll` настройки применять только если облачные новее локальных по `updatedAt` (старый облачный payload без `updatedAt` не должен затирать локальные настройки, если у локальных есть `updatedAt`); `lastSyncAt` обновлять только вперёд; сохранить правила для списков категорий.
-- [ ] [B-4] `lib/services/sync_service.dart`:
+- [x] [B-4] `lib/services/sync_service.dart`:
   - `download()`: отделить ошибки декодирования/формата от сети; проверять `decoded is List`, первый элемент `is Map`, `payload is Map`; при неверной структуре возвращать `_fail('В облаке поврежденный формат данных.')`, не писать «Нет подключения к Supabase»;
   - не терять локальные изменения во время синхронизации: добавить флаг отложенной загрузки; в `_onLocalChanged` при `_busy` (и не при `_applyingRemote`) запоминать необходимость повторной синхронизации, а после `_end()` запускать отложенную загрузку/таймер, если синхронизация включена и аккаунт настроен; очищать флаг в `dispose`;
   - исключить ложные срабатывания от `_markSynced`/`mergeAll` (учёт `_applyingRemote` и `touch: false`).
-- [ ] [B-5] Тесты:
+- [x] [B-5] Тесты:
   - в `test/sync_service_test.dart` добавить проверки: повреждённый JSON/неожиданная структура ответа download → ошибка формата, не сетевая; локальное изменение во время `_busy` не теряется и запускает повторную загрузку; настройки не перезаписываются более старым облачным payload;
   - `test/storage_robustness_test.dart` — слияние с повреждённой записью не роняет остальные, `mergeAll` не применяет частично при ошибке, `updatedAt` настроек сохраняется/сравнивается, `init`/`close` не оставляют открытые боксы при сбое.
-- [ ] [B-6] Проверка ветви: `flutter analyze --no-pub lib/main.dart lib/data/database_service.dart lib/models/product.dart lib/models/recipe.dart lib/models/banquet_order.dart lib/models/app_settings.dart lib/services/sync_service.dart test/sync_service_test.dart test/storage_robustness_test.dart`. (Тесты — по команде пользователя.)
+- [x] [B-6] Проверка ветви: `flutter analyze --no-pub lib/main.dart lib/data/database_service.dart lib/models/product.dart lib/models/recipe.dart lib/models/banquet_order.dart lib/models/app_settings.dart lib/services/sync_service.dart test/sync_service_test.dart test/storage_robustness_test.dart`. (Тесты — по команде пользователя.)
 
 ## Этап 2 — Логика/утечки и мелкие UI-недочёты (ветви C и D параллельно после этапа 1)
 
@@ -87,9 +87,9 @@ STATUS: ACTIVE
 - `lib/screens/product_edit_screen.dart`
 - `lib/screens/recipe_edit_screen.dart`
 
-- [ ] [C-1] `lib/screens/product_edit_screen.dart` — перед `dispose()` каждого контроллера из списка (у которых добавлялся `_recalc` в `initState`) вызывать `removeListener(_recalc)`; затем `dispose()`. Не менять поведение полей и расчётов.
-- [ ] [C-2] `lib/screens/recipe_edit_screen.dart` — в `dispose()` перед `draft.dispose()` для каждого черновика снимать `draft.grossCtrl.removeListener(_recalc)`; сохранить снятие слушателя в `_removeIngredient`. При необходимости вынести общий приватный helper, не создавая дублирования.
-- [ ] [C-3] Проверка ветви: `flutter analyze --no-pub lib/screens/product_edit_screen.dart lib/screens/recipe_edit_screen.dart`.
+- [x] [C-1] `lib/screens/product_edit_screen.dart` — перед `dispose()` каждого контроллера из списка (у которых добавлялся `_recalc` в `initState`) вызывать `removeListener(_recalc)`; затем `dispose()`. Не менять поведение полей и расчётов.
+- [x] [C-2] `lib/screens/recipe_edit_screen.dart` — в `dispose()` перед `draft.dispose()` для каждого черновика снимать `draft.grossCtrl.removeListener(_recalc)`; сохранить снятие слушателя в `_removeIngredient`. При необходимости вынести общий приватный helper, не создавая дублирования.
+- [x] [C-3] Проверка ветви: `flutter analyze --no-pub lib/screens/product_edit_screen.dart lib/screens/recipe_edit_screen.dart`.
 
 ### Ветвь D — UI overflow и запасное изображение
 
@@ -97,18 +97,18 @@ STATUS: ACTIVE
 - `lib/screens/cookbook_screen.dart`
 - `lib/screens/auth/auth_screen.dart`
 
-- [ ] [D-1] `lib/screens/cookbook_screen.dart` — в карточке рецепта (`Row` с бейджем категории, `320-348`) ограничить бейдж по ширине (`Flexible`/`ConstrainedBox`) и задать `Text` `maxLines: 1`, `overflow: TextOverflow.ellipsis` (либо перейти на `Wrap`), чтобы длинная категория не вызывала горизонтальный overflow.
-- [ ] [D-2] `lib/screens/auth/auth_screen.dart` — для `Image.asset('assets/icon/app_icon.png', ...)` (`387-392`) добавить `errorBuilder` с запасным `Icon`/контейнером в стиле экрана, чтобы отсутствие/повреждение ассета не показывало ошибку загрузки.
-- [ ] [D-3] Проверка ветви: `flutter analyze --no-pub lib/screens/cookbook_screen.dart lib/screens/auth/auth_screen.dart`.
+- [x] [D-1] `lib/screens/cookbook_screen.dart` — в карточке рецепта (`Row` с бейджем категории, `320-348`) ограничить бейдж по ширине (`Flexible`/`ConstrainedBox`) и задать `Text` `maxLines: 1`, `overflow: TextOverflow.ellipsis` (либо перейти на `Wrap`), чтобы длинная категория не вызывала горизонтальный overflow.
+- [x] [D-2] `lib/screens/auth/auth_screen.dart` — для `Image.asset('assets/icon/app_icon.png', ...)` (`387-392`) добавить `errorBuilder` с запасным `Icon`/контейнером в стиле экрана, чтобы отсутствие/повреждение ассета не показывало ошибку загрузки.
+- [x] [D-3] Проверка ветви: `flutter analyze --no-pub lib/screens/cookbook_screen.dart lib/screens/auth/auth_screen.dart`.
 
 ## Этап 3 — Интеграция и проверка
 
 Разрешённые файлы: только `PLAN.md` и точечные правки в файлах ветвей A–D в рамках устранения конфликтов интеграции.
 
-- [ ] [I-1] Проверить стыковку ветвей A–D (нет конфликтующих изменений, общие контракты `GeminiException`/`FormatException`/`updatedAt` настроек согласованы); при параллельной работе ветви не редактируют `PLAN.md`.
-- [ ] [I-2] `flutter analyze --no-pub` по проекту — 0 issues.
-- [ ] [I-3] По отдельной команде пользователя: `flutter test` — все существующие и новые тесты зелёные (включая `test/widget_test.dart`, `test/sync_service_test.dart`, `test/scan_results_test.dart`, `test/storage_robustness_test.dart`).
-- [ ] [I-4] После выполнения всех пунктов и успешных проверок отметить их `- [x]` и заменить первую строку на `STATUS: COMPLETED`.
+- [x] [I-1] Проверить стыковку ветвей A–D (нет конфликтующих изменений, общие контракты `GeminiException`/`FormatException`/`updatedAt` настроек согласованы); при параллельной работе ветви не редактируют `PLAN.md`.
+- [x] [I-2] `flutter analyze --no-pub` по проекту — 0 issues.
+- [x] [I-3] По отдельной команде пользователя: `flutter test` — все существующие и новые тесты зелёные (включая `test/widget_test.dart`, `test/sync_service_test.dart`, `test/scan_results_test.dart`, `test/storage_robustness_test.dart`).
+- [x] [I-4] После выполнения всех пунктов и успешных проверок отметить их `- [x]` и заменить первую строку на `STATUS: COMPLETED`.
 
 ## Критерии приёмки
 - Ответ Gemini с неожиданным типом `candidates`/`parts`/`items`/элемента списка не вызывает необработанный `TypeError`, а даёт `GeminiException`; сканеры сбрасывают индикатор загрузки и показывают понятную ошибку при любом сбое.

@@ -23,11 +23,22 @@ class DatabaseService extends ChangeNotifier {
   static const String ingredientAliasesBox = 'ingredient_aliases';
   static const String _settingsKey = 'app_settings';
 
-  late final Box<Map> _products;
-  late final Box<Map> _recipes;
-  late final Box<Map> _orders;
-  late final Box<Map> _settings;
-  late final Box<String> _ingredientAliases;
+  Box<Map>? _products;
+  Box<Map>? _recipes;
+  Box<Map>? _orders;
+  Box<Map>? _settings;
+  Box<String>? _ingredientAliases;
+
+  Box<Map> get _productsBox =>
+      _products ?? (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _recipesBox =>
+      _recipes ?? (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _ordersBox =>
+      _orders ?? (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _settingsBox =>
+      _settings ?? (throw StateError('Локальная база данных не инициализирована'));
+  Box<String> get _ingredientAliasesBox => _ingredientAliases ??
+      (throw StateError('Локальная база данных не инициализирована'));
 
   bool _initialized = false;
   bool get isInitialized => _initialized;
@@ -41,17 +52,91 @@ class DatabaseService extends ChangeNotifier {
     } else {
       await Hive.initFlutter('chefbook_db');
     }
-    _products = await Hive.openBox<Map>(productsBox);
-    _recipes = await Hive.openBox<Map>(recipesBox);
-    _orders = await Hive.openBox<Map>(ordersBox);
-    _settings = await Hive.openBox<Map>(settingsBox);
-    _ingredientAliases = await Hive.openBox<String>(ingredientAliasesBox);
-    // Сезонные нормы отходов из ассета: загружаем один раз до первого
-    // обращения Product.wastePercentFor / wasteFactorFor.
-    await WasteNorms().init();
-    await _seedReferenceProducts();
-    _initialized = true;
+    final opened = <Box<dynamic>>[];
+    try {
+      final products = await Hive.openBox<Map>(productsBox);
+      opened.add(products);
+      _products = products;
+      final recipes = await Hive.openBox<Map>(recipesBox);
+      opened.add(recipes);
+      _recipes = recipes;
+      final orders = await Hive.openBox<Map>(ordersBox);
+      opened.add(orders);
+      _orders = orders;
+      final settings = await Hive.openBox<Map>(settingsBox);
+      opened.add(settings);
+      _settings = settings;
+      final aliases = await Hive.openBox<String>(ingredientAliasesBox);
+      opened.add(aliases);
+      _ingredientAliases = aliases;
+      // Сезонные нормы отходов из ассета: загружаем один раз до первого
+      // обращения Product.wastePercentFor / wasteFactorFor.
+      await WasteNorms().init();
+      await _seedReferenceProducts();
+      _initialized = true;
+    } catch (_) {
+      _initialized = false;
+      _products = null;
+      _recipes = null;
+      _orders = null;
+      _settings = null;
+      _ingredientAliases = null;
+      await _closeBoxes(opened);
+      rethrow;
+    }
   }
+
+  /// Безопасно закрывает открытые боксы и сбрасывает состояние,
+  /// чтобы БД можно было инициализировать повторно.
+  Future<void> close() async {
+    final boxes = <Box<dynamic>>[
+      ?_products,
+      ?_recipes,
+      ?_orders,
+      ?_settings,
+      ?_ingredientAliases,
+    ];
+    _initialized = false;
+    _products = null;
+    _recipes = null;
+    _orders = null;
+    _settings = null;
+    _ingredientAliases = null;
+    await _closeBoxes(boxes);
+  }
+
+  Future<void> _closeBoxes(Iterable<Box<dynamic>> boxes) async {
+    for (final box in boxes) {
+      try {
+        await box.close();
+      } catch (_) {
+        // Ошибку закрытия одного бокса не даём сорвать очистку остальных.
+      }
+    }
+  }
+
+  Map<String, dynamic>? _toStringMap(Object? raw) {
+    if (raw is! Map) return null;
+    final result = <String, dynamic>{};
+    for (final entry in raw.entries) {
+      if (entry.key is! String) return null;
+      result[entry.key as String] = entry.value;
+    }
+    return result;
+  }
+
+  T? _tryParse<T>(Object? raw, T Function(Map<String, dynamic>) fromJson) {
+    final map = _toStringMap(raw);
+    if (map == null) return null;
+    try {
+      return fromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  DateTime? _parseDate(Object? value) =>
+      value is String ? DateTime.tryParse(value) : null;
 
   /// Сид эталонного справочника продуктов: добавляет недостающие записи
   /// (по id или каноническому названию), не дублируя уже имеющиеся.
@@ -63,20 +148,24 @@ class DatabaseService extends ChangeNotifier {
         .toSet();
     for (final product in ReferenceProducts.all()) {
       final canonical = normalizeForMatch(product.name);
-      final existingRaw = _products.get(product.id);
+      final existingRaw = _productsBox.get(product.id);
       if (existingRaw != null) {
         // Дозаполняем категорию у ранее сохранённых эталонных продуктов,
         // если пользователь её ещё не задавал.
-        final raw = Map<String, dynamic>.from(existingRaw);
-        final current = (raw['category'] as String?)?.trim() ?? '';
-        if (current.isEmpty) {
-          raw['category'] = product.category;
-          await _products.put(product.id, raw);
+        final raw = _toStringMap(existingRaw);
+        if (raw != null) {
+          final rawCategory = raw['category'];
+          final current =
+              rawCategory is String ? rawCategory.trim() : '';
+          if (current.isEmpty) {
+            raw['category'] = product.category;
+            await _productsBox.put(product.id, raw);
+          }
         }
         continue;
       }
       if (existingNames.contains(canonical)) continue;
-      await _products.put(product.id, product.toJson());
+      await _productsBox.put(product.id, product.toJson());
       existingNames.add(canonical);
     }
   }
@@ -84,19 +173,22 @@ class DatabaseService extends ChangeNotifier {
   // ---------- Продукты ----------
 
   List<Product> getProducts() {
-    return _products.values
-        .map((e) => Product.fromJson(Map<String, dynamic>.from(e)))
-        .toList()
+    final result = <Product>[];
+    for (final raw in _productsBox.values) {
+      final product = _tryParse(raw, Product.fromJson);
+      if (product != null) result.add(product);
+    }
+    return result
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
   Product? getProduct(String id) {
-    final raw = _products.get(id);
-    return raw == null ? null : Product.fromJson(Map<String, dynamic>.from(raw));
+    final raw = _productsBox.get(id);
+    return raw == null ? null : _tryParse(raw, Product.fromJson);
   }
 
   Future<void> saveProduct(Product product) async {
-    await _products.put(product.id, product.toJson());
+    await _productsBox.put(product.id, product.toJson());
     notifyListeners();
   }
 
@@ -107,12 +199,12 @@ class DatabaseService extends ChangeNotifier {
     for (final product in products) {
       toPut[product.id] = product.toJson();
     }
-    await _products.putAll(toPut);
+    await _productsBox.putAll(toPut);
     notifyListeners();
   }
 
   Future<void> deleteProduct(String id) async {
-    await _products.delete(id);
+    await _productsBox.delete(id);
     notifyListeners();
   }
 
@@ -199,61 +291,71 @@ class DatabaseService extends ChangeNotifier {
   // ---------- Рецепты / ТТК ----------
 
   List<Recipe> getRecipes() {
-    return _recipes.values
-        .map((e) => Recipe.fromJson(Map<String, dynamic>.from(e)))
-        .toList()
+    final result = <Recipe>[];
+    for (final raw in _recipesBox.values) {
+      final recipe = _tryParse(raw, Recipe.fromJson);
+      if (recipe != null) result.add(recipe);
+    }
+    return result
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
   Recipe? getRecipe(String id) {
-    final raw = _recipes.get(id);
-    return raw == null ? null : Recipe.fromJson(Map<String, dynamic>.from(raw));
+    final raw = _recipesBox.get(id);
+    return raw == null ? null : _tryParse(raw, Recipe.fromJson);
   }
 
   Future<void> saveRecipe(Recipe recipe) async {
-    await _recipes.put(recipe.id, recipe.toJson());
+    await _recipesBox.put(recipe.id, recipe.toJson());
     notifyListeners();
   }
 
   Future<void> deleteRecipe(String id) async {
-    await _recipes.delete(id);
+    await _recipesBox.delete(id);
     notifyListeners();
   }
 
   // ---------- Банкетные заказы ----------
 
   List<BanquetOrder> getOrders() {
-    return _orders.values
-        .map((e) => BanquetOrder.fromJson(Map<String, dynamic>.from(e)))
-        .toList()
-      ..sort((a, b) => b.eventDate.compareTo(a.eventDate));
+    final result = <BanquetOrder>[];
+    for (final raw in _ordersBox.values) {
+      final order = _tryParse(raw, BanquetOrder.fromJson);
+      if (order != null) result.add(order);
+    }
+    return result..sort((a, b) => b.eventDate.compareTo(a.eventDate));
   }
 
   BanquetOrder? getOrder(String id) {
-    final raw = _orders.get(id);
-    return raw == null ? null : BanquetOrder.fromJson(Map<String, dynamic>.from(raw));
+    final raw = _ordersBox.get(id);
+    return raw == null ? null : _tryParse(raw, BanquetOrder.fromJson);
   }
 
   Future<void> saveOrder(BanquetOrder order) async {
-    await _orders.put(order.id, order.toJson());
+    await _ordersBox.put(order.id, order.toJson());
     notifyListeners();
   }
 
   Future<void> deleteOrder(String id) async {
-    await _orders.delete(id);
+    await _ordersBox.delete(id);
     notifyListeners();
   }
 
   // ---------- Настройки ----------
 
   AppSettings getSettings() {
-    final raw = _settings.get(_settingsKey);
+    final raw = _settingsBox.get(_settingsKey);
     if (raw == null) return AppSettings();
-    return AppSettings.fromJson(Map<String, dynamic>.from(raw));
+    return _tryParse(raw, AppSettings.fromJson) ?? AppSettings();
   }
 
-  Future<void> saveSettings(AppSettings settings) async {
-    await _settings.put(_settingsKey, settings.toJson());
+  /// Сохраняет настройки. [touch] = false используется для служебных
+  /// обновлений (например, `lastSyncAt`), не меняющих пользовательский `updatedAt`.
+  Future<void> saveSettings(AppSettings settings, {bool touch = true}) async {
+    if (touch) {
+      settings.updatedAt = DateTime.now();
+    }
+    await _settingsBox.put(_settingsKey, settings.toJson());
     notifyListeners();
   }
 
@@ -300,9 +402,11 @@ class DatabaseService extends ChangeNotifier {
   Product? findProductByName(String name) {
     final normalized = normalizeName(name);
     if (normalized.isEmpty) return null;
-    for (final raw in _products.values) {
-      final product = Product.fromJson(Map<String, dynamic>.from(raw));
-      if (normalizeName(product.name) == normalized) return product;
+    for (final raw in _productsBox.values) {
+      final product = _tryParse(raw, Product.fromJson);
+      if (product != null && normalizeName(product.name) == normalized) {
+        return product;
+      }
     }
     return null;
   }
@@ -312,9 +416,12 @@ class DatabaseService extends ChangeNotifier {
   Product? findProductByCanonicalName(String name) {
     final normalized = normalizeForMatch(name);
     if (normalized.isEmpty) return null;
-    for (final raw in _products.values) {
-      final product = Product.fromJson(Map<String, dynamic>.from(raw));
-      if (normalizeForMatch(product.name) == normalized) return product;
+    for (final raw in _productsBox.values) {
+      final product = _tryParse(raw, Product.fromJson);
+      if (product != null &&
+          normalizeForMatch(product.name) == normalized) {
+        return product;
+      }
     }
     return null;
   }
@@ -324,81 +431,152 @@ class DatabaseService extends ChangeNotifier {
   /// Глобальный кэш однозначных синонимов: `normalized_raw_name -> product_id`.
   /// Омонимы сюда НЕ записываются (их привязка живёт только в рецепте).
   String? getIngredientAlias(String normalizedRawName) =>
-      _ingredientAliases.get(normalizedRawName);
+      _ingredientAliasesBox.get(normalizedRawName);
 
   Future<void> saveIngredientAlias(String normalizedRawName, String productId) async {
-    await _ingredientAliases.put(normalizedRawName, productId);
+    await _ingredientAliasesBox.put(normalizedRawName, productId);
   }
 
   /// Слияние данных из облака/резервной копии: запись применяется,
   /// если ее нет локально или удаленная версия новее (по updatedAt).
   /// Возвращает количество примененных записей.
   Future<int> mergeAll(Map<String, dynamic> data) async {
-    var applied = 0;
-    applied += _mergeBox(_products, data['products'], Product.fromJson);
-    applied += _mergeBox(_recipes, data['recipes'], Recipe.fromJson);
-    applied += _mergeBox(_orders, data['orders'], BanquetOrder.fromJson);
+    final productPuts =
+        _collectMerges(_productsBox, data['products'], Product.fromJson);
+    final recipePuts =
+        _collectMerges(_recipesBox, data['recipes'], Recipe.fromJson);
+    final orderPuts =
+        _collectMerges(_ordersBox, data['orders'], BanquetOrder.fromJson);
 
+    Map<String, dynamic>? settingsPut;
+    var settingsApplied = false;
     final remoteSettings = data['settings'];
     if (remoteSettings is Map) {
-      final remoteJson = Map<String, dynamic>.from(remoteSettings);
-      final settings = AppSettings.fromJson(remoteJson);
-      final local = getSettings();
-      // Время последней синхронизации не откатываем назад.
-      final remoteSync = settings.lastSyncAt;
-      final localSync = local.lastSyncAt;
-      if (remoteSync != null && (localSync == null || remoteSync.isAfter(localSync))) {
-        local.lastSyncAt = remoteSync;
+      final remoteJson = _toStringMap(remoteSettings);
+      if (remoteJson != null) {
+        final remote = _tryParse(remoteJson, AppSettings.fromJson);
+        if (remote != null) {
+          final local = getSettings();
+          final remoteUpdated = remote.updatedAt;
+          final localUpdated = local.updatedAt;
+          final shouldApply = remoteUpdated != null
+              ? (localUpdated == null ||
+                  remoteUpdated.isAfter(localUpdated))
+              : localUpdated == null;
+          final merged = AppSettings.fromJson(local.toJson());
+          // Время последней синхронизации не откатываем назад.
+          final remoteSync = remote.lastSyncAt;
+          final localSync = local.lastSyncAt;
+          if (remoteSync != null &&
+              (localSync == null || remoteSync.isAfter(localSync))) {
+            merged.lastSyncAt = remoteSync;
+          }
+          if (shouldApply) {
+            merged
+              ..baseMarkupPercent = remote.baseMarkupPercent
+              ..categoryMarkups = Map.of(remote.categoryMarkups)
+              ..autoRecalcPrices = remote.autoRecalcPrices
+              ..syncEnabled = remote.syncEnabled
+              ..updatedAt = remoteUpdated;
+            // Списки категорий из старого облачного payload не затирают локальные.
+            if (remoteJson['recipeCategories'] is List) {
+              merged.recipeCategories = List.of(remote.recipeCategories);
+            }
+            if (remoteJson['productCategories'] is List) {
+              merged.productCategories = List.of(remote.productCategories);
+            }
+            settingsApplied = true;
+            settingsPut = merged.toJson();
+          } else if (merged.lastSyncAt != localSync) {
+            settingsPut = merged.toJson();
+          }
+        }
       }
-      local
-        ..baseMarkupPercent = settings.baseMarkupPercent
-        ..categoryMarkups = settings.categoryMarkups
-        ..autoRecalcPrices = settings.autoRecalcPrices
-        ..syncEnabled = settings.syncEnabled;
-      // Списки категорий из старого облачного payload не затирают локальные.
-      if (remoteJson['recipeCategories'] is List) {
-        local.recipeCategories = settings.recipeCategories;
-      }
-      if (remoteJson['productCategories'] is List) {
-        local.productCategories = settings.productCategories;
-      }
-      await _settings.put(_settingsKey, local.toJson());
-      applied++;
     }
 
-    if (applied > 0) notifyListeners();
-    return applied;
+    final applied = productPuts.length +
+        recipePuts.length +
+        orderPuts.length +
+        (settingsApplied ? 1 : 0);
+    if (applied == 0 && settingsPut == null) return 0;
+
+    final productSnapshots = _snapshot(_productsBox, productPuts.keys);
+    final recipeSnapshots = _snapshot(_recipesBox, recipePuts.keys);
+    final orderSnapshots = _snapshot(_ordersBox, orderPuts.keys);
+    final settingsSnapshots = settingsPut == null
+        ? const <String, Map?>{}
+        : _snapshot(_settingsBox, const [_settingsKey]);
+    try {
+      if (productPuts.isNotEmpty) await _productsBox.putAll(productPuts);
+      if (recipePuts.isNotEmpty) await _recipesBox.putAll(recipePuts);
+      if (orderPuts.isNotEmpty) await _ordersBox.putAll(orderPuts);
+      if (settingsPut != null) {
+        await _settingsBox.put(_settingsKey, settingsPut);
+      }
+    } catch (_) {
+      // Откатываем уже применённые изменения, чтобы не оставлять
+      // частично слитые данные.
+      await _restore(_productsBox, productSnapshots);
+      await _restore(_recipesBox, recipeSnapshots);
+      await _restore(_ordersBox, orderSnapshots);
+      await _restore(_settingsBox, settingsSnapshots);
+      rethrow;
+    }
+
+    final totalApplied = applied + (settingsPut != null ? 1 : 0);
+    if (totalApplied > 0) notifyListeners();
+    return totalApplied;
   }
 
-  int _mergeBox<T>(
+  Map<String, Map> _collectMerges<T>(
     Box<Map> box,
-    dynamic records,
+    Object? records,
     T Function(Map<String, dynamic>) fromJson,
   ) {
-    if (records is! List) return 0;
-    var applied = 0;
     final toPut = <String, Map>{};
+    if (records is! List) return toPut;
     for (final raw in records) {
-      if (raw is! Map) continue;
-      final json = Map<String, dynamic>.from(raw);
-      final id = json['id'] as String?;
-      if (id == null || id.isEmpty) continue;
-      final remoteUpdated = DateTime.tryParse(json['updatedAt'] as String? ?? '');
-      final localRaw = box.get(id);
+      final json = _toStringMap(raw);
+      if (json == null) continue;
+      try {
+        // Проверяем, что запись корректно разбирается моделью.
+        fromJson(json);
+      } catch (_) {
+        continue;
+      }
+      final idRaw = json['id'];
+      if (idRaw is! String || idRaw.trim().isEmpty) continue;
+      final remoteUpdated = _parseDate(json['updatedAt']);
+      final localRaw = box.get(idRaw);
       if (localRaw != null) {
-        final localUpdated =
-            DateTime.tryParse(localRaw['updatedAt'] as String? ?? '');
+        final localUpdated = _parseDate(localRaw['updatedAt']);
         if (remoteUpdated == null ||
             (localUpdated != null && !remoteUpdated.isAfter(localUpdated))) {
           continue;
         }
       }
-      // Проверяем, что запись корректно разбирается моделью.
-      fromJson(json);
-      toPut[id] = json;
-      applied++;
+      toPut[idRaw] = json;
     }
-    if (toPut.isNotEmpty) box.putAll(toPut);
-    return applied;
+    return toPut;
+  }
+
+  Map<String, Map?> _snapshot(Box<Map> box, Iterable<String> keys) {
+    return <String, Map?>{
+      for (final key in keys) key: box.get(key),
+    };
+  }
+
+  Future<void> _restore(Box<Map> box, Map<String, Map?> snapshot) async {
+    for (final entry in snapshot.entries) {
+      try {
+        if (entry.value == null) {
+          await box.delete(entry.key);
+        } else {
+          await box.put(entry.key, entry.value!);
+        }
+      } catch (_) {
+        // Восстановление остальных записей важнее единичной ошибки.
+      }
+    }
   }
 }

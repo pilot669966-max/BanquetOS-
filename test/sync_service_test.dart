@@ -378,6 +378,115 @@ void main() {
       expect(sync.lastError, isNull);
     });
 
+    test('download: повреждённый JSON и неверная структура — ошибка формата, не сеть',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(loggedInValues());
+      final responses = <String>[
+        'not-a-json',
+        jsonEncode({'payload': {}}),
+        jsonEncode(['not-a-map']),
+        jsonEncode([
+          {'payload': 'not-a-map'}
+        ]),
+      ];
+      var index = 0;
+      final client = MockClient(
+        (request) async => http.Response(responses[index++], 200),
+      );
+      final auth = makeAuth(client);
+      await auth.init();
+      final sync = makeSync(client, auth);
+      addTearDown(sync.dispose);
+
+      for (var i = 0; i < responses.length; i++) {
+        final result = await sync.download();
+        expect(result.ok, isFalse);
+        expect(result.message, 'В облаке поврежденный формат данных.');
+        expect(result.message, isNot(contains('Нет подключения')));
+        expect(sync.lastError, 'В облаке поврежденный формат данных.');
+      }
+      expect(index, responses.length);
+    });
+
+    test('локальное изменение во время синхронизации не теряется и запускает повторную загрузку',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(loggedInValues());
+      final posts = <http.Request>[];
+      final client = MockClient((request) async {
+        if (request.url.path == '/rest/v1/chef_sync_data' &&
+            request.method == 'POST') {
+          posts.add(request);
+          if (posts.length == 1) {
+            await DatabaseService.instance.saveProduct(
+              Product(id: 'pending-upload-product', name: 'Поздний продукт'),
+            );
+          }
+          return http.Response('', 201);
+        }
+        return http.Response('{}', 404);
+      });
+      final auth = makeAuth(client);
+      await auth.init();
+      final sync = makeSync(client, auth);
+      addTearDown(sync.dispose);
+
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: false));
+      sync.start();
+      // Включаем синхронизацию после start, чтобы не было стартового syncNow.
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: true));
+      final first = await sync.upload();
+      expect(first.ok, isTrue);
+      await waitFor(() => posts.length >= 2 && !sync.busy);
+      final secondPayload =
+          decodeBody(posts[1])['payload'] as Map<String, dynamic>;
+      final ids = (secondPayload['products'] as List)
+          .map((e) => (e as Map)['id'])
+          .toList();
+      expect(ids, contains('pending-upload-product'));
+    }, timeout: const Timeout(Duration(seconds: 10)));
+
+    test('download: старые настройки из облака не затирают локальные',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(loggedInValues());
+      final localTs = DateTime.now().toUtc();
+      await DatabaseService.instance.saveSettings(
+        AppSettings(baseMarkupPercent: 333, updatedAt: localTs),
+        touch: false,
+      );
+      final older = localTs.subtract(const Duration(hours: 2));
+      final client = MockClient((request) async {
+        return http.Response(
+          jsonEncode([
+            {
+              'payload': {
+                'settings': {
+                  'baseMarkupPercent': 111,
+                  'updatedAt': older.toIso8601String(),
+                },
+              },
+              'updated_at': fixedNow.toIso8601String(),
+            }
+          ]),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+      final auth = makeAuth(client);
+      await auth.init();
+      final sync = makeSync(client, auth);
+      addTearDown(sync.dispose);
+
+      final result = await sync.download();
+
+      expect(result.ok, isTrue);
+      final settings = DatabaseService.instance.getSettings();
+      expect(settings.baseMarkupPercent, 333);
+      // Служебная отметка синхронизации не меняет пользовательский updatedAt.
+      expect(settings.updatedAt, localTs);
+    });
+
     test('createTableSql содержит RLS владельца и удаление старой anon-политики',
         () {
       final sql = SyncService.createTableSql;

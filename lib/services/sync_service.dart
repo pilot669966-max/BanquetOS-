@@ -52,6 +52,8 @@ class SyncService extends ChangeNotifier {
   static const _timeout = Duration(seconds: 30);
   static const _sessionExpiredMessage =
       'Сессия истекла — войдите в аккаунт заново.';
+  static const _corruptedFormatMessage =
+      'В облаке поврежденный формат данных.';
 
   /// SQL для создания/миграции таблицы (показывается в настройках).
   static const createTableSql = '''
@@ -107,6 +109,7 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
   Timer? _autoTimer;
   bool _applyingRemote = false;
   bool _started = false;
+  bool _pendingUpload = false;
   String? _lastUserId;
 
   /// Запуск автосинхронизации (вызывается из main после инициализации БД).
@@ -123,7 +126,13 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
   }
 
   void _onLocalChanged() {
-    if (_applyingRemote || _busy) return;
+    if (_applyingRemote) return;
+    if (_busy) {
+      // Локальные изменения во время активной синхронизации не теряем:
+      // запоминаем необходимость повторной загрузки.
+      _pendingUpload = true;
+      return;
+    }
     final settings = DatabaseService.instance.getSettings();
     if (!settings.syncEnabled || !isConfigured) return;
     _autoTimer?.cancel();
@@ -148,6 +157,7 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
   void dispose() {
     _autoTimer?.cancel();
     _autoTimer = null;
+    _pendingUpload = false;
     DatabaseService.instance.removeListener(_onLocalChanged);
     _auth.statusNotifier.removeListener(_onAuthStatusChanged);
     _started = false;
@@ -223,29 +233,53 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return _fail(_httpError(response));
       }
-      final rows = jsonDecode(utf8.decode(response.bodyBytes)) as List<dynamic>;
-      if (rows.isEmpty) {
-        final account = _auth.userEmail ?? userId;
-        return SyncResult(
-          true,
-          'В облаке пока нет данных для аккаунта $account. '
-          'Локальные данные будут загружены в облако.',
-        );
-      }
-      final payload = (rows.first as Map<String, dynamic>)['payload'];
-      if (payload is! Map) {
-        return _fail('В облаке поврежденный payload.');
+      final Map<String, dynamic> payload;
+      try {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (decoded is! List) {
+          return _fail(_corruptedFormatMessage);
+        }
+        if (decoded.isEmpty) {
+          final account = _auth.userEmail ?? userId;
+          return SyncResult(
+            true,
+            'В облаке пока нет данных для аккаунта $account. '
+            'Локальные данные будут загружены в облако.',
+          );
+        }
+        final first = decoded.first;
+        if (first is! Map) {
+          return _fail(_corruptedFormatMessage);
+        }
+        final rawPayload = first['payload'];
+        if (rawPayload is! Map) {
+          return _fail(_corruptedFormatMessage);
+        }
+        final map = <String, dynamic>{};
+        for (final entry in rawPayload.entries) {
+          if (entry.key is! String) {
+            return _fail(_corruptedFormatMessage);
+          }
+          map[entry.key as String] = entry.value;
+        }
+        payload = map;
+      } catch (_) {
+        // Ошибка декодирования/формата — не сетевая ошибка.
+        return _fail(_corruptedFormatMessage);
       }
       _applyingRemote = true;
-      final applied =
-          await DatabaseService.instance.mergeAll(Map<String, dynamic>.from(payload));
+      final int applied;
+      try {
+        applied = await DatabaseService.instance.mergeAll(payload);
+      } catch (_) {
+        return _fail('Не удалось применить данные из облака.');
+      }
       await _markSynced();
-      _applyingRemote = false;
       return SyncResult(true, 'Скачано из облака, применено записей: $applied');
     } catch (e) {
-      _applyingRemote = false;
       return _fail(_networkError(e));
     } finally {
+      _applyingRemote = false;
       _end();
     }
   }
@@ -275,6 +309,13 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
   void _end() {
     _busy = false;
     notifyListeners();
+    if (!_pendingUpload) return;
+    _pendingUpload = false;
+    if (!_started) return;
+    final settings = DatabaseService.instance.getSettings();
+    if (settings.syncEnabled && isConfigured) {
+      unawaited(upload(silent: true));
+    }
   }
 
   SyncResult _fail(String message) {
@@ -287,8 +328,13 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
     final settings = db.getSettings()..lastSyncAt = DateTime.now();
     final wasApplying = _applyingRemote;
     _applyingRemote = true;
-    await db.saveSettings(settings);
-    _applyingRemote = wasApplying;
+    try {
+      // Служебная отметка синхронизации не должна менять пользовательский
+      // updatedAt настроек и вызывать ложную повторную загрузку.
+      await db.saveSettings(settings, touch: false);
+    } finally {
+      _applyingRemote = wasApplying;
+    }
   }
 
   /// Запрос с access-токеном аккаунта: продление до запроса, при 401 —

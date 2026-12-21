@@ -122,6 +122,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
       _fatCtrl,
       _carbsCtrl,
     ]) {
+      c.removeListener(_recalc);
       c.dispose();
     }
     super.dispose();

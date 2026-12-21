@@ -389,6 +389,21 @@ class _AuthHeader extends StatelessWidget {
             width: 64,
             height: 64,
             fit: BoxFit.contain,
+            errorBuilder: (context, error, stackTrace) => Container(
+              width: 64,
+              height: 64,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(kRadiusCard),
+                border: Border.all(color: AppColors.cardBorder),
+              ),
+              child: const Icon(
+                LucideIcons.lock,
+                size: 28,
+                color: AppColors.accent,
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 12),
