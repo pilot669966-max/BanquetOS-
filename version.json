@@ -1,6 +1,6 @@
 {
-  "version_code": 1,
-  "version_name": "1.0.0",
-  "apk_url": "https://github.com/pilot669966-max/BanquetOS-/releases/download/v1.0.0/app-release.apk",
-  "release_notes": "Первая версия BanquetOS"
+  "version_code": 3,
+  "version_name": "1.0.3",
+  "apk_url": "https://github.com/pilot669966-max/BanquetOS-/releases/download/v1.0.3/app-release.apk",
+  "release_notes": "BanquetOS 1.0.3: сброс пароля по email, вход и регистрация с подтверждением почты, улучшенная синхронизация и расчёт сметы банкета"
 }
