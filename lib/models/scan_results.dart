@@ -10,6 +10,21 @@ double _num(dynamic value) {
   return 0;
 }
 
+/// Безопасное чтение строкового/списочного/объектного значения из JSON.
+String _string(dynamic value) => value is String ? value : '';
+
+List<dynamic> _list(dynamic value) => value is List ? value : const [];
+
+Map<String, dynamic>? _asMap(dynamic value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) {
+    return {
+      for (final entry in value.entries) entry.key.toString(): entry.value,
+    };
+  }
+  return null;
+}
+
 /// Регулярное выражение фасовки/объёма в названии товара:
 /// «1000г», «1 кг», «2.5 кг», «500 г», «0,5 л», «250 мл» и т.п.
 final RegExp _packageWeightRe = RegExp(
@@ -95,12 +110,12 @@ class ScannedItem {
   double get total => pricePerUnit * quantity;
 
   factory ScannedItem.fromJson(Map<String, dynamic> json) {
-    final unit = _unitFromLabel(json['unit']?.toString());
+    final unit = _unitFromLabel(_string(json['unit']));
     final weight = _num(json['totalWeightGrams']);
     final quantity = _num(json['quantity']);
-    final rawCategory = (json['category'] as String?)?.trim() ?? '';
+    final rawCategory = _string(json['category']).trim();
     return ScannedItem(
-      name: (json['name'] as String? ?? '').trim(),
+      name: _string(json['name']).trim(),
       category: rawCategory.isEmpty ? Product.defaultCategory : rawCategory,
       unit: unit,
       quantity: quantity > 0 ? quantity : 1,
@@ -151,7 +166,7 @@ class ScannedIngredient {
   final double nettoGrams;
 
   factory ScannedIngredient.fromJson(Map<String, dynamic> json) => ScannedIngredient(
-        name: (json['name'] as String? ?? '').trim(),
+        name: _string(json['name']).trim(),
         nettoGrams: _num(json['nettoGrams']),
       );
 }
@@ -196,18 +211,25 @@ class NormalizedIngredient {
   /// Наиболее вероятные канонические варианты.
   final List<String> candidates;
 
-  factory NormalizedIngredient.fromJson(Map<String, dynamic> json) => NormalizedIngredient(
-        rawName: (json['raw_name'] as String? ?? '').trim(),
-        canonicalName: (json['canonical_name'] as String?),
-        amount: _num(json['amount']),
-        unit: (json['unit'] as String? ?? 'г').trim(),
-        isHomonym: json['is_homonym'] == true,
-        needsClarification: json['needs_clarification'] == true,
-        candidates: (json['candidates'] as List<dynamic>? ?? [])
-            .map((e) => e.toString().trim())
-            .where((e) => e.isNotEmpty)
-            .toList(),
-      );
+  factory NormalizedIngredient.fromJson(Map<String, dynamic> json) {
+    final rawUnit = json['unit'];
+    final rawCanonical = json['canonical_name'];
+    final candidates = <String>[];
+    for (final item in _list(json['candidates'])) {
+      if (item is! String) continue;
+      final value = item.trim();
+      if (value.isNotEmpty) candidates.add(value);
+    }
+    return NormalizedIngredient(
+      rawName: _string(json['raw_name']).trim(),
+      canonicalName: rawCanonical is String ? rawCanonical : null,
+      amount: _num(json['amount']),
+      unit: rawUnit is String ? rawUnit.trim() : 'г',
+      isHomonym: json['is_homonym'] == true,
+      needsClarification: json['needs_clarification'] == true,
+      candidates: candidates,
+    );
+  }
 }
 
 /// Результат нормализации списка ингредиентов.
@@ -216,11 +238,15 @@ class NormalizationResult {
 
   final List<NormalizedIngredient> ingredients;
 
-  factory NormalizationResult.fromJson(Map<String, dynamic> json) => NormalizationResult(
-        ingredients: (json['ingredients'] as List<dynamic>? ?? [])
-            .map((e) => NormalizedIngredient.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList(),
-      );
+  factory NormalizationResult.fromJson(Map<String, dynamic> json) {
+    final ingredients = <NormalizedIngredient>[];
+    for (final item in _list(json['ingredients'])) {
+      final map = _asMap(item);
+      if (map == null) continue;
+      ingredients.add(NormalizedIngredient.fromJson(map));
+    }
+    return NormalizationResult(ingredients: ingredients);
+  }
 }
 
 /// Рецепт/ТТК, распознанный с фото или скриншота.
@@ -240,16 +266,20 @@ class ScannedRecipe {
   final String description;
 
   factory ScannedRecipe.fromJson(Map<String, dynamic> json) {
-    final categoryLabel = (json['category'] as String? ?? '').trim();
+    final categoryLabel = _string(json['category']).trim();
+    final ingredients = <ScannedIngredient>[];
+    for (final item in _list(json['ingredients'])) {
+      final map = _asMap(item);
+      if (map == null) continue;
+      final ingredient = ScannedIngredient.fromJson(map);
+      if (ingredient.name.isNotEmpty) ingredients.add(ingredient);
+    }
     return ScannedRecipe(
-      name: (json['name'] as String? ?? '').trim(),
+      name: _string(json['name']).trim(),
       category: normalizeRecipeCategory(categoryLabel),
       yieldGrams: _num(json['yieldGrams']),
-      ingredients: (json['ingredients'] as List<dynamic>? ?? [])
-          .map((e) => ScannedIngredient.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((e) => e.name.isNotEmpty)
-          .toList(),
-      description: (json['description'] as String? ?? '').trim(),
+      ingredients: ingredients,
+      description: _string(json['description']).trim(),
     );
   }
 }

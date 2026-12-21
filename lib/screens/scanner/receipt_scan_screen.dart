@@ -31,6 +31,7 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
   }
 
   Future<void> _recognize(File image) async {
+    if (!mounted) return;
     setState(() => _loading = true);
     try {
       final items = await GeminiService.instance.scanReceipt(image);
@@ -43,6 +44,16 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
       if (!mounted) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось распознать документ. Попробуйте другое фото.'),
+        ),
+      );
+    } finally {
+      if (mounted && _loading) setState(() => _loading = false);
     }
   }
 

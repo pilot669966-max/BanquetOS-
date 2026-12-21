@@ -49,6 +49,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     final image = await pickScanImage(context, source);
     if (image == null || !mounted) return;
     setState(() => _loading = true);
+    String? error;
     try {
       final scanned = await GeminiService.instance.scanRecipe(image);
       if (!mounted) return;
@@ -56,9 +57,14 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       setState(() => _loading = false);
       await _applyNormalization(scanned);
     } on GeminiException catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      error = e.message;
+    } catch (_) {
+      error = 'Не удалось распознать рецепт. Попробуйте другое фото.';
+    } finally {
+      if (mounted && _loading) setState(() => _loading = false);
+    }
+    if (error != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
     }
   }
 
@@ -351,27 +357,50 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
               Container(
                 decoration: cardDecoration(),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                child: Row(
+                child: Column(
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Себестоимость порции',
-                        style: theme.textTheme.bodySmall,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Себестоимость порции',
+                            style: theme.textTheme.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            AppFormats.money(cost),
+                            style: AppTheme.number(theme.textTheme.bodyMedium!),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      AppFormats.money(cost),
-                      style: AppTheme.number(theme.textTheme.bodyMedium!),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      'Цена продажи',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      AppFormats.money(salePrice),
-                      style: AppTheme.total(context),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Цена продажи',
+                            style: theme.textTheme.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            AppFormats.money(salePrice),
+                            style: AppTheme.total(context),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -456,14 +485,16 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
                         const Icon(LucideIcons.helpCircle, size: 14, color: AppColors.accentWarm),
                         const SizedBox(width: 4),
                       ],
-                      Text(
-                        status,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: small.copyWith(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: statusColor,
+                      Flexible(
+                        child: Text(
+                          status,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: small.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: statusColor,
+                          ),
                         ),
                       ),
                     ],

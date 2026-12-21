@@ -113,15 +113,16 @@ class GeminiService {
         label: 'Gemini models',
       );
       if (response.statusCode == 200) {
-        final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-        final models = body['models'] as List<dynamic>? ?? [];
+        final body = _toMap(jsonDecode(utf8.decode(response.bodyBytes)));
+        final models = _toList(body?['models']);
         for (final item in models) {
-          if (item is! Map<String, dynamic>) continue;
-          final rawName = item['name'] as String? ?? '';
+          final map = _toMap(item);
+          if (map == null) continue;
+          final rawName = _stringOf(map['name']);
           final shortName = rawName.startsWith('models/') ? rawName.substring(7) : rawName;
           final lower = shortName.toLowerCase();
-          final methods = item['supportedGenerationMethods'] as List<dynamic>? ?? [];
-          final canGenerate = methods.any((m) => m.toString() == 'generateContent');
+          final methods = _toList(map['supportedGenerationMethods']);
+          final canGenerate = methods.any((m) => m is String && m == 'generateContent');
           if (!canGenerate) continue;
           if (!lower.contains('flash')) continue;
           if (excluded.any(lower.contains)) continue;
@@ -263,12 +264,22 @@ class GeminiService {
       timeout: _documentTimeout,
     );
     final json = _decodeJson(text);
+    final rawItems = json['items'];
+    if (rawItems != null && rawItems is! List) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
     final result = <String, String>{};
-    for (final raw in (json['items'] as List<dynamic>? ?? [])) {
-      if (raw is! Map) continue;
-      final id = (raw['id'] as String?)?.trim() ?? '';
+    for (final raw in _toList(rawItems)) {
+      final map = _toMap(raw);
+      if (map == null) continue;
+      final rawId = map['id'];
+      final id = rawId is String ? rawId.trim() : '';
       if (!namesById.containsKey(id)) continue;
-      final category = _matchCategory(raw['category']?.toString(), available);
+      final rawCategory = map['category'];
+      final category = _matchCategory(
+        rawCategory is String ? rawCategory : rawCategory?.toString(),
+        available,
+      );
       if (category != null) result[id] = category;
     }
     return result;
@@ -306,7 +317,14 @@ class GeminiService {
       label: 'Колонки таблицы',
       timeout: _documentTimeout,
     );
-    return TableColumns.fromJson(_decodeJson(text));
+    final json = _decodeJson(text);
+    try {
+      return TableColumns.fromJson(json);
+    } on GeminiException {
+      rethrow;
+    } catch (_) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
   }
 
   /// Этикетка упаковки (фото) -> КБЖУ на 100 г.
@@ -323,7 +341,7 @@ class GeminiService {
       retryReason: _kbjuRetryReason,
       label: 'КБЖУ этикетка',
     );
-    return KbjuResult.fromJson(_decodeJson(text));
+    return _parseKbju(text);
   }
 
   /// Поиск КБЖУ по названию продукта (справочные данные через ИИ).
@@ -340,7 +358,7 @@ class GeminiService {
       retryReason: _kbjuRetryReason,
       label: 'КБЖУ поиск',
     );
-    return KbjuResult.fromJson(_decodeJson(text));
+    return _parseKbju(text);
   }
 
   /// Рецепт/ТТК с фото или скриншота -> название, ингредиенты, технология.
@@ -363,7 +381,13 @@ class GeminiService {
         ),
       ],
     );
-    return ScannedRecipe.fromJson(_decodeJson(text));
+    try {
+      return ScannedRecipe.fromJson(_decodeJson(text));
+    } on GeminiException {
+      rethrow;
+    } catch (_) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
+    }
   }
 
   /// Нормализация списка ингредиентов через Cloudflare Worker (LLM-нормализатор).
@@ -495,22 +519,41 @@ class GeminiService {
     }
   }
 
+  /// Безопасно приводит JSON-объект к `Map<String, dynamic>`.
+  static Map<String, dynamic>? _toMap(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) {
+      return {
+        for (final entry in value.entries) entry.key.toString(): entry.value,
+      };
+    }
+    return null;
+  }
+
+  static List<dynamic> _toList(dynamic value) => value is List ? value : const [];
+
+  static String _stringOf(dynamic value) => value is String ? value : '';
+
   /// Причина повтора для ответа 200: пустой ответ Gemini либо текст,
   /// который не парсится в JSON с полной структурой КБЖУ (например, обрезан).
   String? _kbjuRetryReason(http.Response response) {
     if (response.statusCode != 200) return null;
     try {
-      final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-      final candidates = body['candidates'] as List<dynamic>?;
-      if (candidates == null || candidates.isEmpty) {
+      final body = _toMap(jsonDecode(utf8.decode(response.bodyBytes)));
+      if (body == null) {
+        return 'сбой парсинга: неожиданный формат ответа Gemini';
+      }
+      final rawCandidates = body['candidates'];
+      if (rawCandidates is! List || rawCandidates.isEmpty) {
         return 'сбой парсинга: Gemini не вернул результат';
       }
-      final content =
-          (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
-      final respParts = (content?['parts'] as List<dynamic>?) ?? [];
-      final text = respParts
-          .map((p) => (p as Map<String, dynamic>)['text'] as String? ?? '')
-          .join();
+      final candidate = _toMap(rawCandidates.first);
+      final content = _toMap(candidate?['content']);
+      final text = _toList(content?['parts']).map((part) {
+        final map = _toMap(part);
+        final partText = map?['text'];
+        return partText is String ? partText : '';
+      }).join();
       if (text.trim().isEmpty) {
         return 'сбой парсинга: пустой ответ Gemini';
       }
@@ -617,20 +660,49 @@ class GeminiService {
 
     final Map<String, dynamic> body;
     try {
-      body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final map = _toMap(decoded);
+      if (map == null) {
+        throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+      }
+      body = map;
+    } on GeminiException {
+      rethrow;
     } catch (_) {
       throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
     }
-    final candidates = body['candidates'] as List<dynamic>?;
-    if (candidates == null || candidates.isEmpty) {
-      final reason = (body['promptFeedback'] as Map<String, dynamic>?)?['blockReason'];
-      throw GeminiException('Gemini не вернул результат${reason == null ? '' : ' ($reason)'}.');
+
+    final rawCandidates = body['candidates'];
+    if (rawCandidates is! List || rawCandidates.isEmpty) {
+      if (rawCandidates is List) {
+        final feedback = _toMap(body['promptFeedback']);
+        final reason = feedback?['blockReason'];
+        throw GeminiException(
+          'Gemini не вернул результат${reason == null ? '' : ' ($reason)'}.',
+        );
+      }
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
     }
-    final content = (candidates.first as Map<String, dynamic>)['content'] as Map<String, dynamic>?;
-    final respParts = (content?['parts'] as List<dynamic>?) ?? [];
-    final text = respParts
-        .map((p) => (p as Map<String, dynamic>)['text'] as String? ?? '')
-        .join();
+    final candidate = _toMap(rawCandidates.first);
+    if (candidate == null) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
+    final rawContent = candidate['content'];
+    if (rawContent != null && rawContent is! Map) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
+    final content = _toMap(rawContent);
+    final rawParts = content?['parts'];
+    if (rawParts != null && rawParts is! List) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
+    final buffer = StringBuffer();
+    for (final part in _toList(rawParts)) {
+      final map = _toMap(part);
+      final partText = map?['text'];
+      if (partText is String) buffer.write(partText);
+    }
+    final text = buffer.toString();
     if (text.trim().isEmpty) {
       throw GeminiException('Gemini вернул пустой ответ. Попробуйте еще раз.');
     }
@@ -640,8 +712,10 @@ class GeminiService {
   String _httpError(http.Response response) {
     String detail = '';
     try {
-      final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-      detail = ((body['error'] as Map<String, dynamic>?)?['message'] as String?) ?? '';
+      final body = _toMap(jsonDecode(utf8.decode(response.bodyBytes)));
+      final error = _toMap(body?['error']);
+      final message = error?['message'];
+      if (message is String) detail = message;
     } catch (_) {}
     final raw = utf8.decode(response.bodyBytes, allowMalformed: true).trim();
     if (detail.isEmpty) detail = raw.replaceAll(RegExp(r'\s+'), ' ');
@@ -672,19 +746,46 @@ class GeminiService {
     final start = cleaned.indexOf('{');
     final end = cleaned.lastIndexOf('}');
     if (start >= 0 && end > start) cleaned = cleaned.substring(start, end + 1);
+    final dynamic decoded;
     try {
-      return jsonDecode(cleaned) as Map<String, dynamic>;
+      decoded = jsonDecode(cleaned);
     } catch (_) {
       throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
+    }
+    final map = _toMap(decoded);
+    if (map == null) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
+    }
+    return map;
+  }
+
+  KbjuResult _parseKbju(String text) {
+    try {
+      return KbjuResult.fromJson(_decodeJson(text));
+    } on GeminiException {
+      rethrow;
+    } catch (_) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
     }
   }
 
   List<ScannedItem> _parseItems(String text) {
     final json = _decodeJson(text);
-    final items = (json['items'] as List<dynamic>? ?? [])
-        .map((e) => ScannedItem.fromJson(Map<String, dynamic>.from(e as Map)))
-        .where((e) => e.name.isNotEmpty && e.pricePerUnit > 0)
-        .toList();
+    final rawItems = json['items'];
+    if (rawItems != null && rawItems is! List) {
+      throw GeminiException('В документе не найдено позиций с ценами.');
+    }
+    final items = <ScannedItem>[];
+    for (final raw in _toList(rawItems)) {
+      final map = _toMap(raw);
+      if (map == null) continue;
+      try {
+        final item = ScannedItem.fromJson(map);
+        if (item.name.isNotEmpty && item.pricePerUnit > 0) items.add(item);
+      } catch (_) {
+        // Поврежденная позиция не должна ронять разбор остальных.
+      }
+    }
     if (items.isEmpty) {
       throw GeminiException('В документе не найдено позиций с ценами.');
     }
