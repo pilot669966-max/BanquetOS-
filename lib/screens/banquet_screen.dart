@@ -23,6 +23,7 @@ class BanquetScreen extends StatefulWidget {
 
 class _BanquetScreenState extends State<BanquetScreen> {
   BanquetOrder? _order;
+  bool _statusSaving = false;
 
   @override
   void initState() {
@@ -39,9 +40,27 @@ class _BanquetScreenState extends State<BanquetScreen> {
     if (order != null) await DatabaseService.instance.saveOrder(order);
   }
 
-  void _changeStatus(OrderStatus status) {
-    setState(() => _order!.status = status);
-    _save();
+  Future<void> _changeStatus(OrderStatus status) async {
+    final order = _order;
+    if (order == null || _statusSaving) return;
+    final previous = order.status;
+    if (previous == status) return;
+    setState(() {
+      order.status = status;
+      _statusSaving = true;
+    });
+    try {
+      await _save();
+    } catch (e) {
+      if (mounted) {
+        setState(() => order.status = previous);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось сохранить статус: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _statusSaving = false);
+    }
   }
 
   Future<void> _editOrder() async {
@@ -181,7 +200,11 @@ class _BanquetScreenState extends State<BanquetScreen> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
               children: [
-                _HeaderCard(order: order, onStatusChanged: _changeStatus),
+                _HeaderCard(
+                  order: order,
+                  onStatusChanged: _changeStatus,
+                  enabled: !_statusSaving,
+                ),
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
@@ -346,10 +369,15 @@ class _DishPickerSheetState extends State<_DishPickerSheet> {
 
 /// Шапка сметы: заказчик, гости, дата и смена статуса.
 class _HeaderCard extends StatelessWidget {
-  const _HeaderCard({required this.order, required this.onStatusChanged});
+  const _HeaderCard({
+    required this.order,
+    required this.onStatusChanged,
+    this.enabled = true,
+  });
 
   final BanquetOrder order;
   final ValueChanged<OrderStatus> onStatusChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -372,6 +400,7 @@ class _HeaderCard extends StatelessWidget {
           const SizedBox(height: 8),
           PopupMenuButton<OrderStatus>(
             tooltip: 'Сменить статус',
+            enabled: enabled,
             onSelected: onStatusChanged,
             itemBuilder: (ctx) => [
               for (final status in OrderStatus.values)
@@ -978,13 +1007,24 @@ class _TotalRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Text(label, style: theme.textTheme.bodyMedium),
+          child: Text(
+            label,
+            style: theme.textTheme.bodyMedium,
+          ),
         ),
-        Text(
-          value,
-          style: valueStyle ?? AppTheme.number(theme.textTheme.bodyMedium!),
+        const SizedBox(width: 8),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              style: valueStyle ?? AppTheme.number(theme.textTheme.bodyMedium!),
+            ),
+          ),
         ),
       ],
     );

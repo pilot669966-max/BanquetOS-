@@ -13,25 +13,46 @@ import '../utils/purchase_pdf.dart';
 
 /// Сводный экран «Список закупки продуктов» по смете банкета:
 /// продукт — вес брутто — стоимость, итог и экспорт (текст / PDF).
-class PurchaseListScreen extends StatelessWidget {
+class PurchaseListScreen extends StatefulWidget {
   const PurchaseListScreen({super.key, required this.order});
 
   final BanquetOrder order;
 
+  @override
+  State<PurchaseListScreen> createState() => _PurchaseListScreenState();
+}
+
+class _PurchaseListScreenState extends State<PurchaseListScreen> {
+  bool _busy = false;
+
   /// Отправка списка текстом в WhatsApp / Telegram.
-  Future<void> _shareText(BuildContext context, PurchaseList list) async {
-    await SharePlus.instance.share(
-      ShareParams(
-        text: purchaseListText(order, list),
-        subject: 'Список закупки — ${order.customer}',
-      ),
-    );
+  Future<void> _shareText(PurchaseList list) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final order = widget.order;
+      await SharePlus.instance.share(
+        ShareParams(
+          text: purchaseListText(order, list),
+          subject: 'Список закупки — ${order.customer}',
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось отправить список')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   /// Генерация PDF (кириллица, Roboto) и сохранение/отправка файла.
-  Future<void> _savePdf(BuildContext context, PurchaseList list) async {
-    final messenger = ScaffoldMessenger.of(context);
+  Future<void> _savePdf(PurchaseList list) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
+      final order = widget.order;
       final bytes = await buildPurchasePdf(order, list);
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/zakupka_${order.id}.pdf');
@@ -44,15 +65,19 @@ class PurchaseListScreen extends StatelessWidget {
         ),
       );
     } catch (e) {
-      messenger.showSnackBar(
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Не удалось создать PDF: $e')),
       );
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final order = widget.order;
     final list = buildPurchaseList(order);
     return Scaffold(
       appBar: AppBar(title: const Text('Список закупки')),
@@ -158,18 +183,24 @@ class PurchaseListScreen extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: list.items.isEmpty ? null : () => _shareText(context, list),
+                  onPressed: list.items.isEmpty || _busy ? null : () => _shareText(list),
                   icon: const Icon(LucideIcons.share2, size: 16),
-                  label: const Text('Отправить текстом (WhatsApp / Telegram)'),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Отправить текстом (WhatsApp / Telegram)',
+                      maxLines: 1,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: list.items.isEmpty ? null : () => _savePdf(context, list),
+                  onPressed: list.items.isEmpty || _busy ? null : () => _savePdf(list),
                   icon: const Icon(LucideIcons.fileDown, size: 18),
-                  label: const Text('Сохранить в PDF'),
+                  label: const Text('Сохранить в PDF', maxLines: 1),
                 ),
               ),
             ],

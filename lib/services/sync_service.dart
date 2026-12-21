@@ -109,12 +109,19 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
   Timer? _autoTimer;
   bool _applyingRemote = false;
   bool _started = false;
+  bool _disposed = false;
   bool _pendingUpload = false;
+  bool _pendingSync = false;
   String? _lastUserId;
+
+  void _emit() {
+    if (_disposed) return;
+    notifyListeners();
+  }
 
   /// Запуск автосинхронизации (вызывается из main после инициализации БД).
   void start() {
-    if (_started) return;
+    if (_started || _disposed) return;
     _started = true;
     DatabaseService.instance.addListener(_onLocalChanged);
     _auth.statusNotifier.addListener(_onAuthStatusChanged);
@@ -126,7 +133,7 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
   }
 
   void _onLocalChanged() {
-    if (_applyingRemote) return;
+    if (_disposed || _applyingRemote) return;
     if (_busy) {
       // Локальные изменения во время активной синхронизации не теряем:
       // запоминаем необходимость повторной загрузки.
@@ -134,14 +141,26 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       return;
     }
     final settings = DatabaseService.instance.getSettings();
-    if (!settings.syncEnabled || !isConfigured) return;
+    if (!settings.syncEnabled) {
+      _autoTimer?.cancel();
+      _autoTimer = null;
+      return;
+    }
+    if (!isConfigured) return;
     _autoTimer?.cancel();
-    _autoTimer = Timer(_autoDelay, () => upload(silent: true));
+    _autoTimer = Timer(_autoDelay, () {
+      _autoTimer = null;
+      if (_disposed) return;
+      final current = DatabaseService.instance.getSettings();
+      if (!current.syncEnabled) return;
+      unawaited(upload(silent: true));
+    });
   }
 
   /// Реакция только на смену userId: вход/смена аккаунта — однократная
   /// тихая синхронизация независимо от syncEnabled; выход — отмена таймера.
   void _onAuthStatusChanged() {
+    if (_disposed) return;
     final current = _auth.isLoggedIn ? _auth.userId : null;
     if (current == _lastUserId) return;
     _lastUserId = current;
@@ -155,9 +174,11 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
 
   @override
   void dispose() {
+    _disposed = true;
     _autoTimer?.cancel();
     _autoTimer = null;
     _pendingUpload = false;
+    _pendingSync = false;
     DatabaseService.instance.removeListener(_onLocalChanged);
     _auth.statusNotifier.removeListener(_onAuthStatusChanged);
     _started = false;
@@ -167,14 +188,27 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
 
   /// Полная синхронизация: скачать удаленные изменения, затем загрузить свои.
   Future<SyncResult> syncNow({bool silent = false}) async {
+    if (_disposed) {
+      return const SyncResult(false, 'Сервис синхронизации остановлен.');
+    }
+    if (_busy) {
+      _pendingSync = true;
+      return const SyncResult(false, 'Синхронизация уже выполняется…');
+    }
     final down = await download(silent: silent);
     if (!down.ok) return down;
-    return upload(silent: silent);
+    return _upload(silent: silent, requireEnabled: false);
   }
 
   /// Загрузка всех локальных данных в облако (upsert по user_id аккаунта).
-  Future<SyncResult> upload({bool silent = false}) async {
-    final guard = _begin(silent);
+  Future<SyncResult> upload({bool silent = false}) =>
+      _upload(silent: silent, requireEnabled: true);
+
+  Future<SyncResult> _upload({
+    required bool silent,
+    required bool requireEnabled,
+  }) async {
+    final guard = _begin(silent, requireSyncEnabled: requireEnabled);
     if (guard != null) return guard;
     try {
       final url = _url!;
@@ -286,7 +320,10 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
 
   // ---------- Внутреннее ----------
 
-  SyncResult? _begin(bool silent) {
+  SyncResult? _begin(bool silent, {bool requireSyncEnabled = false}) {
+    if (_disposed) {
+      return const SyncResult(false, 'Сервис синхронизации остановлен.');
+    }
     if (_busy) return const SyncResult(false, 'Синхронизация уже выполняется…');
     if (!_hasSupabaseConfig) {
       return const SyncResult(
@@ -300,22 +337,37 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
         'Синхронизация привязана к аккаунту: войдите в аккаунт в настройках.',
       );
     }
+    if (requireSyncEnabled &&
+        !DatabaseService.instance.getSettings().syncEnabled) {
+      return const SyncResult(
+        false,
+        'Синхронизация выключена в настройках.',
+      );
+    }
     _busy = true;
     _lastError = null;
-    if (!silent) notifyListeners();
+    if (!silent) _emit();
     return null;
   }
 
   void _end() {
     _busy = false;
-    notifyListeners();
+    _emit();
+    if (_disposed) return;
+    if (_pendingSync) {
+      // Выход из аккаунта не запускает синхронизацию; флаг остаётся
+      // до следующего реального запуска или dispose.
+      if (!isConfigured) return;
+      _pendingSync = false;
+      unawaited(syncNow(silent: true));
+      return;
+    }
     if (!_pendingUpload) return;
-    _pendingUpload = false;
     if (!_started) return;
     final settings = DatabaseService.instance.getSettings();
-    if (settings.syncEnabled && isConfigured) {
-      unawaited(upload(silent: true));
-    }
+    if (!settings.syncEnabled || !isConfigured) return;
+    _pendingUpload = false;
+    unawaited(upload(silent: true));
   }
 
   SyncResult _fail(String message) {
@@ -410,6 +462,14 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
     if (code == 'PGRST205' || response.statusCode == 404) {
       return 'Таблица chef_sync_data не найдена в Supabase. '
           'Создайте ее SQL-запросом из кнопки «SQL таблицы».';
+    }
+    if (code == '42703' ||
+        code == 'PGRST204' ||
+        (response.statusCode == 400 &&
+            detail.contains('user_id') &&
+            detail.contains('does not exist'))) {
+      return 'Таблица chef_sync_data в Supabase устарела: нет колонки user_id. '
+          'Откройте «SQL таблицы» и один раз выполните SQL в Supabase SQL Editor.';
     }
     if (response.statusCode == 401) {
       return _sessionExpiredMessage;

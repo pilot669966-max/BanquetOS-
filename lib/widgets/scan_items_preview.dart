@@ -85,10 +85,15 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
     final name = row.name.trim();
     final key = DatabaseService.normalizeName(name);
     final existing = existingByName[key];
-    final safePrice = row.price.isFinite && row.price > 0 ? row.price : 0.0;
+    final hasValidPrice = row.price.isFinite && row.price > 0;
+    final safePrice = hasValidPrice ? row.price : 0.0;
     final category = resolveProductCategory(row.category, productCategories);
     if (existing != null) {
-      var changed = existing.copyWith(price: safePrice, priceBase: row.priceBase);
+      // Нулевая/некорректная входящая цена не должна затирать цену товара.
+      var changed = existing.copyWith(
+        price: hasValidPrice ? safePrice : existing.price,
+        priceBase: row.priceBase,
+      );
       // Категорию существующего продукта меняем только по явному выбору
       // пользователя или если он был неразобранным («Прочее»).
       if (row.categoryEdited ||
@@ -231,21 +236,38 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
 
   Future<void> _save() async {
     if (_isSaving || widget.saving) return;
+    final edited = <EditedScanItem>[];
+    var hasInvalidPrice = false;
+    for (final row in _rows) {
+      final rawPrice = parseDecimal(row.priceCtrl.text);
+      final price = rawPrice != null && rawPrice.isFinite && rawPrice > 0
+          ? rawPrice
+          : 0.0;
+      final invalid = row.included && price <= 0;
+      row.priceInvalid = invalid;
+      if (invalid) hasInvalidPrice = true;
+      edited.add(EditedScanItem(
+        source: row.item,
+        name: row.nameCtrl.text,
+        price: price,
+        included: row.included,
+        priceBase: row.mode,
+        unitWeightGrams: row.unitWeightGrams,
+        category: row.category,
+        categoryEdited: row.categoryEdited,
+      ));
+    }
+    if (hasInvalidPrice) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Укажите цену больше 0 для выбранных позиций'),
+        ),
+      );
+      return;
+    }
     setState(() => _isSaving = true);
     try {
-      final edited = [
-        for (final row in _rows)
-          EditedScanItem(
-            source: row.item,
-            name: row.nameCtrl.text,
-            price: parseDecimal(row.priceCtrl.text) ?? 0,
-            included: row.included,
-            priceBase: row.mode,
-            unitWeightGrams: row.unitWeightGrams,
-            category: row.category,
-            categoryEdited: row.categoryEdited,
-          ),
-      ];
       await widget.onSave(edited);
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -507,10 +529,12 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                   decoration: InputDecoration(
                     isDense: true,
                     labelText: 'BYN',
+                    errorText: row.priceInvalid ? 'Укажите цену' : null,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                     constraints: const BoxConstraints(minHeight: 36),
                   ),
                   onChanged: (_) {
+                    row.priceInvalid = false;
                     row.onPriceChanged();
                     setState(() {});
                   },
@@ -613,6 +637,7 @@ class _Row {
   late PriceBase mode;
   late String category;
   bool categoryEdited = false;
+  bool priceInvalid = false;
   double unitWeightGrams = 1000;
   bool hasNameWeight = false;
 

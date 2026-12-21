@@ -344,6 +344,29 @@ class AuthService {
     return false;
   }
 
+  /// Недействительная сессия (400/401/битый ответ refresh): очищает
+  /// локальную сессию и токены, переводит статус в unauthenticated.
+  Future<bool> _invalidateSession(int epoch) async {
+    if (epoch != _sessionEpoch || !isLoggedIn) return false;
+    _sessionEpoch++;
+    _refreshInFlight = null;
+    _sessionToken = null;
+    _userEmail = null;
+    _refreshToken = null;
+    _userId = null;
+    _tokenExpiresAt = null;
+    _offline = false;
+    try {
+      await _deleteSecure(kSessionTokenKey);
+      await _deleteSecure(kUserEmailKey);
+      await _deleteSecure(kRefreshTokenKey);
+      await _deleteSecure(kUserIdKey);
+      await _deleteSecure(kTokenExpiresAtKey);
+    } catch (_) {}
+    _emit();
+    return false;
+  }
+
   /// Выход: best-effort POST /auth/v1/logout, очистка сессии.
   /// Триал (`auth_trial_started_at`) и анти-чит (`auth_last_seen_at`) не сбрасываются.
   Future<void> signOut() async {
@@ -434,7 +457,7 @@ class AuthService {
   Future<bool> _refreshAccessToken(String refreshToken, int epoch) async {
     final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
     final key = _supabaseKey ?? KeysService.instance.supabaseKey;
-    if (url == null || key == null) return _markOffline(epoch);
+    if (url == null || key == null) return false;
     try {
       final response = await _post(
         Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
@@ -442,16 +465,24 @@ class AuthService {
         body: jsonEncode({'refresh_token': refreshToken}),
       );
       if (epoch != _sessionEpoch) return false;
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return _markOffline(epoch);
+      final status = response.statusCode;
+      if (status < 200 || status >= 300) {
+        // 5xx и таймаут — временная недоступность, остаёмся офлайн.
+        if (status >= 500 || status == 408) return _markOffline(epoch);
+        // 429 — временное ограничение, сессию не сбрасываем.
+        if (status == 429) return false;
+        // Прочие 4xx (400/401/403/422 и т.п.) — refresh-токен недействителен.
+        return await _invalidateSession(epoch);
       }
+      final decoded = _decodeJson(response);
+      if (decoded == null) return await _invalidateSession(epoch);
       final session = _parseSessionResponse(
-        _decodeJson(response),
+        decoded,
         fallbackEmail: _userEmail ?? '',
         fallbackRefreshToken: refreshToken,
         fallbackUserId: _userId,
       );
-      if (session == null) return _markOffline(epoch);
+      if (session == null) return await _invalidateSession(epoch);
       // Защита от signOut/смены аккаунта, пока шёл запрос.
       if (epoch != _sessionEpoch || !isLoggedIn) return false;
       await _applySession(session);

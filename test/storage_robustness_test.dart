@@ -322,6 +322,161 @@ void main() {
       expect(db.getRecipe('rollback-recipe'), isNull);
       expect(db.getSettings().baseMarkupPercent, beforeMarkup);
     });
+
+    test('saveProduct/saveProducts/saveRecipe/saveOrder обновляют updatedAt',
+        () async {
+      final old = DateTime.utc(2020, 1, 1);
+
+      final product = Product(
+        id: 'touch-product',
+        name: 'Продукт',
+        updatedAt: old,
+      );
+      await db.saveProduct(product);
+      expect(db.getProduct('touch-product')!.updatedAt.isAfter(old), isTrue);
+
+      final batchProduct = Product(
+        id: 'touch-product-batch',
+        name: 'Пакетный продукт',
+        updatedAt: old,
+      );
+      await db.saveProducts([batchProduct]);
+      expect(
+        db.getProduct('touch-product-batch')!.updatedAt.isAfter(old),
+        isTrue,
+      );
+
+      final recipe = Recipe(
+        id: 'touch-recipe',
+        name: 'Рецепт',
+        updatedAt: old,
+      );
+      await db.saveRecipe(recipe);
+      expect(db.getRecipe('touch-recipe')!.updatedAt.isAfter(old), isTrue);
+
+      final order = BanquetOrder(
+        id: 'touch-order',
+        customer: 'Клиент',
+        updatedAt: old,
+      );
+      await db.saveOrder(order);
+      expect(db.getOrder('touch-order')!.updatedAt.isAfter(old), isTrue);
+    });
+
+    test('изменённые рецепт и заказ выигрывают слияние по updatedAt',
+        () async {
+      final now = DateTime.now().toUtc();
+      final stale = now.subtract(const Duration(days: 30));
+      final cloudTs = now.subtract(const Duration(days: 1)).toIso8601String();
+
+      final recipe = Recipe(
+        id: 'touch-merge-recipe',
+        name: 'Локальный рецепт',
+        updatedAt: stale,
+      );
+      await db.saveRecipe(recipe);
+
+      final order = BanquetOrder(
+        id: 'touch-merge-order',
+        customer: 'Локальный клиент',
+        updatedAt: stale,
+      );
+      await db.saveOrder(order);
+
+      final applied = await db.mergeAll({
+        'recipes': [
+          {
+            'id': 'touch-merge-recipe',
+            'name': 'Старый рецепт из облака',
+            'updatedAt': cloudTs,
+          },
+        ],
+        'orders': [
+          {
+            'id': 'touch-merge-order',
+            'customer': 'Старый клиент из облака',
+            'updatedAt': cloudTs,
+          },
+        ],
+      });
+      expect(applied, 0);
+      expect(db.getRecipe('touch-merge-recipe')?.name, 'Локальный рецепт');
+      expect(db.getOrder('touch-merge-order')?.customer, 'Локальный клиент');
+    });
+
+    test('mergeAll считает настройки один раз и уведомляет один раз',
+        () async {
+      final future = DateTime.now().toUtc().add(const Duration(days: 1));
+      var notifications = 0;
+      void listener() => notifications++;
+      db.addListener(listener);
+      try {
+        final applied = await db.mergeAll({
+          'settings': {
+            'baseMarkupPercent': 321,
+            'updatedAt': future.toIso8601String(),
+          },
+        });
+        expect(applied, 1);
+        expect(notifications, 1);
+        expect(db.getSettings().baseMarkupPercent, 321);
+
+        final newerLocal = DateTime.now().toUtc().add(const Duration(days: 5));
+        await db.saveSettings(
+          AppSettings(baseMarkupPercent: 321, updatedAt: newerLocal),
+          touch: false,
+        );
+        notifications = 0;
+        final syncOnly = await db.mergeAll({
+          'settings': {
+            'baseMarkupPercent': 999,
+            'updatedAt': future.toIso8601String(),
+            'lastSyncAt': newerLocal
+                .add(const Duration(days: 1))
+                .toIso8601String(),
+          },
+        });
+        expect(syncOnly, 1);
+        expect(notifications, 1);
+        expect(db.getSettings().baseMarkupPercent, 321);
+      } finally {
+        db.removeListener(listener);
+      }
+    });
+
+    test('конкурентные mergeAll не перемежаются', () async {
+      final base = DateTime.utc(2030, 1, 1);
+      final newer = base.add(const Duration(hours: 1)).toIso8601String();
+      final older = base.toIso8601String();
+
+      final first = db.mergeAll({
+        'products': [
+          {
+            'id': 'race-product',
+            'name': 'Первая версия',
+            'updatedAt': newer,
+          },
+        ],
+      });
+      final second = db.mergeAll({
+        'products': [
+          {
+            'id': 'race-product',
+            'name': 'Старая версия',
+            'updatedAt': older,
+          },
+          {
+            'id': 'race-second',
+            'name': 'Вторая запись',
+            'updatedAt': newer,
+          },
+        ],
+      });
+      final results = await Future.wait([first, second]);
+      expect(results, [1, 1]);
+      expect(db.getProduct('race-product')?.name, 'Первая версия');
+      expect(db.getProduct('race-second')?.name, 'Вторая запись');
+    });
   });
 
   group('DatabaseService — устойчивость init/close', () {

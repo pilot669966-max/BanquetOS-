@@ -49,31 +49,38 @@ class _AuthGateState extends State<AuthGate> {
         if (!_service.isReady) {
           return const _AuthSplash();
         }
-        final Widget content;
-        switch (status.state) {
-          case AuthAccessState.authenticated:
-            content = main;
-          case AuthAccessState.trialActive:
-            content = Column(
-              children: [
-                TrialBanner(
-                  daysLeft: status.trialDaysLeft,
-                  service: _service,
-                ),
-                Expanded(child: main),
-              ],
-            );
-          case AuthAccessState.trialExpired:
-          case AuthAccessState.unauthenticated:
-            content = AuthScreen(service: _service);
+        final bool showMain = status.state == AuthAccessState.authenticated ||
+            status.state == AuthAccessState.trialActive;
+        if (!showMain) {
+          final auth = AuthScreen(service: _service);
+          if (!status.clockTampered) return auth;
+          return Column(
+            children: [
+              const ClockTamperedBanner(key: ValueKey('authGateClockBanner')),
+              Expanded(child: auth),
+            ],
+          );
         }
-        if (!status.clockTampered) return content;
-        // Подозрение на перевод часов назад: предупреждаем и просим
-        // проверить дату или подключиться к интернету.
+        // Единая структура для authenticated/trialActive/clockTampered:
+        // слот MainScreen всегда на одной позиции с одним ключом, поэтому
+        // смена статуса доступа и баннеров не пересоздаёт его State.
         return Column(
           children: [
-            const ClockTamperedBanner(),
-            Expanded(child: content),
+            if (status.clockTampered)
+              const ClockTamperedBanner(key: ValueKey('authGateClockBanner')),
+            if (status.state == AuthAccessState.trialActive)
+              TrialBanner(
+                key: const ValueKey('authGateTrialBanner'),
+                daysLeft: status.trialDaysLeft,
+                service: _service,
+              ),
+            Expanded(
+              key: const ValueKey('authGateMainSlot'),
+              child: KeyedSubtree(
+                key: const ValueKey('authGateMain'),
+                child: main,
+              ),
+            ),
           ],
         );
       },

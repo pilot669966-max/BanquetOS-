@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
@@ -43,9 +45,17 @@ class DatabaseService extends ChangeNotifier {
   bool _initialized = false;
   bool get isInitialized => _initialized;
 
+  Future<Box<E>> _openBox<E>(String name, bool inMemory) {
+    // В виджет-тестах файловый ввод-вывод не завершается внутри fake async,
+    // поэтому используем in-memory бэкенд Hive.
+    return inMemory
+        ? Hive.openBox<E>(name, bytes: Uint8List(0))
+        : Hive.openBox<E>(name);
+  }
+
   /// Инициализация БД. [path] — каталог для Hive (используется в тестах);
   /// без него файлы хранятся в documents-каталоге приложения (path_provider).
-  Future<void> init({String? path}) async {
+  Future<void> init({String? path, bool inMemory = false}) async {
     if (_initialized) return;
     if (path != null) {
       Hive.init(path);
@@ -54,19 +64,20 @@ class DatabaseService extends ChangeNotifier {
     }
     final opened = <Box<dynamic>>[];
     try {
-      final products = await Hive.openBox<Map>(productsBox);
+      final products = await _openBox<Map>(productsBox, inMemory);
       opened.add(products);
       _products = products;
-      final recipes = await Hive.openBox<Map>(recipesBox);
+      final recipes = await _openBox<Map>(recipesBox, inMemory);
       opened.add(recipes);
       _recipes = recipes;
-      final orders = await Hive.openBox<Map>(ordersBox);
+      final orders = await _openBox<Map>(ordersBox, inMemory);
       opened.add(orders);
       _orders = orders;
-      final settings = await Hive.openBox<Map>(settingsBox);
+      final settings = await _openBox<Map>(settingsBox, inMemory);
       opened.add(settings);
       _settings = settings;
-      final aliases = await Hive.openBox<String>(ingredientAliasesBox);
+      final aliases =
+          await _openBox<String>(ingredientAliasesBox, inMemory);
       opened.add(aliases);
       _ingredientAliases = aliases;
       // Сезонные нормы отходов из ассета: загружаем один раз до первого
@@ -187,8 +198,14 @@ class DatabaseService extends ChangeNotifier {
     return raw == null ? null : _tryParse(raw, Product.fromJson);
   }
 
+  /// Проставляет актуальную метку изменения перед записью в Hive.
+  static Map<String, dynamic> _touch(Map<String, dynamic> json) {
+    json['updatedAt'] = DateTime.now().toIso8601String();
+    return json;
+  }
+
   Future<void> saveProduct(Product product) async {
-    await _productsBox.put(product.id, product.toJson());
+    await _productsBox.put(product.id, _touch(product.toJson()));
     notifyListeners();
   }
 
@@ -197,7 +214,7 @@ class DatabaseService extends ChangeNotifier {
     if (products.isEmpty) return;
     final toPut = <String, Map>{};
     for (final product in products) {
-      toPut[product.id] = product.toJson();
+      toPut[product.id] = _touch(product.toJson());
     }
     await _productsBox.putAll(toPut);
     notifyListeners();
@@ -306,7 +323,7 @@ class DatabaseService extends ChangeNotifier {
   }
 
   Future<void> saveRecipe(Recipe recipe) async {
-    await _recipesBox.put(recipe.id, recipe.toJson());
+    await _recipesBox.put(recipe.id, _touch(recipe.toJson()));
     notifyListeners();
   }
 
@@ -332,7 +349,7 @@ class DatabaseService extends ChangeNotifier {
   }
 
   Future<void> saveOrder(BanquetOrder order) async {
-    await _ordersBox.put(order.id, order.toJson());
+    await _ordersBox.put(order.id, _touch(order.toJson()));
     notifyListeners();
   }
 
@@ -437,19 +454,46 @@ class DatabaseService extends ChangeNotifier {
     await _ingredientAliasesBox.put(normalizedRawName, productId);
   }
 
+  /// Хвост очереди слияний: гарантирует, что снимки и записи разных
+  /// вызовов [mergeAll] не перемежаются.
+  Future<void> _mergeTail = Future<void>.value();
+
   /// Слияние данных из облака/резервной копии: запись применяется,
   /// если ее нет локально или удаленная версия новее (по updatedAt).
   /// Возвращает количество примененных записей.
-  Future<int> mergeAll(Map<String, dynamic> data) async {
+  Future<int> mergeAll(Map<String, dynamic> data) {
+    final previous = _mergeTail;
+    final release = Completer<void>();
+    _mergeTail = release.future;
+    return _runMerge(previous, release, data);
+  }
+
+  Future<int> _runMerge(
+    Future<void> previous,
+    Completer<void> release,
+    Map<String, dynamic> data,
+  ) async {
+    try {
+      await previous;
+      return await _mergeAllLocked(data);
+    } finally {
+      release.complete();
+    }
+  }
+
+  Future<int> _mergeAllLocked(Map<String, dynamic> data) async {
+    final productsBox = _productsBox;
+    final recipesBox = _recipesBox;
+    final ordersBox = _ordersBox;
+    final settingsBox = _settingsBox;
     final productPuts =
-        _collectMerges(_productsBox, data['products'], Product.fromJson);
+        _collectMerges(productsBox, data['products'], Product.fromJson);
     final recipePuts =
-        _collectMerges(_recipesBox, data['recipes'], Recipe.fromJson);
+        _collectMerges(recipesBox, data['recipes'], Recipe.fromJson);
     final orderPuts =
-        _collectMerges(_ordersBox, data['orders'], BanquetOrder.fromJson);
+        _collectMerges(ordersBox, data['orders'], BanquetOrder.fromJson);
 
     Map<String, dynamic>? settingsPut;
-    var settingsApplied = false;
     final remoteSettings = data['settings'];
     if (remoteSettings is Map) {
       final remoteJson = _toStringMap(remoteSettings);
@@ -485,7 +529,6 @@ class DatabaseService extends ChangeNotifier {
             if (remoteJson['productCategories'] is List) {
               merged.productCategories = List.of(remote.productCategories);
             }
-            settingsApplied = true;
             settingsPut = merged.toJson();
           } else if (merged.lastSyncAt != localSync) {
             settingsPut = merged.toJson();
@@ -497,35 +540,47 @@ class DatabaseService extends ChangeNotifier {
     final applied = productPuts.length +
         recipePuts.length +
         orderPuts.length +
-        (settingsApplied ? 1 : 0);
-    if (applied == 0 && settingsPut == null) return 0;
+        (settingsPut != null ? 1 : 0);
+    if (applied == 0) return 0;
 
-    final productSnapshots = _snapshot(_productsBox, productPuts.keys);
-    final recipeSnapshots = _snapshot(_recipesBox, recipePuts.keys);
-    final orderSnapshots = _snapshot(_ordersBox, orderPuts.keys);
+    final productSnapshots = _snapshot(productsBox, productPuts.keys);
+    final recipeSnapshots = _snapshot(recipesBox, recipePuts.keys);
+    final orderSnapshots = _snapshot(ordersBox, orderPuts.keys);
     final settingsSnapshots = settingsPut == null
         ? const <String, Map?>{}
-        : _snapshot(_settingsBox, const [_settingsKey]);
+        : _snapshot(settingsBox, const [_settingsKey]);
     try {
-      if (productPuts.isNotEmpty) await _productsBox.putAll(productPuts);
-      if (recipePuts.isNotEmpty) await _recipesBox.putAll(recipePuts);
-      if (orderPuts.isNotEmpty) await _ordersBox.putAll(orderPuts);
+      if (productPuts.isNotEmpty) await productsBox.putAll(productPuts);
+      if (recipePuts.isNotEmpty) await recipesBox.putAll(recipePuts);
+      if (orderPuts.isNotEmpty) await ordersBox.putAll(orderPuts);
       if (settingsPut != null) {
-        await _settingsBox.put(_settingsKey, settingsPut);
+        await settingsBox.put(_settingsKey, settingsPut);
       }
-    } catch (_) {
+    } catch (writeError, stackTrace) {
       // Откатываем уже применённые изменения, чтобы не оставлять
-      // частично слитые данные.
-      await _restore(_productsBox, productSnapshots);
-      await _restore(_recipesBox, recipeSnapshots);
-      await _restore(_ordersBox, orderSnapshots);
-      await _restore(_settingsBox, settingsSnapshots);
-      rethrow;
+      // частично слитые данные. Ошибки отката не скрываем.
+      final rollbackErrors = <String>[];
+      rollbackErrors.addAll(await _restore(productsBox, productSnapshots));
+      rollbackErrors.addAll(await _restore(recipesBox, recipeSnapshots));
+      rollbackErrors.addAll(await _restore(ordersBox, orderSnapshots));
+      rollbackErrors.addAll(await _restore(settingsBox, settingsSnapshots));
+      if (rollbackErrors.isEmpty) {
+        Error.throwWithStackTrace(writeError, stackTrace);
+      }
+      for (final error in rollbackErrors) {
+        debugPrint('DatabaseService.mergeAll: ошибка отката: $error');
+      }
+      Error.throwWithStackTrace(
+        StateError(
+          'Ошибка записи при слиянии: $writeError. '
+          'Частичный откат не выполнен: ${rollbackErrors.join('; ')}',
+        ),
+        stackTrace,
+      );
     }
 
-    final totalApplied = applied + (settingsPut != null ? 1 : 0);
-    if (totalApplied > 0) notifyListeners();
-    return totalApplied;
+    notifyListeners();
+    return applied;
   }
 
   Map<String, Map> _collectMerges<T>(
@@ -566,7 +621,8 @@ class DatabaseService extends ChangeNotifier {
     };
   }
 
-  Future<void> _restore(Box<Map> box, Map<String, Map?> snapshot) async {
+  Future<List<String>> _restore(Box<Map> box, Map<String, Map?> snapshot) async {
+    final errors = <String>[];
     for (final entry in snapshot.entries) {
       try {
         if (entry.value == null) {
@@ -574,9 +630,12 @@ class DatabaseService extends ChangeNotifier {
         } else {
           await box.put(entry.key, entry.value!);
         }
-      } catch (_) {
-        // Восстановление остальных записей важнее единичной ошибки.
+      } catch (error) {
+        // Восстановление остальных записей важнее единичной ошибки,
+        // но саму ошибку накапливаем для вызывающего кода.
+        errors.add('${entry.key}: $error');
       }
     }
+    return errors;
   }
 }

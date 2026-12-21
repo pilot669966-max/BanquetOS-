@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:lucide_icons/lucide_icons.dart';
@@ -28,6 +29,9 @@ class _BanquetEstimatePreviewScreenState
     extends State<BanquetEstimatePreviewScreen> {
   BanquetOrder? _order;
   final List<TextEditingController> _priceControllers = [];
+  Timer? _saveDebounce;
+  Future<void> _saveQueue = Future<void>.value();
+  bool _sharing = false;
 
   @override
   void initState() {
@@ -37,6 +41,13 @@ class _BanquetEstimatePreviewScreenState
 
   @override
   void dispose() {
+    final debounce = _saveDebounce;
+    _saveDebounce = null;
+    if (debounce != null && debounce.isActive) {
+      debounce.cancel();
+      // Не теряем последнюю введённую цену при закрытии экрана.
+      unawaited(_saveNow());
+    }
     for (final controller in _priceControllers) {
       controller.dispose();
     }
@@ -70,34 +81,74 @@ class _BanquetEstimatePreviewScreenState
     if (parsed == null || parsed < 0) return;
     order.dishes[index].pricePerPortion = parsed;
     setState(() {});
-    _persist();
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 400), () {
+      _saveDebounce = null;
+      unawaited(_saveNow());
+    });
   }
 
-  Future<void> _persist() async {
+  /// Сохраняет текущее состояние заказа цепочкой: параллельных записей нет,
+  /// а последний поставленный в очередь вызов запишет самую свежую смету.
+  Future<bool> _saveNow() {
     final order = _order;
-    if (order != null) {
-      await DatabaseService.instance.saveOrder(order);
-    }
+    if (order == null) return Future<bool>.value(true);
+    final next = _saveQueue.then((_) async {
+      try {
+        await DatabaseService.instance.saveOrder(order);
+        return true;
+      } catch (e) {
+        _showSnack('Не удалось сохранить смету: $e');
+        return false;
+      }
+    });
+    _saveQueue = next.then((_) {});
+    return next;
   }
 
-  Future<void> _shareText() async {
-    final order = _order;
-    if (order == null) return;
-    await _persist();
-    await SharePlus.instance.share(
-      ShareParams(
-        text: buildBanquetEstimateText(order),
-        subject: 'Смета банкета — ${order.customer}',
-      ),
+  Future<bool> _flushPendingSave() {
+    final debounce = _saveDebounce;
+    _saveDebounce = null;
+    if (debounce != null && debounce.isActive) debounce.cancel();
+    return _saveNow();
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
     );
   }
 
-  Future<void> _sharePdf() async {
+  Future<void> _shareText() async {
+    if (_sharing) return;
     final order = _order;
     if (order == null) return;
-    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _sharing = true);
     try {
-      await _persist();
+      if (!await _flushPendingSave()) return;
+      if (!mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          text: buildBanquetEstimateText(order),
+          subject: 'Смета банкета — ${order.customer}',
+        ),
+      );
+    } catch (e) {
+      _showSnack('Не удалось отправить смету: $e');
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  Future<void> _sharePdf() async {
+    if (_sharing) return;
+    final order = _order;
+    if (order == null) return;
+    setState(() => _sharing = true);
+    try {
+      if (!await _flushPendingSave()) return;
+      if (!mounted) return;
       final bytes = await buildBanquetEstimatePdf(order);
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/smeta_banketa_${order.id}.pdf');
@@ -110,9 +161,9 @@ class _BanquetEstimatePreviewScreenState
         ),
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Не удалось создать PDF: $e')),
-      );
+      _showSnack('Не удалось создать PDF: $e');
+    } finally {
+      if (mounted) setState(() => _sharing = false);
     }
   }
 
@@ -184,6 +235,8 @@ class _BanquetEstimatePreviewScreenState
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Expanded(
                                         child: Text(
@@ -194,9 +247,18 @@ class _BanquetEstimatePreviewScreenState
                                           ),
                                         ),
                                       ),
-                                      Text(
-                                        AppFormats.money(order.totalAmount),
-                                        style: AppTheme.total(context),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerRight,
+                                          child: Text(
+                                            AppFormats.money(
+                                              order.totalAmount,
+                                            ),
+                                            style: AppTheme.total(context),
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -222,7 +284,7 @@ class _BanquetEstimatePreviewScreenState
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: hasDishes ? _shareText : null,
+                  onPressed: hasDishes && !_sharing ? _shareText : null,
                   icon: const Icon(LucideIcons.share2, size: 16),
                   label: const Text('Отправить текстом (WhatsApp / Telegram)'),
                 ),
@@ -231,7 +293,7 @@ class _BanquetEstimatePreviewScreenState
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
-                  onPressed: hasDishes ? _sharePdf : null,
+                  onPressed: hasDishes && !_sharing ? _sharePdf : null,
                   icon: const Icon(LucideIcons.fileDown, size: 18),
                   label: const Text('Сохранить/поделиться PDF'),
                 ),
@@ -285,11 +347,19 @@ class _EstimateRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                AppFormats.money(dish.total),
-                textAlign: TextAlign.right,
-                style: AppTheme.number(theme.textTheme.bodyMedium!, bold: true)
-                    .copyWith(fontSize: 13),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    AppFormats.money(dish.total),
+                    textAlign: TextAlign.right,
+                    style: AppTheme.number(
+                      theme.textTheme.bodyMedium!,
+                      bold: true,
+                    ).copyWith(fontSize: 13),
+                  ),
+                ),
               ),
             ],
           ),

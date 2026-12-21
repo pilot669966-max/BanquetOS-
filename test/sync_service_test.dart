@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -144,6 +145,8 @@ void main() {
       await auth.init();
       final sync = makeSync(client, auth);
       addTearDown(sync.dispose);
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: true));
 
       final result = await sync.upload();
 
@@ -276,6 +279,8 @@ void main() {
       await auth.init();
       final sync = makeSync(client, auth);
       addTearDown(sync.dispose);
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: true));
 
       final result = await sync.upload();
 
@@ -316,6 +321,8 @@ void main() {
       await auth.init();
       final sync = makeSync(client, auth);
       addTearDown(sync.dispose);
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: true));
 
       final result = await sync.upload();
 
@@ -349,6 +356,8 @@ void main() {
       await auth.init();
       final sync = makeSync(client, auth);
       addTearDown(sync.dispose);
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: true));
 
       final result = await sync.upload();
 
@@ -748,5 +757,97 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 400));
       expect(syncRequests, isEmpty);
     }, timeout: const Timeout(Duration(seconds: 22)));
+
+    test('выключение syncEnabled отменяет таймер и блокирует upload',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(loggedInValues());
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (request.method == 'GET') return http.Response('[]', 200);
+        return http.Response('', 201);
+      });
+      final auth = makeAuth(client);
+      await auth.init();
+      final sync = makeSync(client, auth);
+      addTearDown(sync.dispose);
+
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: false));
+      sync.start();
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: true));
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: false));
+
+      final result = await sync.upload();
+      expect(result.ok, isFalse);
+      expect(result.message, contains('выключена'));
+      expect(requests, isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 8500));
+      expect(requests, isEmpty);
+    }, timeout: const Timeout(Duration(seconds: 20)));
+
+    test('syncNow во время _busy выполняется после _end', () async {
+      FlutterSecureStorage.setMockInitialValues(loggedInValues());
+      final gate = Completer<void>();
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        if (requests.length == 1) await gate.future;
+        if (request.method == 'GET') return http.Response('[]', 200);
+        return http.Response('', 201);
+      });
+      final auth = makeAuth(client);
+      await auth.init();
+      final sync = makeSync(client, auth);
+      addTearDown(sync.dispose);
+
+      final first = sync.download();
+      await waitFor(() => sync.busy && requests.length == 1);
+      final queued = await sync.syncNow();
+      expect(queued.ok, isFalse);
+      expect(queued.message, contains('уже выполняется'));
+
+      gate.complete();
+      final firstResult = await first;
+      expect(firstResult.ok, isTrue);
+      await waitFor(() =>
+          !sync.busy &&
+          requests.where((r) => r.method == 'GET').length >= 2 &&
+          requests.any((r) => r.method == 'POST'));
+      expect(requests.map((r) => r.method).toList(), ['GET', 'GET', 'POST']);
+    }, timeout: const Timeout(Duration(seconds: 10)));
+
+    test('dispose во время запроса: _end не бросает и новые вызовы не идут',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(loggedInValues());
+      await DatabaseService.instance
+          .saveSettings(AppSettings(syncEnabled: true));
+      final gate = Completer<void>();
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        await gate.future;
+        return http.Response('', 201);
+      });
+      final auth = makeAuth(client);
+      await auth.init();
+      final sync = makeSync(client, auth);
+
+      final inFlight = sync.upload();
+      await waitFor(() => sync.busy && requests.length == 1);
+      sync.dispose();
+      gate.complete();
+      final result = await inFlight;
+      expect(result.ok, isTrue);
+
+      final afterUpload = await sync.upload();
+      expect(afterUpload.ok, isFalse);
+      final afterSync = await sync.syncNow();
+      expect(afterSync.ok, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(requests, hasLength(1));
+    }, timeout: const Timeout(Duration(seconds: 10)));
   });
 }

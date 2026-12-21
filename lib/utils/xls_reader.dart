@@ -19,9 +19,12 @@ Map<String, List<List<String>>> readXlsWorkbook(Uint8List bytes) {
   final stream = _CfbReader(bytes).readWorkbookStream();
 
   final records = _readRecords(stream, 0);
-  if (records.isEmpty) {
+  if (records.isEmpty ||
+      records.first.id != 0x0809 || // BOF
+      records.first.offset != 0) {
     throw SpreadsheetFormatException(
-      'Файл Excel повреждён или имеет неподдерживаемый формат.',
+      'Файл Excel повреждён или имеет неподдерживаемый формат: '
+      'поток книги не начинается с записи BOF.',
     );
   }
 
@@ -566,7 +569,7 @@ class _CfbReader {
         List<int>.generate(chars, (i) => _bd16(dirBytes, off + i * 2)),
       );
       final start = _u32(dirBytes, off + 0x74);
-      final size = _bd.getUint32(off + 0x78, Endian.little);
+      final size = _u32(dirBytes, off + 0x78);
       entries.add(_DirEntry(name, type, start, size));
     }
     if (entries.isEmpty) {

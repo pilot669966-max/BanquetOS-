@@ -104,6 +104,8 @@ class _SyncSectionState extends State<SyncSection> {
 
   bool _autoSync = false;
   bool _isSaving = false;
+  bool _isImporting = false;
+  bool _isKeyBusy = false;
 
   @override
   void initState() {
@@ -121,21 +123,38 @@ class _SyncSectionState extends State<SyncSection> {
       _snack('Войдите в аккаунт, чтобы включить синхронизацию');
       return;
     }
+    if (_isSaving) return;
     final db = DatabaseService.instance;
-    final settings = db.getSettings()..syncEnabled = value;
-    await db.saveSettings(settings);
-    if (!mounted) return;
-    setState(() => _autoSync = value);
-    if (value) {
-      if (_sync.isConfigured) {
-        final result = await _sync.syncNow(silent: true);
-        if (!mounted) return;
-        setState(() {});
-        _snack(result.message);
-      } else {
-        _snack(
-            'Для автосинхронизации задайте SUPABASE_URL и SUPABASE_ANON_KEY в .env');
+    var saved = false;
+    setState(() => _isSaving = true);
+    try {
+      final settings = db.getSettings()..syncEnabled = value;
+      await db.saveSettings(settings);
+      saved = true;
+      if (!mounted) return;
+      setState(() => _autoSync = db.getSettings().syncEnabled);
+      if (value) {
+        if (_sync.isConfigured) {
+          final result = await _sync.syncNow(silent: true);
+          if (!mounted) return;
+          setState(() {});
+          _snack(result.message);
+        } else {
+          _snack(
+              'Для автосинхронизации задайте SUPABASE_URL и SUPABASE_ANON_KEY в .env');
+        }
       }
+    } catch (_) {
+      if (!mounted) return;
+      if (!saved) {
+        // Переключатель показываем по фактически сохранённому значению.
+        setState(() => _autoSync = db.getSettings().syncEnabled);
+      }
+      _snack(saved
+          ? 'Не удалось выполнить синхронизацию'
+          : 'Не удалось изменить настройку синхронизации');
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -155,18 +174,26 @@ class _SyncSectionState extends State<SyncSection> {
   // ---------- Ключ Gemini ----------
 
   Future<void> _editGeminiKey() async {
+    if (_isKeyBusy) return;
     final result = await showDialog<({String action, String text})>(
       context: context,
       builder: (_) => const _GeminiKeyDialog(),
     );
-    if (result == null) return;
-    if (result.action == 'reset') {
-      await KeysService.instance.setGeminiKey(null);
-    } else if (result.action == 'save' && result.text.trim().isNotEmpty) {
-      await KeysService.instance.setGeminiKey(result.text);
+    if (result == null || !mounted) return;
+    setState(() => _isKeyBusy = true);
+    try {
+      if (result.action == 'reset') {
+        await KeysService.instance.setGeminiKey(null);
+      } else if (result.action == 'save' && result.text.trim().isNotEmpty) {
+        await KeysService.instance.setGeminiKey(result.text);
+      }
+      if (!mounted) return;
+      setState(() {});
+    } catch (_) {
+      _snack('Не удалось сохранить ключ Gemini');
+    } finally {
+      if (mounted) setState(() => _isKeyBusy = false);
     }
-    if (!mounted) return;
-    setState(() {});
   }
 
   // ---------- Резервные копии JSON ----------
@@ -190,49 +217,58 @@ class _SyncSectionState extends State<SyncSection> {
   }
 
   Future<void> _importJson() async {
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['json'],
-    );
-    if (file == null || !mounted) return;
-    final Uint8List bytes;
+    if (_isImporting) return;
+    setState(() => _isImporting = true);
     try {
-      bytes = await file.readAsBytes();
-    } catch (_) {
-      _snack('Не удалось прочитать файл «${file.name}»');
-      return;
-    }
-    if (!mounted) return;
-    final Map<String, dynamic> data;
-    try {
-      data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    } catch (_) {
-      _snack('Файл поврежден: не удалось разобрать JSON');
-      return;
-    }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Импорт резервной копии?'),
-        content: const Text(
-          'Записи из файла будут объединены с локальной базой: '
-          'применятся более новые версии продуктов, рецептов и заказов.',
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (file == null || !mounted) return;
+      final Uint8List bytes;
+      try {
+        bytes = await file.readAsBytes();
+      } catch (_) {
+        _snack('Не удалось прочитать файл «${file.name}»');
+        return;
+      }
+      if (!mounted) return;
+      final Map<String, dynamic> data;
+      try {
+        data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      } catch (_) {
+        _snack('Файл поврежден: не удалось разобрать JSON');
+        return;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Импорт резервной копии?'),
+          content: const Text(
+            'Записи из файла будут объединены с локальной базой: '
+            'применятся более новые версии продуктов, рецептов и заказов.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Отмена'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Импортировать'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Отмена'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Импортировать'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    final applied = await DatabaseService.instance.mergeAll(data);
-    _snack('Импорт завершен, применено записей: $applied');
+      );
+      if (confirmed != true || !mounted) return;
+      final applied = await DatabaseService.instance.mergeAll(data);
+      if (!mounted) return;
+      _snack('Импорт завершен, применено записей: $applied');
+    } catch (_) {
+      _snack('Не удалось импортировать резервную копию');
+    } finally {
+      if (mounted) setState(() => _isImporting = false);
+    }
   }
 
   void _showSql() {
@@ -302,7 +338,7 @@ class _SyncSectionState extends State<SyncSection> {
                     style: small.copyWith(fontSize: 12),
                   ),
                   value: auth.isLoggedIn && _autoSync,
-                  onChanged: _toggleAutoSync,
+                  onChanged: _isSaving ? null : _toggleAutoSync,
                 ),
               ),
               Row(
@@ -391,7 +427,7 @@ class _SyncSectionState extends State<SyncSection> {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                     ),
-                    onPressed: _editGeminiKey,
+                    onPressed: _isKeyBusy ? null : _editGeminiKey,
                     child: const Text('Изменить', style: TextStyle(fontSize: 12)),
                   ),
                 ],
@@ -409,7 +445,7 @@ class _SyncSectionState extends State<SyncSection> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: TextButton.icon(
-                      onPressed: _importJson,
+                      onPressed: _isImporting ? null : _importJson,
                       icon: const Icon(LucideIcons.upload, size: 15),
                       label: const Text('Импорт JSON', style: TextStyle(fontSize: 13)),
                     ),

@@ -74,6 +74,31 @@ class _FakeAuthService extends AuthService {
   }
 }
 
+/// Простейший экран со своим состоянием: проверяет, что AuthGate не
+/// пересоздаёт основной экран при смене статуса доступа и баннеров.
+class _StateProbe extends StatefulWidget {
+  const _StateProbe();
+
+  @override
+  State<_StateProbe> createState() => _StateProbeState();
+}
+
+class _StateProbeState extends State<_StateProbe> {
+  int counter = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: TextButton(
+          onPressed: () => setState(() => counter++),
+          child: Text('probe $counter'),
+        ),
+      ),
+    );
+  }
+}
+
 void expectNoLegacyTexts() {
   expect(
     find.textContaining(RegExp('активир', caseSensitive: false)),
@@ -257,6 +282,59 @@ void main() {
 
     expect(find.byType(MainScreen), findsOneWidget);
     expect(find.byType(AuthScreen), findsNothing);
+  });
+
+  testWidgets(
+      'состояние MainScreen сохраняется при переходах '
+      'trialActive ↔ authenticated ↔ clockTampered', (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialActive, trialDaysLeft: 5),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: AuthGate(service: service, child: const _StateProbe()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('probe 0'));
+    await tester.pump();
+    expect(find.text('probe 1'), findsOneWidget);
+
+    service.statusNotifier.value = const AuthStatus(
+      state: AuthAccessState.authenticated,
+      userEmail: 'chef@example.com',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('probe 1'), findsOneWidget);
+    expect(find.byType(TrialBanner), findsNothing);
+
+    service.statusNotifier.value = const AuthStatus(
+      state: AuthAccessState.authenticated,
+      userEmail: 'chef@example.com',
+      clockTampered: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('probe 1'), findsOneWidget);
+    expect(find.byType(ClockTamperedBanner), findsOneWidget);
+
+    service.statusNotifier.value = const AuthStatus(
+      state: AuthAccessState.trialActive,
+      trialDaysLeft: 4,
+      clockTampered: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('probe 1'), findsOneWidget);
+    expect(find.byType(TrialBanner), findsOneWidget);
+    expect(find.byType(ClockTamperedBanner), findsOneWidget);
+
+    service.statusNotifier.value = const AuthStatus(
+      state: AuthAccessState.trialExpired,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.text('probe 1'), findsNothing);
   });
 
   testWidgets('clockTampered: показывает предупреждение без кнопок активации',

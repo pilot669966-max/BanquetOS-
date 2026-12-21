@@ -200,16 +200,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _onSavePressed() async {
     if (_saving) return;
     setState(() => _saving = true);
-    await _saveSettings();
-    if (mounted) setState(() => _saving = false);
+    try {
+      await _saveSettings();
+    } catch (_) {
+      _showSnack('Не удалось сохранить настройки');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _onAutoRecalcChanged(bool value) async {
-    setState(() => _autoRecalc = value);
-    final saved = await _saveSettings(showSnack: false);
-    if (!saved && mounted) {
-      setState(() => _autoRecalc = !value);
+    if (_saving) return;
+    final previous = _autoRecalc;
+    setState(() {
+      _saving = true;
+      _autoRecalc = value;
+    });
+    var invalid = false;
+    var failed = false;
+    try {
+      final saved = await _saveSettings(showSnack: false);
+      if (!saved) invalid = true;
+    } catch (_) {
+      failed = true;
     }
+    if (invalid || failed) {
+      final db = DatabaseService.instance;
+      // Если новое значение успело записаться до ошибки пересчёта —
+      // возвращаем прежнее, иначе переключатель синхронизируем с Hive.
+      try {
+        final current = db.getSettings();
+        if (current.autoRecalcPrices != previous) {
+          current.autoRecalcPrices = previous;
+          await db.saveSettings(current, touch: false);
+        }
+      } catch (_) {
+        failed = true;
+      }
+      if (!mounted) return;
+      var actual = previous;
+      try {
+        actual = db.getSettings().autoRecalcPrices;
+      } catch (_) {}
+      setState(() {
+        _autoRecalc = actual;
+        _saving = false;
+      });
+      _showSnack(invalid
+          ? 'Проверьте корректность наценок'
+          : 'Не удалось сохранить настройки');
+      return;
+    }
+    if (mounted) setState(() => _saving = false);
   }
 
   void _showSnack(String message) {
@@ -362,7 +404,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       contentPadding: EdgeInsets.zero,
                       dense: true,
                       value: _autoRecalc,
-                      onChanged: _onAutoRecalcChanged,
+                      onChanged: _saving ? null : _onAutoRecalcChanged,
                       title: Text(
                         'Автоматически пересчитывать продажные цены',
                         style: theme.textTheme.bodyMedium!.copyWith(

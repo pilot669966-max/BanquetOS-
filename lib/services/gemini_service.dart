@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../data/database_service.dart';
@@ -165,7 +165,7 @@ class GeminiService {
   Future<List<ScannedItem>> scanReceipt(File image) async {
     final text = await _ask(
       parts: [
-        _imagePart(image),
+        await _imagePart(image),
         _textPart(_itemsPrompt(
           'Распознай бумажный чек или накладную на фото. '
           'Извлеки все товарные позиции с количеством и ценами.',
@@ -331,7 +331,7 @@ class GeminiService {
   Future<KbjuResult> scanLabel(File image) async {
     final text = await _ask(
       parts: [
-        _imagePart(image),
+        await _imagePart(image),
         _textPart(
           'Определи пищевую ценность продукта на 100 г по фото этикетки/упаковки. '
           'Если значения указаны на порцию или на 100 мл — пересчитай на 100 г. '
@@ -365,7 +365,7 @@ class GeminiService {
   Future<ScannedRecipe> scanRecipe(File image) async {
     final text = await _ask(
       parts: [
-        _imagePart(image),
+        await _imagePart(image),
         _textPart(
           'Распознай рецепт блюда (фото страницы, скриншот или рукописный текст). '
           'Верни СТРОГО JSON без пояснений:\n'
@@ -493,14 +493,23 @@ class GeminiService {
 
   Map<String, dynamic> _textPart(String text) => {'text': text};
 
-  Map<String, dynamic> _imagePart(File image) {
-    final bytes = image.readAsBytesSync();
-    if (bytes.length > _maxInlineBytes) {
-      throw GeminiException('Фото слишком большое (более 15 МБ).');
+  Future<Map<String, dynamic>> _imagePart(File image) async {
+    final path = image.path;
+    try {
+      final length = await image.length();
+      if (length > _maxInlineBytes) {
+        throw GeminiException('Фото слишком большое (более 15 МБ).');
+      }
+      // Чтение и base64-кодирование до 15 МБ — вне UI-изолята.
+      final data = await compute(_encodeImageFile, path);
+      return {
+        'inline_data': {'mime_type': _imageMime(path), 'data': data},
+      };
+    } on GeminiException {
+      rethrow;
+    } catch (_) {
+      throw GeminiException('Не удалось прочитать изображение.');
     }
-    return {
-      'inline_data': {'mime_type': _imageMime(image.path), 'data': base64Encode(bytes)},
-    };
   }
 
   static String _imageMime(String path) {
@@ -791,4 +800,10 @@ class GeminiService {
     }
     return items;
   }
+}
+
+/// Читает файл изображения и кодирует в base64 в фоновом изоляте.
+String _encodeImageFile(String path) {
+  final bytes = File(path).readAsBytesSync();
+  return base64Encode(bytes);
 }

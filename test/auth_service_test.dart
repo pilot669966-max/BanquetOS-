@@ -1165,5 +1165,95 @@ void main() {
         fixedNow.toIso8601String(),
       );
     });
+
+    test('refresh 400/401 → сессия очищена, статус не authenticated',
+        () async {
+      for (final status in [400, 401]) {
+        final expires = fixedNow.subtract(const Duration(minutes: 1));
+        FlutterSecureStorage.setMockInitialValues(
+          storedSession(expiresAt: expires.toIso8601String()),
+        );
+        final client = MockClient((request) async => http.Response(
+              jsonEncode({'error': 'invalid_grant'}),
+              status,
+            ));
+        final service = makeService(client: client);
+        await service.init();
+        var notifications = 0;
+        service.statusNotifier.addListener(() => notifications++);
+
+        expect(await service.ensureFreshAccessToken(), isFalse);
+        expect(notifications, 1, reason: 'status $status');
+        expect(service.isLoggedIn, isFalse);
+        expect(service.accessToken, isNull);
+        expect(service.userId, isNull);
+        expect(service.userEmail, isNull);
+        expect(service.statusNotifier.value.state,
+            isNot(AuthAccessState.authenticated));
+        expect(service.statusNotifier.value.isOffline, isFalse);
+        for (final key in [
+          AuthService.kSessionTokenKey,
+          AuthService.kUserEmailKey,
+          AuthService.kRefreshTokenKey,
+          AuthService.kUserIdKey,
+          AuthService.kTokenExpiresAtKey,
+        ]) {
+          expect(await storage.read(key: key), isNull, reason: '$status $key');
+        }
+      }
+    });
+
+    test('refresh с невалидным/пустым телом → сессия очищена', () async {
+      for (final body in ['not-a-json', '{}']) {
+        final expires = fixedNow.subtract(const Duration(minutes: 1));
+        FlutterSecureStorage.setMockInitialValues(
+          storedSession(expiresAt: expires.toIso8601String()),
+        );
+        final client = MockClient((request) async => http.Response(body, 200));
+        final service = makeService(client: client);
+        await service.init();
+
+        expect(await service.ensureFreshAccessToken(), isFalse,
+            reason: body);
+        expect(service.isLoggedIn, isFalse, reason: body);
+        expect(service.accessToken, isNull, reason: body);
+        expect(service.userId, isNull, reason: body);
+        expect(service.statusNotifier.value.state,
+            isNot(AuthAccessState.authenticated), reason: body);
+        expect(service.statusNotifier.value.isOffline, isFalse, reason: body);
+        expect(await storage.read(key: AuthService.kSessionTokenKey), isNull,
+            reason: body);
+        expect(await storage.read(key: AuthService.kRefreshTokenKey), isNull,
+            reason: body);
+      }
+    });
+
+    test('refresh 503 и таймаут → offline, сессия сохранена', () async {
+      final expires = fixedNow.subtract(const Duration(minutes: 1));
+      FlutterSecureStorage.setMockInitialValues(
+        storedSession(expiresAt: expires.toIso8601String()),
+      );
+      var serverError = true;
+      final client = MockClient((request) async {
+        if (serverError) {
+          return http.Response(jsonEncode({'error': 'unavailable'}), 503);
+        }
+        throw http.ClientException('Нет сети');
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.ensureFreshAccessToken(), isFalse);
+      expect(service.statusNotifier.value.isOffline, isTrue);
+      expect(service.isLoggedIn, isTrue);
+      expect(service.accessToken, 'old-token');
+      expect(await storage.read(key: AuthService.kSessionTokenKey), 'old-token');
+
+      serverError = false;
+      expect(await service.ensureFreshAccessToken(force: true), isFalse);
+      expect(service.statusNotifier.value.isOffline, isTrue);
+      expect(service.isLoggedIn, isTrue);
+      expect(await storage.read(key: AuthService.kRefreshTokenKey), 'refresh-old');
+    });
   });
 }

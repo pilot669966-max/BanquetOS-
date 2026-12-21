@@ -50,51 +50,88 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     if (image == null || !mounted) return;
     setState(() => _loading = true);
     String? error;
+    String? notice;
     try {
       final scanned = await GeminiService.instance.scanRecipe(image);
       if (!mounted) return;
       _fillFrom(scanned);
-      setState(() => _loading = false);
-      await _applyNormalization(scanned);
+      notice = await _applyNormalization(scanned);
     } on GeminiException catch (e) {
       error = e.message;
     } catch (_) {
       error = 'Не удалось распознать рецепт. Попробуйте другое фото.';
     } finally {
-      if (mounted && _loading) setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
-    if (error != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    if (!mounted) return;
+    final message = error ?? notice;
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
   /// Нормализация распознанных ингредиентов через воркер и маппинг на базу.
-  /// При сбое сети/воркера молча остаются сырые названия (fallback).
-  Future<void> _applyNormalization(ScannedRecipe scanned) async {
-    if (scanned.ingredients.isEmpty) return;
+  /// При сбое сети/воркера остаются сырые названия (fallback) и возвращается
+  /// предупреждение для показа пользователю.
+  Future<String?> _applyNormalization(ScannedRecipe scanned) async {
+    if (scanned.ingredients.isEmpty) return null;
+    // Фиксируем пары «вход -> draft» до await, а не индексы текущего списка.
+    final paired = <(_IngredientDraft, NormalizationInput)>[];
+    final count = scanned.ingredients.length < _ingredients.length
+        ? scanned.ingredients.length
+        : _ingredients.length;
+    for (var i = 0; i < count; i++) {
+      final ing = scanned.ingredients[i];
+      paired.add((
+        _ingredients[i],
+        NormalizationInput(
+          rawName: ing.name,
+          amount: ing.nettoGrams,
+          unit: 'г',
+        ),
+      ));
+    }
+    if (paired.isEmpty) return null;
     try {
-      final inputs = scanned.ingredients
-          .map((i) => NormalizationInput(rawName: i.name, amount: i.nettoGrams, unit: 'г'))
-          .toList();
-      final result = await GeminiService.instance
-          .normalizeIngredients(inputs, steps: scanned.description);
-      if (!mounted) return;
+      final result = await GeminiService.instance.normalizeIngredients(
+        [for (final entry in paired) entry.$2],
+        steps: scanned.description,
+      );
+      if (!mounted) return null;
       final mapper = IngredientMapper.instance;
-      for (var i = 0; i < result.ingredients.length && i < _ingredients.length; i++) {
+      final updates =
+          <(_IngredientDraft, NormalizedIngredient, IngredientMapping)>[];
+      final limit = result.ingredients.length < paired.length
+          ? result.ingredients.length
+          : paired.length;
+      for (var i = 0; i < limit; i++) {
+        final draft = paired[i].$1;
+        if (!_isDraftActive(draft)) continue;
         final norm = result.ingredients[i];
         final mapping = await mapper.map(norm);
-        if (!mounted) return;
-        final draft = _ingredients[i];
+        if (!mounted) return null;
+        updates.add((draft, norm, mapping));
+      }
+      var changed = false;
+      for (final (draft, norm, mapping) in updates) {
+        if (!_isDraftActive(draft)) continue;
         draft.rawName = norm.rawName;
         draft.mappedProduct = mapping.product;
         draft.needsClarification = mapping.needsClarification;
         draft.candidates = norm.candidates;
+        changed = true;
       }
-      if (mounted) setState(() {});
-    } catch (_) {
+      if (changed && mounted) setState(() {});
+      return null;
+    } catch (e) {
+      debugPrint('Recipe normalization failed: $e');
       // Нормализация недоступна — оставляем сырые названия.
+      return 'Не удалось уточнить ингредиенты — используются исходные названия';
     }
   }
+
+  bool _isDraftActive(_IngredientDraft draft) =>
+      mounted && !draft.manuallyEdited && _ingredients.contains(draft);
 
   void _fillFrom(ScannedRecipe scanned) {
     _nameCtrl.text = scanned.name;
@@ -174,18 +211,27 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       return;
     }
     setState(() => _saving = true);
+    final db = DatabaseService.instance;
+    final newProducts = <Product>[];
+    final pendingByName = <String, Product>{};
+    var created = 0;
+    var recipeSaved = false;
+    var recipeId = '';
     try {
-      final db = DatabaseService.instance;
       final ingredients = <RecipeIngredient>[];
-      var created = 0;
       for (final draft in valid) {
         final ingredientName = draft.nameCtrl.text.trim();
         var product = _resolvedProduct(draft);
         if (product == null) {
-          // Правило SPEC: новый продукт создается со статусом «Не указана цена».
-          product = Product(id: newId(), name: ingredientName, price: 0);
-          await db.saveProduct(product);
-          created++;
+          final key = DatabaseService.normalizeName(ingredientName);
+          product = pendingByName[key];
+          if (product == null) {
+            // Правило SPEC: новый продукт создается со статусом «Не указана цена».
+            product = Product(id: newId(), name: ingredientName, price: 0);
+            pendingByName[key] = product;
+            newProducts.add(product);
+            created++;
+          }
         }
         ingredients.add(RecipeIngredient(
           productId: product.id,
@@ -204,8 +250,9 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       final yieldGrams = parseDecimal(_yieldCtrl.text) ??
           ingredients.fold<double>(0, (sum, i) => sum + i.nettoGrams);
 
+      recipeId = newId();
       await db.saveRecipe(Recipe(
-        id: newId(),
+        id: recipeId,
         name: name,
         category: _category,
         ingredients: ingredients,
@@ -213,12 +260,25 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
         salePrice: salePrice,
         description: _descriptionCtrl.text.trim(),
       ));
+      recipeSaved = true;
+      // Новые продукты сохраняем пакетно после рецепта; при сбое откатываем оба.
+      await db.saveProducts(newProducts);
       if (!mounted) return;
       FocusManager.instance.primaryFocus?.unfocus();
       Navigator.of(context).pop(created > 0
           ? 'Рецепт добавлен · создано продуктов: $created (без цены)'
           : 'Рецепт добавлен');
     } catch (_) {
+      if (recipeSaved) {
+        try {
+          await db.deleteRecipe(recipeId);
+        } catch (_) {}
+      }
+      for (final product in newProducts) {
+        try {
+          await db.deleteProduct(product.id);
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -434,6 +494,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       draft.mappedProduct = product;
       draft.needsClarification = false;
       draft.nameCtrl.text = product.name;
+      draft.manuallyEdited = true;
     });
   }
 
@@ -472,7 +533,10 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
                     contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                     constraints: BoxConstraints(minHeight: 36),
                   ),
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) {
+                    draft.manuallyEdited = true;
+                    setState(() {});
+                  },
                 ),
                 const SizedBox(height: 2),
                 InkWell(
@@ -517,7 +581,10 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
                 contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 constraints: BoxConstraints(minHeight: 36),
               ),
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) {
+                draft.manuallyEdited = true;
+                setState(() {});
+              },
             ),
           ),
           IconButton(
@@ -549,6 +616,9 @@ class _IngredientDraft {
 
   /// Канонические варианты для быстрого уточнения.
   List<String> candidates = const [];
+
+  /// Пользователь вручную изменил ингредиент — нормализацию не применяем.
+  bool manuallyEdited = false;
 
   void dispose() {
     nameCtrl.dispose();
