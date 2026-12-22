@@ -4,10 +4,29 @@
 
 ## Что проверяется
 
-- Все запросы кроме `OPTIONS` обязаны иметь `Authorization: Bearer <Supabase JWT>`.
+- Все запросы кроме `OPTIONS` и `/auth/*` обязаны иметь `Authorization: Bearer <Supabase JWT>`.
   - Нет заголовка/пустой токен → `401 {"error":"Missing authorization token"}`.
   - Токен не прошёл `GET ${SUPABASE_URL}/auth/v1/user` → `401 {"error":"Invalid or expired token"}`.
 - Rate-limit по `user.id`: по умолчанию 30 запросов/минуту (`RATE_LIMIT_PER_MINUTE`) для Gemini-маршрутов и отдельный bucket для `/v1/sync` — по умолчанию 60 запросов/минуту (`SYNC_RATE_LIMIT_PER_MINUTE`). При превышении → `429 {"error":"Too many requests"}` с `Retry-After: 60`.
+- Для `/auth/*` — отдельный rate-limit по IP (`CF-Connecting-IP`), по умолчанию 30 запросов/минуту (`AUTH_RATE_LIMIT_PER_MINUTE`).
+
+## Worker-auth: `/auth/*`
+
+Маршруты входа/обновления сессии для клиента (`lib/services/auth_service.dart`). Не требуют JWT (кроме `/auth/logout`), принимают только `POST` с JSON-телом.
+
+| Маршрут | Тело | Ответ |
+| --- | --- | --- |
+| `POST /auth/login` | `{email, password, deviceId, deviceName?}` | `{access_token, refresh_token, expires_in, expires_at, token_type, device_id, user:{id,email}}` |
+| `POST /auth/refresh` | `{refresh_token, deviceId}` | то же, что `login` |
+| `POST /auth/replace-device` | `{email, password, deviceId, deviceName?}` | то же, что `login`; заменяет все прежние устройства пользователя на новое |
+| `POST /auth/logout` | пустое тело, `Authorization: Bearer <access_token>` | `200 {"ok":true}` (best-effort отзыв в Supabase) |
+
+- Учётные данные проверяются через Supabase Auth (`/auth/v1/token`).
+- Привязки устройств хранятся в `public.user_devices` (SQL: `docs/supabase_auth_devices.sql`), доступ только через `SUPABASE_SERVICE_ROLE_KEY`.
+- Лимит устройств на пользователя: `MAX_DEVICES_PER_USER` (по умолчанию `1`; `off` или `0` отключает проверку). Превышение → `403 {"error":"Device limit exceeded","code":"DEVICE_LIMIT_EXCEEDED"}`; выданная Supabase-сессия при этом отзывается (best-effort).
+- `refresh` для устройства, которого нет в `public.user_devices` (заменено/удалено), → `403 DEVICE_LIMIT_EXCEEDED`.
+- Если таблица `public.user_devices` не создана → `502 {"error":"...","code":"DEVICE_STORE_MISSING"}`.
+- Ошибки: `400` — невалидный JSON/нет обязательных полей; `401 INVALID_CREDENTIALS` / `INVALID_REFRESH_TOKEN`; `429` — rate-limit; `502 WORKER_MISCONFIGURED` — не заданы ключи Supabase или service role отклонён; `504` — таймаут Supabase.
 
 ## Эндпоинт `/v1/sync`
 
@@ -53,13 +72,15 @@ Worker вызывает RPC `POST /rest/v1/rpc/chef_sync_merge` с `{ p_user_id,
 | Переменная | Обязательна | Назначение |
 | --- | --- | --- |
 | `SUPABASE_URL` | да | URL проекта Supabase, например `https://xxxx.supabase.co` |
-| `SUPABASE_ANON_KEY` | да | anon-ключ Supabase для запроса `/auth/v1/user` |
-| `SUPABASE_SERVICE_ROLE_KEY` | да (для `/v1/sync`) | service-role ключ Supabase для RPC `chef_sync_merge` и чтения `chef_sync_data`; без него `/v1/sync` отвечает `502` |
+| `SUPABASE_ANON_KEY` | да | anon-ключ Supabase для `/auth/v1/user` и `/auth/*` (token grant) |
+| `SUPABASE_SERVICE_ROLE_KEY` | да (для `/v1/sync` и `/auth/*`) | service-role ключ Supabase для RPC `chef_sync_merge`, чтения `chef_sync_data` и таблицы `public.user_devices`; без него `/v1/sync` и `/auth/*` отвечают `502` |
 | `GEMINI_API_KEY` | да (только для нормализации) | ключ Gemini API для `/v1beta/normalize-ingredients`; для `/v1beta/models...` и `/v1/sync` не требуется (клиент может передать `x-goog-api-key`) |
 | `GEMINI_MODEL` | нет | модель нормализации (по умолчанию `gemini-2.5-flash`) |
 | `RATE_LIMIT_PER_MINUTE` | нет | лимит Gemini-маршрутов на пользователя в минуту (по умолчанию `30`) |
 | `SYNC_RATE_LIMIT_PER_MINUTE` | нет | отдельный лимит `/v1/sync` на пользователя в минуту (по умолчанию `60`), не зависит от `RATE_LIMIT_PER_MINUTE` |
 | `SYNC_MAX_BODY_BYTES` | нет | лимит размера тела `POST /v1/sync` в байтах (по умолчанию `2097152` = 2 МБ) |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | нет | лимит `/auth/*` на IP в минуту (по умолчанию `30`) |
+| `MAX_DEVICES_PER_USER` | нет | лимит устройств на пользователя (по умолчанию `1`; `off` или `0` отключает проверку) |
 | `MAX_BODY_BYTES` | нет | лимит размера тела прочих запросов в байтах (по умолчанию `262144` = 256 КБ) |
 | `UPSTREAM_TIMEOUT_MS` | нет | таймаут запросов к upstream в мс (по умолчанию `25000`) |
 | `ALLOWED_ORIGINS` | нет | список разрешённых origin через запятую (по умолчанию `https://pilot669966-max.github.io`) |
@@ -77,9 +98,11 @@ wrangler secret put GEMINI_API_KEY
 wrangler deploy
 ```
 
-`SUPABASE_URL`, `SUPABASE_ANON_KEY` и `SUPABASE_SERVICE_ROLE_KEY` обязательны для работы `/v1/sync`. `GEMINI_API_KEY` нужен только для нормализации ингредиентов (`/v1beta/normalize-ingredients`).
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` и `SUPABASE_SERVICE_ROLE_KEY` обязательны для работы `/v1/sync` и `/auth/*`. `GEMINI_API_KEY` нужен только для нормализации ингредиентов (`/v1beta/normalize-ingredients`).
 
 Для `/v1/sync` в Supabase должны быть развёрнуты таблица `chef_sync_data` и RPC `public.chef_sync_merge`; иначе Worker вернёт `502` с `code: "SYNC_RPC_MISSING"`.
+
+Для `/auth/*` в Supabase должна быть создана таблица `public.user_devices` (выполнить `docs/supabase_auth_devices.sql` в SQL Editor); иначе Worker вернёт `502` с `code: "DEVICE_STORE_MISSING"`.
 
 Клиентские запросы (`lib/services/gemini_service.dart`) должны передавать
 `Authorization: Bearer <accessToken>` для `/v1beta/models...` и

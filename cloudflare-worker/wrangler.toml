@@ -4,8 +4,8 @@ compatibility_date = "2026-01-01"
 
 # Обязательные переменные окружения Worker:
 #   SUPABASE_URL       — например https://<project-ref>.supabase.co
-#   SUPABASE_ANON_KEY  — anon-ключ Supabase (для /auth/v1/user)
-#   SUPABASE_SERVICE_ROLE_KEY — service-role ключ Supabase (для /v1/sync, RPC chef_sync_merge)
+#   SUPABASE_ANON_KEY  — anon-ключ Supabase (для /auth/v1/user и /auth/* token grant)
+#   SUPABASE_SERVICE_ROLE_KEY — service-role ключ Supabase (для /v1/sync, RPC chef_sync_merge, таблицы public.user_devices)
 #   GEMINI_API_KEY     — ключ Gemini API (для /v1beta/normalize-ingredients)
 #
 # Секреты задаются командами:
@@ -20,6 +20,8 @@ compatibility_date = "2026-01-01"
 #   SYNC_MAX_BODY_BYTES     — лимит размера тела POST /v1/sync в байтах (по умолчанию 2097152 = 2 МБ)
 #   SYNC_RATE_LIMIT_PER_MINUTE — отдельный лимит /v1/sync на user.id в минуту (по умолчанию 60),
 #                             не зависит от общего RATE_LIMIT_PER_MINUTE (Gemini)
+#   AUTH_RATE_LIMIT_PER_MINUTE — лимит /auth/* на IP в минуту (по умолчанию 30)
+#   MAX_DEVICES_PER_USER    — лимит устройств на пользователя (по умолчанию 1; off/0 отключает проверку)
 #   MAX_BODY_BYTES          — лимит размера тела прочих запросов в байтах (по умолчанию 262144 = 256 КБ)
 #   UPSTREAM_TIMEOUT_MS     — таймаут запросов к upstream в мс (по умолчанию 25000)
 #   ALLOWED_ORIGINS         — разрешённые origin через запятую (по умолчанию https://pilot669966-max.github.io)

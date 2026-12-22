@@ -28,3 +28,9 @@ symbols/
 .vscode/
 .DS_Store
 Thumbs.db
+*.iml
+
+# Локальные инструменты и артефакты разработки
+opencode.jsonc
+scrcpy.zip
+scrcpy_dir/

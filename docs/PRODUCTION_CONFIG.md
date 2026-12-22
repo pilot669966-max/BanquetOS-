@@ -1,0 +1,200 @@
+# Production-конфигурация BanquetOS
+
+Чек-лист и контракт production-конфигурации: Supabase, Cloudflare Worker,
+дисциплина `.env` и проверка перед релизом. Детальные инструкции — в
+[`SUPABASE_AUTH_SETUP.md`](SUPABASE_AUTH_SETUP.md),
+[`SUPABASE_SYNC_SETUP.md`](SUPABASE_SYNC_SETUP.md) и
+[`../cloudflare-worker/README.md`](../cloudflare-worker/README.md).
+
+Публичные адреса:
+- Cloudflare Worker: `https://banquetos.pilot669966.workers.dev`
+- GitHub Pages (страницы Auth): `https://pilot669966-max.github.io/BanquetOS-/`
+
+## 1. Контракт `.env` и приоритет источников
+
+В `.env` и в `--dart-define` допускаются **только публичные** значения:
+
+| Переменная | Обязательна | Назначение |
+|---|---|---|
+| `SUPABASE_URL` | да | URL проекта Supabase (`https://<project-ref>.supabase.co`) |
+| `SUPABASE_ANON_KEY` | да | публичный `anon`-ключ Supabase (`Project Settings → API`) |
+| `WORKER_URL` | нет | базовый URL Cloudflare Worker (по умолчанию `https://banquetos.pilot669966.workers.dev`) |
+| `SYNC_WORKER_URL` | нет | legacy-алиас `WORKER_URL`; используется, только если `WORKER_URL` не задан |
+
+**Запрещено** хранить в `.env`, `--dart-define`, `assets` и мобильном
+приложении: `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, пароли/токены
+Supabase, любые другие серверные секреты. Они задаются только как
+Cloudflare Worker Secret (`wrangler secret put ...`).
+
+`SUPABASE_ANON_KEY` не является секретом: это публичный идентификатор проекта,
+который передаётся в заголовке `apikey`. Доступ к данным защищают RLS-политики
+Supabase (`authenticated` + `auth.uid() = user_id`) и проверка JWT в Worker.
+
+### Приоритет источников в `KeysService`
+
+`lib/services/keys_service.dart` (пустые значения и пробелы игнорируются,
+URL нормализуется: добавляется `https://`, убираются завершающие `/`):
+
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`:
+  `flutter_secure_storage` → `--dart-define` → `.env`.
+- `WORKER_URL`:
+  `flutter_secure_storage` (`sync_worker_url`) → `--dart-define WORKER_URL` →
+  `.env WORKER_URL` → `--dart-define SYNC_WORKER_URL` →
+  `.env SYNC_WORKER_URL` → значение по умолчанию
+  `https://banquetos.pilot669966.workers.dev`.
+
+`--dart-define` имеет приоритет над `.env`, поэтому `.env` не переопределяет
+значения, переданные при сборке.
+
+### Решение по `.env` в assets (осознанно)
+
+`.env` **осознанно включён** в `flutter.assets` (`pubspec.yaml`), чтобы
+собранный APK мог использовать runtime-конфигурацию (`main.dart` загружает
+`dotenv.load(fileName: '.env')`). Это допустимо только при жёстком соблюдении
+контракта:
+
+- в `.env` находятся исключительно публичные значения из таблицы выше;
+- `.env` извлекается из APK, поэтому не считается хранилищем секретов;
+- безопасность обеспечивается RLS в Supabase и проверкой JWT/секретами на
+  стороне Cloudflare Worker.
+
+Если требуется полностью отказаться от `.env` в APK, это отдельное решение:
+нужно убрать `.env` из `flutter.assets` и передавать `SUPABASE_URL`,
+`SUPABASE_ANON_KEY`, `WORKER_URL` только через `--dart-define` (плюс
+предусмотреть сборку без файла `.env`). Без такого согласования действует
+текущий контракт.
+
+### Дисциплина репозитория
+
+- `.gitignore` игнорирует `.env` и `.env.*`, исключения — `.env.example` и
+  `.env.sample`.
+- `.env` — локальный файл, в git не добавляется и не коммитится.
+- В репозитории (tracked-файлах) нет реальных ключей/секретов.
+- Проверка:
+  - `git check-ignore -v .env` — должен показать правило из `.gitignore`;
+  - `git ls-files -- .env` — пусто;
+  - `git ls-files -- '*.env*'` — только `.env.example` (и `.env.sample`, если есть);
+  - `git grep -n -I -E "AIza[0-9A-Za-z_-]{20,}|eyJhbGciOi"` — совпадений быть не должно.
+
+## 2. Supabase (production checklist)
+
+> Проверка production-состояния Supabase невозможна без доступа к проекту (SQL/консоль). Ниже отмечено только то, что подтверждается репозиторием; остальные пункты нужно пройти в Supabase Dashboard/SQL Editor.
+
+- [ ] Проект Supabase создан; из **Project Settings → API** взяты `Project URL`
+      и ключ **anon (public)**. — локальный `.env` содержит непустые `SUPABASE_URL` (HTTPS) и `SUPABASE_ANON_KEY` (не плейсхолдер); принадлежность production-проекту подтвердить в Dashboard.
+- [ ] **Authentication → Providers → Email**: включён провайдер Email с
+      методом Password и **Confirm email = ON**. — требуется проверка в Dashboard.
+- [ ] **Authentication → URL Configuration**:
+      - Site URL: `https://pilot669966-max.github.io/BanquetOS-/confirm.html`;
+      - Redirect URLs:
+        `https://pilot669966-max.github.io/BanquetOS-/confirm.html`,
+        `https://pilot669966-max.github.io/BanquetOS-/reset-password.html`
+        (допустимо добавить `https://pilot669966-max.github.io/BanquetOS-/`).
+      — требуется проверка в Dashboard.
+- [ ] Публичные юридические страницы GitHub Pages
+      `https://pilot669966-max.github.io/BanquetOS-/privacy-policy.html` и
+      `https://pilot669966-max.github.io/BanquetOS-/terms.html` (появятся в
+      ветви L1) открываются и при необходимости добавлены в **Redirect URLs**:
+      добавить после публикации L1. — ветвь L1 ещё не выполнена.
+- [ ] **Authentication → Email Templates**: русские тексты Confirm signup и
+      Reset password со ссылкой `{{ .ConfirmationURL }}`; срок жизни ссылки
+      подтверждения 24 часа, ссылки сброса — не короче 1 часа; минимальная
+      длина пароля не больше 6 символов. — требуется проверка в Dashboard.
+- [x] `docs/reset-password.html` (блок `<script>`) содержит публичные
+      `SUPABASE_URL` и `SUPABASE_ANON_KEY` того же проекта (совпадают с локальным `.env`); `service_role` там не используется.
+      - Замечание: `docs/confirm.html` не содержит `SUPABASE_URL`/`SUPABASE_ANON_KEY` (проверить, что это ожидаемо для его логики).
+- [ ] **RLS на таблице `public.chef_sync_data`**: RLS включён
+      (`relrowsecurity = true`), активна политика `owner full access` для роли
+      `authenticated` с `using (auth.uid() = user_id)` и
+      `with check (auth.uid() = user_id)`, политик для `anon`/`public` нет,
+      `grant select, insert, update, delete ... to authenticated` выполнен,
+      уникальный индекс на `user_id` создан. — требуется проверка SQL в production.
+- [ ] **RPC `public.chef_sync_merge`**: применён `docs/supabase_sync_merge.sql`
+      (функция `SECURITY DEFINER`), `execute` отозван у
+      `public, anon, authenticated` и выдан только `service_role`. — требуется проверка SQL в production.
+- [ ] Проверочные SQL-запросы из `docs/SUPABASE_SYNC_SETUP.md` (разделы 1 и
+      «Серверный merge») выполняются и дают ожидаемый результат. — требуется доступ к production.
+- [x] В production-сборке приложения и на страницах GitHub Pages не
+      используется `service_role` — в `docs/reset-password.html` и `docs/confirm.html` не найден; в `lib/` и `.env` — не найден (в `.env` только 3 публичных ключа).
+
+## 3. Cloudflare Worker (production checklist)
+
+Секреты Worker (задаются только через `wrangler secret put`, не в
+`wrangler.toml`, не в `.env`, не в git):
+
+- [ ] `SUPABASE_URL` — URL production-проекта Supabase. — требуется проверка (`wrangler secret list`/Dashboard).
+- [ ] `SUPABASE_ANON_KEY` — anon-ключ того же проекта (для проверки JWT через
+      `GET /auth/v1/user`). — требуется проверка.
+- [ ] `SUPABASE_SERVICE_ROLE_KEY` — service-role ключ для `/v1/sync` и RPC
+      `chef_sync_merge` (в приложение не передаётся). — требуется проверка.
+- [ ] `GEMINI_API_KEY` — ключ Gemini API для `/v1beta/normalize-ingredients`
+      (на клиент не передаётся). — требуется проверка.
+
+Необязательные переменные (`[vars]` в `cloudflare-worker/wrangler.toml` или
+`wrangler secret put` для чувствительных к раскрытию значений):
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `ALLOWED_ORIGINS` | `https://pilot669966-max.github.io` | разрешённые Origin через запятую (CORS); при смене домена GitHub Pages/добавлении веб-клиента обновить |
+| `RATE_LIMIT_PER_MINUTE` | `30` | лимит Gemini-маршрутов (и `/health`) на `user.id` в минуту |
+| `SYNC_RATE_LIMIT_PER_MINUTE` | `60` | отдельный лимит `/v1/sync` на `user.id` в минуту |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | модель нормализации ингредиентов |
+| `MAX_BODY_BYTES` | `262144` (256 КБ) | лимит тела прочих запросов |
+| `SYNC_MAX_BODY_BYTES` | `2097152` (2 МБ) | лимит тела `POST /v1/sync` |
+| `UPSTREAM_TIMEOUT_MS` | `25000` | таймаут запросов к upstream, мс |
+
+- [ ] `ALLOWED_ORIGINS` соответствует реальным origin клиентов. Запросы без
+      `Origin` (нативные Flutter-клиенты) не получают CORS-заголовков, но
+      обрабатываются; `OPTIONS` с чужим `Origin` получает `403`. — требуется проверка `wrangler.toml`/Dashboard.
+- [ ] Переменные заданы в production-окружении и не попадают в клиентскую
+      сборку. — требуется проверка.
+- [ ] `wrangler deploy` выполнен после изменения секретов/переменных. — требуется проверка.
+- [ ] Rate limits проверены: превышение возвращает `429` с `Retry-After: 60`
+      (лимиты хранятся в памяти изолята Worker — это приблизительный, а не
+      глобальный счётчик). — требуется проверка с токеном.
+
+### Health-check
+
+Маршруты `GET /health` и `GET /` возвращают `200 {"ok":true,"user_id":"..."}`
+только при валидном `Authorization: Bearer <Supabase JWT>`; без токена или с
+просроченным токеном — `401`. Отдельного публичного health-эндпоинта без
+авторизации нет.
+
+```powershell
+# Доступность Worker без токена: ожидается 401 (не 5xx, не таймаут)
+curl.exe -sS -o NUL -w "%{http_code}`n" https://banquetos.pilot669966.workers.dev/health
+
+# Полная проверка с токеном вошедшего пользователя: ожидается 200 {"ok":true,...}
+curl.exe -sS -H "Authorization: Bearer <ACCESS_TOKEN>" https://banquetos.pilot669966.workers.dev/health
+```
+
+- [ ] Health-check возвращает `401` без токена и `200` с токеном.
+  - **Фактически 23.12.2026:** `GET /health`, `/`, `/v1/sync` без токена возвращают `404 {"error":"Not Found"}` (с CORS-заголовками Cloudflare), а не `401` из кода `cloudflare-worker/src/index.js:561-595`. Задеплоенный Worker не соответствует текущему коду/маршрутам — требуется передеплой актуальной версии и повторная проверка.
+- [ ] Аутентифицированные запросы `/v1/sync` (GET/POST) и
+      `/v1beta/normalize-ingredients` выполняются успешно (или возвращают
+      ожидаемую ошибку конфигурации, если ключ Gemini не нужен на этом
+      окружении). — требуется проверка с JWT пользователя.
+
+## 4. Сборка и релиз
+
+- [x] Публичные значения переданы в сборку: `--dart-define=SUPABASE_URL=...`,
+      `--dart-define=SUPABASE_ANON_KEY=...` (опционально
+      `--dart-define=WORKER_URL=...`); в GitHub Actions это
+      `.github/workflows/release-apk.yml`.
+- [x] `.env` не коммитится (`.gitignore:2`, `git ls-files -- .env` пуст); в репозитории только `.env.example` с публичными плейсхолдерами.
+- [x] В собранном APK нет `GEMINI_API_KEY` и `SUPABASE_SERVICE_ROLE_KEY`
+      (в локальном `.env` только `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL`; секретов в tracked-файлах не найдено). — подтвердить также для артефакта CI-сборки после релиза.
+
+## 5. Известные замечания (передать при релизе)
+
+- `lib/main.dart` содержит устаревший комментарий «.env ... в APK не входит»,
+  тогда как `pubspec.yaml` включает `.env` в `assets`; фактическое поведение —
+  `.env` попадает в APK, поэтому в нём допустимы только публичные значения.
+- `.github/workflows/release-apk.yml` передаёт конфигурацию через
+  `--dart-define`, но не создаёт `.env`; при наличии `.env` в `flutter.assets`
+  сборка без файла `.env` требует отдельной проверки (создать пустой/публичный
+  `.env` в CI либо исключить `.env` из assets при переходе на `--dart-define`).
+- Rate-limit Worker хранится в памяти изолята, поэтому лимит приблизительный
+  и не гарантирует строгий глобальный порог.
+- **Проверка 23.12.2026:** задеплоенный Worker (`https://banquetos.pilot669966.workers.dev`) на `GET /health`, `/` и `/v1/sync` без токена возвращает `404 {"error":"Not Found"}`, а по коду `cloudflare-worker/src/index.js` должен возвращать `401`. Нужен передеплой актуальной версии и повторная проверка health-check.
+- `docs/confirm.html` не содержит `SUPABASE_URL`/`SUPABASE_ANON_KEY`, в отличие от `docs/reset-password.html` — подтвердить, что это соответствует логике страницы подтверждения.

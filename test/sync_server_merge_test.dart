@@ -41,6 +41,7 @@ void main() {
         now: () => fixedNow,
         supabaseUrl: supabaseUrl,
         supabaseKey: supabaseKey,
+        workerBaseUrl: 'https://worker.test',
       );
 
   SyncService makeSync(http.Client client, AuthService auth) => SyncService(
@@ -508,8 +509,7 @@ void main() {
       final workerRequests = <http.Request>[];
       final fallbackRequests = <http.Request>[];
       final client = MockClient((request) async {
-        if (request.url.path == '/auth/v1/token' &&
-            request.url.queryParameters['grant_type'] == 'refresh_token') {
+        if (request.url.path == '/auth/refresh') {
           authRequests.add(request);
           return tokenResponse(
             accessToken: 'new-token',

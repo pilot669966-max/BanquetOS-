@@ -37,6 +37,7 @@ void main() {
         now: () => fixedNow,
         supabaseUrl: supabaseUrl,
         supabaseKey: supabaseKey,
+        workerBaseUrl: 'https://worker.test',
       );
 
   SyncService makeSync(http.Client client, AuthService auth) => SyncService(
@@ -266,7 +267,7 @@ void main() {
       expect(requests[0].url.queryParameters['user_id'], 'eq.$userId');
     });
 
-    test('401 → refresh через grant_type=refresh_token и повтор с новым токеном',
+    test('401 → refresh через /auth/refresh и повтор с новым токеном',
         () async {
       FlutterSecureStorage.setMockInitialValues(
         loggedInValues(token: 'old-token', refreshToken: 'refresh-token'),
@@ -274,8 +275,7 @@ void main() {
       final authRequests = <http.Request>[];
       final restRequests = <http.Request>[];
       final client = legacyMockClient((request) async {
-        if (request.url.path == '/auth/v1/token' &&
-            request.url.queryParameters['grant_type'] == 'refresh_token') {
+        if (request.url.path == '/auth/refresh') {
           authRequests.add(request);
           return tokenResponse(
             accessToken: 'new-token',
@@ -325,8 +325,7 @@ void main() {
       final authRequests = <http.Request>[];
       final restRequests = <http.Request>[];
       final client = legacyMockClient((request) async {
-        if (request.url.path == '/auth/v1/token' &&
-            request.url.queryParameters['grant_type'] == 'refresh_token') {
+        if (request.url.path == '/auth/refresh') {
           authRequests.add(request);
           return tokenResponse(
             accessToken: 'new-token',
@@ -364,7 +363,7 @@ void main() {
       final authRequests = <http.Request>[];
       final restRequests = <http.Request>[];
       final client = legacyMockClient((request) async {
-        if (request.url.path == '/auth/v1/token') {
+        if (request.url.path == '/auth/refresh') {
           authRequests.add(request);
           return tokenResponse();
         }
@@ -539,7 +538,7 @@ void main() {
       final requests = <http.Request>[];
       final client = legacyMockClient((request) async {
         requests.add(request);
-        if (request.url.path == '/auth/v1/token') {
+        if (request.url.path == '/auth/login') {
           return tokenResponse(accessToken: 'access-token-1');
         }
         if (request.url.path == '/rest/v1/chef_sync_data' &&
@@ -592,8 +591,7 @@ void main() {
         if (request.url.path.startsWith('/rest/v1/')) {
           restRequests.add(request);
         }
-        if (request.url.path == '/auth/v1/token' &&
-            request.url.queryParameters['grant_type'] == 'refresh_token') {
+        if (request.url.path == '/auth/refresh') {
           return tokenResponse(
             accessToken: 'new-token',
             refreshToken: 'new-refresh',
@@ -631,7 +629,7 @@ void main() {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final syncRequests = <http.Request>[];
       final client = legacyMockClient((request) async {
-        if (request.url.path == '/auth/v1/logout') {
+        if (request.url.path == '/auth/logout') {
           return http.Response('', 204);
         }
         if (request.url.path == '/rest/v1/chef_sync_data') {
@@ -668,7 +666,7 @@ void main() {
       final requests = <http.Request>[];
       final client = legacyMockClient((request) async {
         requests.add(request);
-        if (request.url.path == '/auth/v1/token') {
+        if (request.url.path == '/auth/login') {
           return tokenResponse(
             accessToken: 'token-2',
             refreshToken: 'refresh-2',
@@ -747,10 +745,10 @@ void main() {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final syncRequests = <http.Request>[];
       final client = legacyMockClient((request) async {
-        if (request.url.path == '/auth/v1/logout') {
+        if (request.url.path == '/auth/logout') {
           return http.Response('', 204);
         }
-        if (request.url.path == '/auth/v1/token') {
+        if (request.url.path == '/auth/login') {
           return tokenResponse(accessToken: 'after-dispose');
         }
         if (request.url.path == '/rest/v1/chef_sync_data') {

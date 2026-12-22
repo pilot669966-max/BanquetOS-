@@ -1,370 +1,298 @@
-STATUS: COMPLETED
-# План: BanquetOS — импорт заказа (текст/фото/Excel) и быстрый калькулятор сметы
+STATUS: ACTIVE
+# План: BanquetOS — топ-3 блокера перед продажей (P0)
 
-> **Правила (`AGENTS.md`):** работать только в своей ветви; не трогать чужие файлы и не
-> редактировать `PLAN.md` в параллельных ветвях; правки точечно через `edit`; новых
-> зависимостей не добавлять; UI-файлы держать ~<=300 строк; стиль — скругления 12–16,
-> отступы кратны 8; комментарии на русском только для сложной логики; после правок в `lib/` —
-> `flutter analyze --no-pub <файл>`; ошибки отсутствующих API соседних ветвей до интеграции
-> допустимы.
+> **Правила (`AGENTS.md`):** работать только в разрешённых файлах своей ветви; не трогать чужие
+> файлы и не редактировать `PLAN.md` в параллельных ветвях; правки точечно через `edit`; новых
+> зависимостей не добавлять; UI-файлы держать ~<=300 строк; стиль — скругления 12–16, отступы
+> кратны 8; комментарии на русском только для сложной логики; после правок в `lib/` —
+> `flutter analyze --no-pub <файл>`; полную сборку и `flutter test` запускать только по явной
+> команде пользователя.
 
-## Контракт и допущения (фиксируется до параллельной работы)
+## Цель и допущения
 
-> **Допущения:** эндпоинт `/ai/generate` уже доступен через `GeminiService._ask`; доработка
-> воркера не требуется. Распознавание текста/фото/`.xls` требует сети; после получения
-> черновика правка и сохранение работают офлайн. `.xlsx`/`.csv` разбираются локально,
-> `.xls` — через Gemini. Себестоимость в калькуляторе считается по текущим ценам продуктов
-> на текущую дату через `recipeCostPerPortion` (полуфабрикаты разворачиваются резолвером).
+Цель — закрыть три самых срочных блокера для выкладывания BanquetOS на продажу:
+монетизацию и серверную проверку доступа, юридический минимум и данные для сторов,
+релизный пайплайн и метаданные.
 
-**Модели черновика импорта (`lib/models/order_import_draft.dart`):**
-- `enum OrderImportSource { text, photo, excel }`.
-- `class ImportedDishDraft { String id; String name; String? recipeId; double? portions;
-  double? pricePerPortion; double? yieldGrams; String note; }` + `copyWith`, `toJson`, `fromJson`.
-  `id` — локальный стабильный ID (при отсутствии в JSON генерируется `newId()`).
-- `class OrderImportDraft { String? customer; int? guestCount; DateTime? eventDate;
-  String comment; List<ImportedDishDraft> dishes; OrderImportSource source;
-  List<String> warnings; }` + `copyWith`, `toJson`, `fromJson`.
-- `fromJson` устойчив к вариантам ключей: `dishName`/`name`, `guestCount`/`guests`,
-  `eventDate` (ISO или `dd.MM.yyyy`/`dd.MM.yy`), `pricePerPortion`/`price`,
-  `portions`/`quantity`/`qty`; пустые/битые блюда пропускаются, отрицательные числа
-  нормализуются в `null`/`0`, в `warnings` пишется причина.
+Допущения и рамки:
+- В план включены только топ-3 P0-блокера; мелкие P1/P2 — вне рамок.
+- **Новые зависимости запрещены без явного разрешения пользователя.** Рекомендуемый путь
+  монетизации без новых пакетов — активационный ключ через существующий Cloudflare Worker +
+  Supabase. Магазинная подписка/покупка требует отдельного согласования платёжного SDK и
+  нативных настроек (ветвь M5).
+- `android/` и `ios/` не читаются и не изменяются без явного разрешения пользователя; нативные
+  шаги вынесены в отдельные условные пункты M5 и R5.
+- Юридические тексты требуют входных данных от пользователя (L0): оператор, контакт поддержки,
+  юрисдикция, дата вступления, влияние выбранной модели продажи. До получения данных документы
+  не публикуются как финальные.
+- GitHub Pages для `docs/` уже используется: базовый публичный URL —
+  `https://pilot669966-max.github.io/BanquetOS-/`. Публичные страницы должны открываться без
+  авторизации.
+- Существующий `.github/workflows/release-apk.yml` уже есть; новый `ci.yml` добавляет
+  analyze + тесты без секретов, сборка/публикация остаются отдельным ручным/теговым процессом.
+- Секреты (keystore, пароли, `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, платёжные ключи)
+  не хранятся в репозитории и не попадают в клиентскую сборку.
+- Версия для экрана «О приложении» передаётся из сборки через `--dart-define`
+  (`APP_VERSION`, `APP_BUILD_NUMBER`) без новых пакетов; fallback — для dev-режима.
 
-**Ключевое ограничение `OrderDish`:** `OrderDish.fromJson` требует непустой `recipeId`,
-поэтому для блюда без рецепта в `OrderDish.recipeId` пишется синтетический ID
-`'custom:${dish.id}'` (никогда не пустая строка). Матчинг с рецептом — только по
-существующему `recipe.id`.
+## Карта веток и изоляция файлов
 
-**Фиксированные сигнатуры:**
-- `Recipe? matchRecipeByName(String rawName, Iterable<Recipe> recipes)`
-  (`lib/utils/dish_recipe_matcher.dart`).
-- `BanquetOrder buildOrderDraftFromImport({required String id, required OrderImportDraft draft,
-  required List<Recipe> recipes, required List<Product> products,
-  required AppSettings settings, DateTime? now})` (`lib/utils/order_import_converter.dart`).
-  Правила: рецепт берётся по `recipeId`, иначе подбирается `matchRecipeByName`; порции —
-  `dish.portions > 0`, иначе `guestCount > 0 ? guestCount : 1`; выход — из рецепта, иначе
-  `yieldGrams ?? 0`; цена — заданная `pricePerPortion >= 0`, иначе `recipe.salePrice > 0`,
-  иначе `settings.salePriceFromCost(recipeCostPerPortion(...), category: recipe.category)`,
-  иначе `0`; пустые имена блюд пропускаются; `status = OrderStatus.newOrder`,
-  `eventDate = draft.eventDate ?? now ?? DateTime.now()`.
-- `class QuickEstimateLine { recipeId, dishName, category, yieldGrams, portions,
-  costPerPortion, pricePerPortion; getters foodCost, lineTotal; copyWith(...) }` и
-  `class QuickEstimateSummary { List<QuickEstimateLine> lines; getters totalCost, totalRevenue,
-  margin, foodCostPercent, totalWeightKg }` (`lib/utils/quick_estimate.dart`).
-- `QuickEstimateLine quickEstimateLineFromRecipe({required Recipe recipe,
-  required double portions, required Map<String, Recipe> recipes,
-  required Map<String, Product> products, required AppSettings settings, DateTime? date})`;
-  `List<QuickEstimateLine> quickEstimateLinesFromTemplate({required MenuTemplate template,
-  required int guestCount, required Map<String, Recipe> recipes,
-  required Map<String, Product> products, required AppSettings settings, DateTime? date})`.
-- `Future<OrderImportDraft> parseOrderText(String text)`,
-  `Future<OrderImportDraft> parseOrderImage(File image)`,
-  `Future<OrderImportDraft> parseOrderXls(Uint8List bytes)` в `GeminiService`.
-- `Future<OrderTableData> readOrderTable(Uint8List bytes, String fileName)`, где
-  `OrderTableData { String text; }` (`lib/utils/order_table_reader.dart`); для `.xls` бросает
-  `UnsupportedError`, для `.xlsx`/`.csv` возвращает TSV-текст (строки через `\t`, лист через
-  `\n`) для передачи в `parseOrderText`.
-- `showOrderFormSheet(BuildContext context, {BanquetOrder? order, BanquetOrder? draft}) ->
-  Future<bool>`: `order == null || draft == null`; при `draft` форма предзаполняется его
-  полями и при сохранении новый заказ получает `id` и `dishes`/`extraExpenses`/`comment` из
-  `draft` (выбранные поля формы перезаписываются). Старый вызов `(context, order: ...)`
-  работает без изменений.
-- Экраны: `OrderImportScreen()` возвращает `Navigator.pop` со `String?` (id сохранённого
-  заказа); `QuickEstimateScreen({String? initialTemplateId})`.
-- `MenuTemplateCard({required MenuTemplate template, required VoidCallback onRename,
-  required VoidCallback onDelete, required VoidCallback onCalculate})`.
+Каждая ветвь может менять **только** перечисленные файлы. Если нужен новый файл — сначала
+остановиться и запросить обновление плана у главного агента. Параллельные ветви не должны иметь
+пересекающихся файлов; условные M5 и R5 с нативными файлами выполняются только после явного
+разрешения пользователя и не параллельно с другими ветвями.
+
+| Ветвь | Пункты | Зависит от | Разрешённые файлы (строго) |
+| --- | --- | --- | --- |
+| **M — Монетизация и доступ** | M0–M5 | M0 — решение пользователя; M1 зависит от M0; M2 зависит от M1; M3 зависит от M2 и L2 (ссылки); M4 — после M3; M5 — только по решению M0 и с явного разрешения | `docs/MONETIZATION.md`; `cloudflare-worker/src/index.js`; `cloudflare-worker/test/entitlement.test.js`; `cloudflare-worker/README.md`; `cloudflare-worker/wrangler.toml`; `docs/SUPABASE_ENTITLEMENT_SETUP.md`; `docs/supabase_entitlement.sql`; `lib/models/entitlement.dart`; `lib/services/entitlement_service.dart`; `lib/services/auth_service.dart`; `lib/services/gemini_service.dart`; `lib/screens/paywall_screen.dart`; `lib/screens/auth_gate.dart`; `lib/screens/auth/auth_screen.dart`; `lib/widgets/auth_status_card.dart`; `lib/services/store_billing_adapter.dart`; `test/entitlement_service_test.dart`; `test/entitlement_flow_test.dart`; `test/paywall_screen_test.dart`; `test/auth_gate_entitlement_test.dart`; `test/store_billing_adapter_test.dart`; `docs/STORE_BILLING_SETUP.md`; `android/**`, `ios/**`, `pubspec.yaml` — только в M5 после явного разрешения и после R1 |
+| **L — Юридический минимум и сторы** | L0–L3 | L0 — данные пользователя; L1 зависит от L0 и M0; L2 зависит от L0; L3 — после L1, L2, R2 | `docs/privacy-policy.html`; `docs/terms.html`; `docs/store-data-safety.md`; `lib/utils/app_links.dart`; `lib/screens/about_screen.dart`; `lib/screens/settings_screen.dart`; `test/about_screen_test.dart` |
+| **R — Релизный пайплайн и метаданные** | R1–R5 | R1 → R2/R3/R4/R5; R5 — только с явного разрешения для `android/**`, `ios/**` | `pubspec.yaml`; `README.md`; `.gitignore`; `scrcpy.zip`; `scrcpy_dir/**`; `chef_book.iml`; `opencode.jsonc`; `.github/workflows/ci.yml`; `.github/workflows/release-apk.yml`; `build_release.ps1`; `.env.example`; `docs/PRODUCTION_CONFIG.md`; `docs/NATIVE_RELEASE_CHECKLIST.md`; `android/**`, `ios/**` — только в R5 после явного разрешения |
+| **I — Финализация** | I1–I3 | После завершения M, L, R | `PLAN.md` (только главный агент; исправления кода — через владельца ветви) |
+
+Порядок и параллельность:
+1. Сначала M0 (решение по модели продажи) и L0 (юридические входные данные); R1 можно начинать независимо.
+2. После M0: M1 → M2 → M3 → M4; M5 — только по решению M0. L0 → L1 и L2 параллельно (файлы не пересекаются); R1 → R2, R3, R4, R5 (файлы не пересекаются).
+3. M3 использует `lib/utils/app_links.dart` из L2, не редактируя его; L2 использует `APP_VERSION`/`APP_BUILD_NUMBER`, которые передаёт R3 (до R3 допустим dev-fallback).
+4. I1–I3 — после закрытия всех обязательных пунктов; M5/R5 могут быть отмечены как «не требуется» по решению пользователя.
 
 ---
 
-## Карта веток (strict file isolation)
+## Ветвь M — Монетизация и серверная проверка доступа (P0)
 
-| Ветвь | Зона | Разрешённые файлы |
-|---|---|---|
-| A | Модели импорта, матчинг, конвертер | `lib/models/order_import_draft.dart`, `lib/utils/dish_recipe_matcher.dart`, `lib/utils/order_import_converter.dart`, `test/order_import_draft_test.dart` |
-| B | Движок быстрого расчёта сметы | `lib/utils/quick_estimate.dart`, `test/quick_estimate_test.dart` |
-| C | Gemini: разбор заказа из текста/фото/Excel | `lib/services/gemini_service.dart` |
-| D | Локальное чтение `.xlsx`/`.csv` | `lib/utils/order_table_reader.dart`, `test/order_table_reader_test.dart` |
-| E | Форма заказа: режим черновика | `lib/screens/order_form_sheet.dart`, `test/order_form_draft_test.dart` |
-| F | Экраны импорта заказа | `lib/screens/orders/order_import_screen.dart`, `lib/screens/orders/order_import_review_screen.dart`, `lib/screens/orders/order_import_dish_editor.dart` |
-| G | Экран быстрого калькулятора сметы | `lib/screens/estimates/quick_estimate_screen.dart`, `lib/screens/estimates/quick_estimate_line_tile.dart` |
-| H | Точки входа в «Заказах» и «Шаблонах меню» | `lib/screens/orders_screen.dart`, `lib/screens/menu_templates_screen.dart`, `lib/screens/widgets/menu_template_card.dart` |
+- [ ] **M0 — Зафиксировать модель продажи и контракт (решение пользователя).**
+  - Файлы: `docs/MONETIZATION.md`.
+  - Что сделать: сравнить варианты — (а) активационный ключ через Worker + Supabase без новых
+    зависимостей (рекомендуется, если платёжный SDK не согласован), (б) подписка через магазин
+    приложений, (в) разовая покупка/офлайн-лицензия. Зафиксировать выбранный вариант, цену/период,
+    лимит устройств, офлайн-допуск, возвраты, порядок выдачи ключей/проверки чеков, контакт
+    поддержки. Зафиксировать контракт API: `GET /v1/entitlement`,
+    `POST /v1/entitlement/activate`, для магазинной модели — `POST /v1/entitlement/verify-purchase`;
+    поля ответа (entitlement: active/plan/expires_at/source) и коды ошибок (`DEVICE_LIMIT_EXCEEDED`
+    и др.). Код приложения не менять.
+  - Критерий готовности: пользователь явно подтвердил вариант; в документе нет двусмысленности;
+    при отказе от SDK выбран путь без новых зависимостей; дальнейшие пункты M не начинаются без
+    подтверждения M0.
 
-Ветви A–H независимы по файлам и запускаются параллельно. F зависит от контрактов A/C/D/E,
-G — от B/E, H — от F/G; до интеграции допускаются ошибки отсутствующих импортов/типов.
-Этап I — сборка, тесты и ревью после всех ветвей.
+- [ ] **M1 — Серверная проверка права доступа в Cloudflare Worker + Supabase.**
+  - Файлы: `cloudflare-worker/src/index.js`, `cloudflare-worker/test/entitlement.test.js`,
+    `cloudflare-worker/README.md`, `cloudflare-worker/wrangler.toml`,
+    `docs/SUPABASE_ENTITLEMENT_SETUP.md`, `docs/supabase_entitlement.sql`.
+  - Что сделать: спроектировать и добавить таблицы Supabase для прав/ключей активации с RLS:
+    клиент не пишет entitlement напрямую, запись — только Worker через service role. Реализовать
+    эндпоинты из M0 с обязательной проверкой Supabase JWT (как существующие маршруты), rate limit,
+    понятными кодами ошибок. Для ключей: хранить только хеш, привязывать к `user_id` + `device_id`,
+    учитывать лимит устройств и срок действия; выдача ключей — через SQL/service role, не из
+    приложения. Для магазинной модели: проверять чек/токен через API магазина на сервере, секреты
+    только в Worker Secret. Описать деплой, SQL, переменные и тесты в документации.
+  - Критерий готовности: тесты воркера на моках проходят (без реальных секретов); запрос без JWT —
+    401; неверный/просроченный/чужой ключ, лимит устройств и отзыв дают понятные коды; статус
+    нельзя подделать с клиента; service role и платёжные секреты отсутствуют в клиенте;
+    `cloudflare-worker/README.md` и инструкция по Supabase актуальны.
 
----
+- [ ] **M2 — Клиентский сервис права доступа.**
+  - Файлы: `lib/models/entitlement.dart`, `lib/services/entitlement_service.dart`,
+    `lib/services/auth_service.dart`, `test/entitlement_service_test.dart`.
+  - Что сделать: добавить модель статуса права (active/expired/none, план, срок, источник) и
+    сервис запросов к Worker с Bearer access token; реактивное состояние через
+    `ValueNotifier`. Кеш на устройстве — только подсказка с учётом офлайн-правил M0; при наличии
+    сети статус подтверждается сервером. Интегрировать с `AuthService`, не ломая вход, выход,
+    refresh токена и обработку лимита устройств. Ошибка сети не должна навсегда открывать доступ.
+  - Критерий готовности: unit-тесты на успех, 401/403/429, сетевой сбой, просрочку, офлайн-кеш
+    и выход; `flutter analyze --no-pub` по изменённым файлам без ошибок; новых зависимостей нет.
 
-## Ветвь A — Модели импорта, матчинг и конвертер
+- [ ] **M3 — Экран оплаты/активации и интеграция с гейтом доступа.**
+  - Файлы: `lib/screens/paywall_screen.dart`, `lib/screens/auth_gate.dart`,
+    `lib/screens/auth/auth_screen.dart`,
+    `test/paywall_screen_test.dart`, `test/auth_gate_entitlement_test.dart`.
+    Разрешён импорт `lib/utils/app_links.dart` из L2 без его изменения.
+  - Что сделать: экран по выбранному M0 сценарию — ввод активационного ключа или покупка,
+    состояния загрузки/ошибок/успеха, понятные тексты, ссылки на политику и условия из L2.
+    В `AuthGate`: при активном серверном entitlement — `MainScreen`; без активного/при
+    истёкшем/отозванном праве — paywall; выход из аккаунта сбрасывает кеш. UI: скругления
+    12–16, отступы 8/16/24, файлы ≤300 строк.
+  - Критерий готовности: widget-тесты гейта и экрана покрывают переходы; доступ нельзя открыть
+    локальной подменой флага; `flutter analyze --no-pub` по изменённым файлам без ошибок.
 
-### [x] A1. `OrderImportDraft` и `ImportedDishDraft` (CRITICAL)
-- **Files:** `lib/models/order_import_draft.dart`
-- **Что:** добавить enum источника, `ImportedDishDraft` и `OrderImportDraft` по контракту;
-  устойчивый `fromJson` к вариантам ключей и датам, `toJson` в канонических ключах;
-  `ImportedDishDraft.fromJson` генерирует `id` через `newId()` из `formatters.dart`, если
-  его нет; фильтрация пустых/битых блюд и нормализация чисел.
-- **Готово:** round-trip `toJson/fromJson` сохраняет поля; битый JSON не бросает исключение;
-  `flutter analyze --no-pub lib/models/order_import_draft.dart`.
+- [ ] **M4 — Сквозные сценарии и приёмка монетизации.**
+  - Файлы: `test/entitlement_flow_test.dart`.
+  - Что сделать: интеграционный тест с фейковым Worker (без реальной сети) на сценарии:
+    нет активного права → paywall → активация → доступ; неверный ключ; офлайн с валидным кешем
+    и без него; отзыв/просрочка; выход из аккаунта.
+  - Критерий готовности: тест проходит без реальных Supabase/Worker; сценарии из M0 покрыты;
+    отчёт о покрытии и ограничениях (если применимо) приложен в чате.
 
-### [x] A2. Матчинг блюд на рецепты (CRITICAL)
-- **Files:** `lib/utils/dish_recipe_matcher.dart`
-- **Что:** реализовать `matchRecipeByName`: нормализация (`trim`, lower-case, `ё→е`, удаление
-  пунктуации, схлопывание пробелов), сначала точное совпадение, затем вхождение строки или
-  токенное пересечение (порог >= 0.6), детерминированный выбор лучшего кандидата; пустое имя
-  и пустой список — `null`.
-- **Готово:** «Салат Цезарь» находит «Цезарь с курицей»/«Салат Цезарь», разные блюда не
-  склеиваются; `flutter analyze --no-pub lib/utils/dish_recipe_matcher.dart`.
-
-### [x] A3. Конвертер черновика в `BanquetOrder` (CRITICAL)
-- **Files:** `lib/utils/order_import_converter.dart`
-- **Что:** реализовать `buildOrderDraftFromImport` строго по правилам контракта: подбор
-  рецепта, выход/порции/цена, расчёт цены через `AppSettings` при отсутствии `salePrice`,
-  синтетический `recipeId = 'custom:${dish.id}'` для несопоставленных блюд, экранирование
-  невалидных чисел, `status = OrderStatus.newOrder`.
-- **Готово:** результат проходит `toJson/fromJson` `BanquetOrder` без потери блюд (включая
-  кастомные); `flutter analyze --no-pub lib/utils/order_import_converter.dart`.
-
-### [x] A4. Unit-тесты модели, матчинга и конвертера (MAJOR)
-- **Files:** `test/order_import_draft_test.dart`
-- **Что:** тесты: устойчивый `fromJson` (алиасы ключей, даты, битые блюда); матчинг точный/
-  нечёткий/отсутствующий; конвертер для сопоставленного блюда (цена/выход из рецепта,
-  fallback цены по наценке), для кастомного (синтетический непустой `recipeId`, цена из
-  черновика), дефолтные порции по гостям; round-trip заказа.
-- **Готово:** `flutter test test/order_import_draft_test.dart` зелёный.
-
----
-
-## Ветвь B — Движок быстрого расчёта сметы
-
-### [x] B1. Позиция и итоги сметы (CRITICAL)
-- **Files:** `lib/utils/quick_estimate.dart`
-- **Что:** добавить `QuickEstimateLine` и `QuickEstimateSummary` с геттерами
-  `foodCost`/`lineTotal`/`totalCost`/`totalRevenue`/`margin`/`foodCostPercent`/
-  `totalWeightKg` (защита от `<= 0` и нефинитных значений — возвращать `0`);
-  `quickEstimateLineFromRecipe`: себестоимость через `recipeCostPerPortion`, выход
-  `recipe.outputWeightGrams`, цена `recipe.salePrice > 0` иначе
-  `settings.salePriceFromCost(cost, category: recipe.category)`.
-- **Готово:** расчёты соответствуют формулам `BanquetOrder`/`AppSettings`;
-  `flutter analyze --no-pub lib/utils/quick_estimate.dart`.
-
-### [x] B2. Построение позиций по шаблону (CRITICAL)
-- **Files:** `lib/utils/quick_estimate.dart`
-- **Что:** `quickEstimateLinesFromTemplate`: для каждого `MenuTemplateItem` найти рецепт,
-  порции = `basePortions * guestCount / baseGuestsCount` (если оба > 0, иначе
-  `basePortions`), отсутствующие рецепты пропускать без исключения; дата расчёта по
-  умолчанию `DateTime.now()`.
-- **Готово:** масштабирование порций и пропуск удалённых рецептов работают; дубликаты
-  `recipeId` не теряются (каждая позиция шаблона сохраняется).
-
-### [x] B3. Unit-тесты калькулятора (MAJOR)
-- **Files:** `test/quick_estimate_test.dart`
-- **Что:** тесты: себестоимость с простым продуктом и полуфабрикатом; цена из `salePrice` и
-  fallback через наценку; итоги (маржа, фудкост %, вес, защита от нулевой выручки);
-  масштабирование шаблона на гостей и пропуск отсутствующего рецепта.
-- **Готово:** `flutter test test/quick_estimate_test.dart` зелёный.
+- [ ] **M5 — Нативные настройки магазинного биллинга (УСЛОВНО: только если M0 выбрал магазинную покупку/подписку).**
+  - Файлы: `android/**`, `ios/**`, `pubspec.yaml`, `lib/services/store_billing_adapter.dart`,
+    `test/store_billing_adapter_test.dart`, `docs/STORE_BILLING_SETUP.md`,
+    `lib/screens/paywall_screen.dart` (только подключение адаптера после M3).
+  - Что сделать: отдельно запросить у пользователя разрешение на платёжный SDK и правку
+    `pubspec.yaml`/`android/`/`ios/`; настроить продукт в консоли магазина, клиентский адаптер
+    покупки/восстановления, передачу чека/токена в Worker для серверной проверки; секреты не
+    хранить в репозитории; описать ручную проверку в тестовом треке/песочнице.
+  - Критерий готовности: пользователь подтвердил покупку вручную; сервер подтверждает чек;
+    SDK и нативные файлы изменены только с явного разрешения; если выбран активационный ключ или
+    разрешение не дано — пункт помечается «не требуется» с причиной.
 
 ---
 
-## Ветвь C — Gemini: разбор заказа
+## Ветвь L — Юридический минимум и данные для сторов (P0)
 
-### [x] C1. `parseOrderText` и `parseOrderImage` (CRITICAL)
-- **Files:** `lib/services/gemini_service.dart`
-- **Что:** добавить публичные методы по контракту. Общий промпт описывает JSON-схему
-  `OrderImportDraft` (`customer`, `guestCount`, `eventDate`, `comment`, `dishes[]` с
-  `name`/`portions`/`pricePerPortion`/`yieldGrams`) и правило «не выдумывать позиции».
-  Текст — через `_textPart`, фото — через `_imagePart(image)`; отправка через существующий
-  `_ask`; разбор через `_decodeJson` и `OrderImportDraft.fromJson`; выставить `source`
-  (`text`/`photo`); при неразбираемом/пустом JSON бросать `GeminiException`.
-- **Готово:** методы используют общий worker-паттерн и не дублируют HTTP-логику;
-  `flutter analyze --no-pub lib/services/gemini_service.dart`.
+- [ ] **L0 — Получить юридические входные данные (решение пользователя).**
+  - Файлы: нет (фиксация в задаче/чате).
+  - Что сделать: получить от пользователя данные оператора (ФИО/ИП/название, страна/юрисдикция),
+    контакт поддержки (email), дату вступления документов в силу, нужно ли указывать платёжные
+    данные по выбранной в M0 модели.
+  - Критерий готовности: данные получены; без них L1 не публикуется как финальный документ.
 
-### [x] C2. `parseOrderXls` (MAJOR)
-- **Files:** `lib/services/gemini_service.dart`
-- **Что:** добавить `parseOrderXls(Uint8List bytes)`: inline-часть
-  `application/vnd.ms-excel` с base64 (по образцу `parsePriceXls`), тот же промпт/парсинг,
-  `source = OrderImportSource.excel`, проверка лимита inline-байт и понятные ошибки.
-- **Готово:** `.xls` проходит через Gemini без нового кода транспорта;
-  `flutter analyze --no-pub lib/services/gemini_service.dart`.
+- [ ] **L1 — Политика конфиденциальности, пользовательское соглашение и Data Safety.**
+  - Файлы: `docs/privacy-policy.html`, `docs/terms.html`, `docs/store-data-safety.md`.
+  - Что сделать: создать публичные HTML-страницы для GitHub Pages (в стиле существующих
+    `docs/confirm.html`/`docs/reset-password.html`, без внешних зависимостей).
+    Политика: оператор и контакты; какие данные собираются (email, Supabase user id, device id/имя,
+    данные синхронизации, содержимое запросов к Gemini — текст/фото/названия продуктов, а также
+    лицензионные/платёжные данные, если применимо по M0); цели и правовые основания; хранение и
+    сроки; сторонние обработчики (Supabase, Cloudflare, Google Gemini, GitHub Pages, магазин
+    приложений — если применимо); передача/трансграничная передача; права пользователя и удаление
+    аккаунта/данных через поддержку; порядок изменений.
+    Соглашение: предмет, лицензия и правила использования, платный доступ и возвраты по M0,
+    запреты, интеллектуальная собственность, ответственность, изменения, контакты.
+    `store-data-safety.md`: готовые ответы для карточки Google Play Data Safety (тип данных,
+    collected/shared, optional/required, цели, шифрование при передаче, удаление) и краткое
+    примечание для App Store Privacy, если понадобится.
+  - Критерий готовности: страницы открываются по публичным URL GitHub Pages без авторизации;
+    тексты соответствуют фактическим потокам данных приложения, Worker и M0; нет заглушек и
+    секретов; контакты и реквизиты заполнены; файл Data Safety содержит готовые формулировки для
+    Google Play.
 
----
+- [ ] **L2 — Раздел «О приложении» и ссылки в настройках.**
+  - Файлы: `lib/utils/app_links.dart`, `lib/screens/about_screen.dart`,
+    `lib/screens/settings_screen.dart`, `test/about_screen_test.dart`.
+  - Что сделать: вынести в `app_links.dart` публичные URL политики/условий и email поддержки.
+    Создать `about_screen.dart`: название приложения, версия и номер сборки из `--dart-define`
+    (`APP_VERSION`, `APP_BUILD_NUMBER`, dev-fallback), ссылки на политику и условия, контакт
+    поддержки, кнопки «Скопировать»/«Поделиться» через уже имеющиеся средства (`Clipboard`,
+    `share_plus`). Открытие во внешнем браузере через `url_launcher` — только если пользователь
+    отдельно согласует новый пакет; в этой ветви `pubspec.yaml` не менять. В `settings_screen.dart`
+    добавить компактный переход «О приложении», не раздувая файл свыше ~300 строк (при
+    необходимости вынести блок в отдельный виджет). Стиль: скругления 12–16, отступы 8/16/24.
+  - Критерий готовности: widget-тест проверяет отображение версии, ссылок и контакта, а также
+    переход из настроек; `flutter analyze --no-pub` по изменённым файлам без ошибок; новых
+    зависимостей нет (или они согласованы отдельно).
 
-## Ветвь D — Локальное чтение Excel/CSV
-
-### [x] D1. `readOrderTable` (CRITICAL)
-- **Files:** `lib/utils/order_table_reader.dart`
-- **Что:** добавить `OrderTableData` и `Future<OrderTableData> readOrderTable(bytes, fileName)`:
-  для `.xlsx` декодировать через `SpreadsheetDecoder` (по образцу `file_import_screen.dart`,
-  в isolate/`compute` при необходимости), брать первый непустой лист и первые до 500 строк,
-  склеивать ячейки через `\t`; для `.csv` декодировать UTF-8 (с fallback cp1251/локальной
-  логикой как в существующем импорте), поддержать `,`/`;`/`\t`; для `.xls` бросать
-  `UnsupportedError`; пустой результат — `FormatException`.
-- **Готово:** `.xlsx` и `.csv` дают читаемый TSV-текст для `parseOrderText`; ошибки типизированы;
-  `flutter analyze --no-pub lib/utils/order_table_reader.dart`.
-
-### [x] D2. Unit-тесты чтения таблиц (MAJOR)
-- **Files:** `test/order_table_reader_test.dart`
-- **Что:** тесты: CSV с `,`/`;` и кириллицей; xlsx с несколькими листами/пустыми ячейками
-  (минимальный xlsx создать через пакет `excel`); `.xls` → `UnsupportedError`; пустой файл →
-  `FormatException`.
-- **Готово:** `flutter test test/order_table_reader_test.dart` зелёный.
-
----
-
-## Ветвь E — Форма заказа: режим черновика
-
-### [x] E1. Параметр `draft` и предзаполнение (CRITICAL)
-- **Files:** `lib/screens/order_form_sheet.dart`
-- **Что:** расширить `showOrderFormSheet(context, {BanquetOrder? order, BanquetOrder? draft})`
-  и `_OrderFormSheet`; `assert(order == null || draft == null)`. В `initState` брать данные
-  из `order ?? draft` (заказчик, гости, дата, статус, предоплата). Шаблоны загружать только
-  если `order == null && (draft == null || draft.dishes.isEmpty)`; если в `draft` уже есть
-  блюда — вместо выбора шаблона показывать сводку «Блюд: N · гостей: M».
-- **Готово:** старый вызов с `order:` работает как раньше; `draft` открывает форму с
-  заполненными полями и не предлагает перезаписать блюда шаблоном;
-  `flutter analyze --no-pub lib/screens/order_form_sheet.dart`.
-
-### [x] E2. Сохранение черновика без потери данных (CRITICAL)
-- **Files:** `lib/screens/order_form_sheet.dart`
-- **Что:** в `_save`: для `existing` оставить `copyWith`; для нового заказа с `draft`
-  использовать `draft.copyWith(...)` с полями формы, сохраняя `draft.id`, `dishes`,
-  `extraExpenses`, `comment` (если шаблон был выбран при пустых блюдах — подставить
-  `_dishesFromTemplate`). Валидацию заказчика/гостей и обработку ошибок не менять.
-- **Готово:** сохранённый заказ имеет `id` черновика и все его блюда; повторное сохранение
-  не дублирует заказ; `flutter analyze --no-pub lib/screens/order_form_sheet.dart`.
-
-### [x] E3. Widget-тест режима черновика (MAJOR)
-- **Files:** `test/order_form_draft_test.dart`
-- **Что:** с in-memory `DatabaseService` открыть форму с `draft` (заполненные поля + блюда):
-  проверить предзаполнение и скрытие выбора шаблона; ввести/подтвердить заказчика и гостей,
-  сохранить — в БД один заказ с `id` черновика и блюдами; отдельно проверить, что старый
-  сценарий `order: existing` сохраняет редактирование.
-- **Готово:** `flutter test test/order_form_draft_test.dart` зелёный.
+- [ ] **L3 — Публикация и сверка юридического минимума.**
+  - Файлы: нет (проверка и отчёт в чате; правки при необходимости — только в файлах L1/L2).
+  - Что сделать: проверить публичные URL в режиме инкогнито, совпадение URL в приложении,
+    Data Safety и Redirect URLs Supabase; проверить отображение версии/контакта в release-сборке;
+    сверить Data Safety с фактическими потоками данных (включая M0); убедиться, что ссылки на
+    политику и условия доступны до оплаты (в paywall из M3).
+  - Критерий готовности: чек-лист подтверждён; ссылки взаимно согласованы; пользователь получил
+    публичные URL и тексты для карточек Google Play/App Store.
 
 ---
 
-## Ветвь F — Экраны импорта заказа
+## Ветвь R — Релизный пайплайн и метаданные (P0)
 
-### [x] F1. Экран выбора источника и распознавания (CRITICAL)
-- **Files:** `lib/screens/orders/order_import_screen.dart`
-- **Что:** `OrderImportScreen` (StatefulWidget, <=300 строк): три источника — «Текст»
-  (многострочное поле + кнопка «Вставить» через `Clipboard.getData(Clipboard.kTextPlain)`),
-  «Фото» (камера/галерея через `showScanSourceSheet`/`pickScanImage` из `image_pick.dart`),
-  «Excel» (`FilePicker.platform.pickFiles` с `xlsx/xls/csv`, чтение `bytes` или `File(path)`).
-  Ветвление: текст/фото → `GeminiService.parseOrderText/parseOrderImage`; `.xls` →
-  `parseOrderXls`; `.xlsx/.csv` → `readOrderTable` → `parseOrderText`. Состояния `_busy`,
-  защита от повторного нажатия, показ `GeminiException.message` через SnackBar, понятные
-  ошибки файла/пустого текста. При успехе открыть `OrderImportReviewScreen(draft: ...)` и
-  вернуть её `orderId` через `Navigator.pop`.
-- **Готово:** все три источника доходят до экрана проверки; ошибки не оставляют экран в
-  `_busy`; `flutter analyze --no-pub lib/screens/orders/order_import_screen.dart`.
+- [x] **R1 — Метаданные проекта и чистота репозитория.**
+  - Файлы: `pubspec.yaml`, `README.md`, `.gitignore`, `scrcpy.zip`, `scrcpy_dir/**`,
+    `chef_book.iml`, `opencode.jsonc`.
+  - Что сделать: в `pubspec.yaml` заменить шаблонное `description` на описание BanquetOS,
+    проверить/при необходимости согласовать версию; переписать `README.md` под BanquetOS (что это,
+    возможности, стек, настройка `.env.example`/Supabase/Worker, сборка, ссылки на `docs/`,
+    поддержка); дополнить `.gitignore` (`scrcpy.zip`, `scrcpy_dir/`, `*.iml`, `opencode.jsonc`) и
+    убедиться, что `.env`, keystore, `build/`, `.wrangler/` игнорируются; убрать мусор из
+    рабочей копии/индекса (`opencode.jsonc` с локальными путями — удалить из репо; если нужен
+    локально, оставить вне git). Не коммитить локальные пути.
+  - Критерий готовности: `git status` не показывает мусор; в `git ls-files` нет `.env`, keystore,
+    `scrcpy*`, `*.iml`, `opencode.jsonc`; README и pubspec без шаблонных заглушек;
+    `flutter analyze --no-pub` не сломан.
 
-### [x] F2. Экран проверки черновика (CRITICAL)
-- **Files:** `lib/screens/orders/order_import_review_screen.dart`
-- **Что:** `OrderImportReviewScreen({required OrderImportDraft draft})` (<=300 строк):
-  редактируемые поля заказчика/гостей/даты/комментария (дата через `showDatePicker`);
-  список блюд; при загрузке подставить `recipeId` через `matchRecipeByName`, если не задан;
-  для несопоставленных показать предупреждение и позволить выбрать рецепт или оставить
-  кастомным; добавить/удалить/изменить блюдо через `order_import_dish_editor.dart`.
-  Кнопка «Оформить заказ»: проверить непустой список и имена, собрать
-  `buildOrderDraftFromImport(id: newId(), ...)` с данными `DatabaseService`, открыть
-  `showOrderFormSheet(context, draft: orderDraft)`; при `true` — `Navigator.pop(orderDraft.id)`.
-- **Готово:** предупреждения видны, изменения влияют на итоговый заказ, отмена формы не
-  сохраняет заказ; `flutter analyze --no-pub lib/screens/orders/order_import_review_screen.dart`.
+- [x] **R2 — CI: analyze и тесты без секретов.**
+  - Файлы: `.github/workflows/ci.yml`, `.github/workflows/release-apk.yml`.
+  - Что сделать: создать `ci.yml` на `push`/`pull_request`/`workflow_dispatch`: checkout, Flutter
+    (та же версия, что в `release-apk.yml`), `flutter pub get`, `flutter analyze --no-pub`,
+    `flutter test`; без секретов, сборок и публикаций. Привести `release-apk.yml` в соответствие:
+    сборка только по тегу/вручную, передача `APP_VERSION`/`APP_BUILD_NUMBER` из pubspec, отсутствие
+    публикации без секретов, отсутствие вывода секретов в лог.
+  - Критерий готовности: `ci.yml` валиден и зелёный после интеграции; в нём нет секретов и
+    публикации; `release-apk.yml` не публикует релиз без секретов и передаёт версию в сборку.
 
-### [x] F3. Редактор блюда импорта (MAJOR)
-- **Files:** `lib/screens/orders/order_import_dish_editor.dart`
-- **Что:** bottom sheet `showImportDishEditor(BuildContext, {ImportedDishDraft? initial,
-  required List<Recipe> recipes, required int guestCount}) -> Future<ImportedDishDraft?>`
-  (<=300 строк): имя, выбор рецепта из списка (поиск/простой список с текущим выбором),
-  порции, цена за порцию (подставлять `recipe.salePrice`/выход при выборе), заметка;
-  валидация имени и неотрицательных чисел; для кастомного блюда сохранять `recipeId = null`.
-  Стиль проекта: скругления 12–16, отступы 8/16/24.
-- **Готово:** выбор рецепта обновляет цену/выход, отмена возвращает `null`, ввод сохраняется;
-  `flutter analyze --no-pub lib/screens/orders/order_import_dish_editor.dart`.
+- [x] **R3 — Скрипт релизной сборки.**
+  - Файлы: `build_release.ps1`.
+  - Что сделать: добавить проверку окружения (Flutter, наличие keystore и переменных подписи,
+    понятные сообщения без вывода паролей), выполнение `flutter analyze --no-pub` и `flutter test`,
+    затем `flutter clean`, `flutter pub get`, сборку `appbundle --release` и
+    `apk --release --split-per-abi` с `--obfuscate --split-debug-info=build/app/outputs/symbols`,
+    передачу `--dart-define=APP_VERSION`/`APP_BUILD_NUMBER` из pubspec, вывод путей AAB/APK/символов.
+    Проверять, что `.env` не содержит запрещённых секретов (только публичные ключи); не печатать
+    секреты; keystore и пароли не хранить в репозитории.
+  - Критерий готовности: синтаксис PowerShell проверен; без keystore/переменных скрипт
+    останавливается до сборки с понятной подсказкой; с keystore (запускает пользователь) создаются
+    AAB, split-APK и символы; полный запуск сборки — только по явной команде пользователя.
 
----
+- [x] **R4 — Production-конфигурация и дисциплина `.env`.**
+  - Файлы: `docs/PRODUCTION_CONFIG.md`, `.env.example`.
+  - Что сделать: оформить чек-лист production-конфигурации: Supabase project URL/anon key,
+    Confirm email, Redirect URLs (confirm/reset/legal), RLS на таблицах, Worker secrets
+    (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`),
+    `ALLOWED_ORIGINS`, rate limits, health-check. Зафиксировать контракт `.env`: только публичные
+    `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL` (и legacy-алиас), без `GEMINI_API_KEY` и
+    service-role; `.env` включён в assets осознанно (нужен для runtime-конфига, значения публичны,
+    защита — RLS и Worker) либо отдельно согласовать переход только на `--dart-define`. Обновить
+    `.env.example` под этот контракт; проверить, что `.env` в `.gitignore` и не попал в git;
+    проверить приоритет `--dart-define`/`.env` в `KeysService`.
+  - Критерий готовности: чек-лист проверен на production; `.env.example` соответствует контракту;
+    в репозитории нет секретов; решение по `.env` в assets явно задокументировано; замечания по
+    production-конфигурации переданы пользователю.
 
-## Ветвь G — Экран быстрого калькулятора сметы
-
-### [x] G1. Экран расчёта и выбор шаблона (CRITICAL)
-- **Files:** `lib/screens/estimates/quick_estimate_screen.dart`,
-  `lib/screens/estimates/quick_estimate_line_tile.dart`
-- **Что:** `QuickEstimateScreen({String? initialTemplateId})` (StatefulWidget, <=300 строк
-  вместе с вынесенной плиткой блюда): выбор шаблона из `DatabaseService.getMenuTemplates()`
-  (если передан `initialTemplateId` — выбрать сразу), поле гостей (по умолчанию
-  `baseGuestsCount` или 1), при смене шаблона/гостей пересчитывать порции от
-  `basePortions` (ручные правки цены сохранять до смены шаблона). Строки — через
-  `quickEstimateLinesFromTemplate`; `QuickEstimateLineTile` позволяет менять порции и цену
-  за порцию, не пересоздавая контроллеры при каждом вводе. Карточка итогов:
-  себестоимость, сумма для клиента, маржа, фудкост %, вес. Пустые состояния: нет шаблонов /
-  в шаблоне нет валидных рецептов; предупреждение о пропущенных блюдах.
-- **Готово:** итоги пересчитываются сразу после правок; стиль проекта и лимит ~300 строк
-  соблюдены; `flutter analyze --no-pub lib/screens/estimates/quick_estimate_screen.dart
-  lib/screens/estimates/quick_estimate_line_tile.dart`.
-
-### [x] G2. Конвертация сметы в заказ (CRITICAL)
-- **Files:** `lib/screens/estimates/quick_estimate_screen.dart`
-- **Что:** кнопка «В заказ» активна при гостях >= 1 и непустом списке позиций: собрать
-  `BanquetOrder(id: newId(), customer: '', guestCount: guests, eventDate: DateTime.now(),
-  status: OrderStatus.newOrder, dishes: ...)` из текущих `QuickEstimateLine`, открыть
-  `showOrderFormSheet(context, draft: draft)`. При `true` показать SnackBar «Заказ создан»
-  и открыть `BanquetScreen(orderId: draft.id)`; при отмене остаться на калькуляторе.
-  Дополнительных записей в БД до подтверждения формы нет.
-- **Готово:** подтверждённая смета создаёт один заказ с актуальными порциями/ценами; отмена
-  ничего не сохраняет; `flutter analyze --no-pub lib/screens/estimates/quick_estimate_screen.dart`.
+- [x] **R5 — Ручной чек-лист native-настроек Android/iOS.**
+  - Файлы: `docs/NATIVE_RELEASE_CHECKLIST.md`; `android/**`, `ios/**` — только по явному
+    разрешению пользователя и не параллельно с другими ветвями.
+  - Что сделать: составить чек-лист: applicationId/bundle ID (не example), название приложения,
+    signing config (keystore/пароли только через env/локальные файлы вне git), min/target SDK,
+    permissions (INTERNET, камера/галерея и др. — только необходимые), iOS bundle id/подпись/
+    Info.plist/иконки (в pubspec `ios: false`), совпадение версии/build с pubspec, сетевые
+    разрешения, проверка release-сборки на устройстве. По умолчанию нативные файлы не править:
+    пользователь выполняет проверку сам или даёт разрешение на отдельный этап.
+  - Критерий готовности: чек-лист передан пользователю и заполнен им; без явного разрешения ни один
+    файл в `android/`/`ios/` не изменён; замечания (например, иконки iOS) зафиксированы для
+    пользователя.
 
 ---
 
-## Ветвь H — Точки входа
+## Этап I — Финальная проверка и интеграция
 
-### [x] H1. «Заказы»: импорт и калькулятор в шапке (CRITICAL)
-- **Files:** `lib/screens/orders_screen.dart`
-- **Что:** в `_buildHeader` добавить кнопку «Импорт заказа» (под/рядом с «Новый заказ»,
-  стиль вторичной кнопки) → `_openOrderImport()`: `Navigator.push<String>` с
-  `OrderImportScreen`; при непустом id показать SnackBar «Заказ создан из импорта» (список
-  обновится через `DatabaseService`). В `AppBar.actions` добавить `IconButton` с иконкой
-  калькулятора (`tooltip: 'Быстрый калькулятор сметы'`) → `QuickEstimateScreen()`, сохранив
-  существующее меню «Шаблоны меню». Не менять поиск/фильтры/остальную логику.
-- **Готово:** обе кнопки открывают нужные экраны, возврат из импорта обновляет список;
-  `flutter analyze --no-pub lib/screens/orders_screen.dart`.
+- [ ] **I1 — Стыковка ветвей и статические проверки.**
+  - Файлы: `PLAN.md` (только главный агент); исправления кода — через владельца ветви.
+  - Что сделать: проверить, что изменения не выходят за разрешённые файлы; выполнить
+    `flutter analyze --no-pub` (сначала по изменённым файлам, затем по проекту — по правилам
+    `AGENTS.md`); тесты `flutter test` и тесты воркера — только по явной команде пользователя либо
+    в CI; проверить отсутствие секретов/мусора в git, актуальность ссылок и версий; убедиться, что
+    `PLAN.md` не правился параллельными ветвями.
+  - Критерий готовности: analyze без ошибок; CI зелёный; в diff нет файлов вне карты веток; нет
+    секретов.
 
-### [x] H2. «Шаблоны меню»: калькулятор и карточка шаблона (MAJOR)
-- **Files:** `lib/screens/menu_templates_screen.dart`,
-  `lib/screens/widgets/menu_template_card.dart`
-- **Что:** вынести `_TemplateCard` в публичный `MenuTemplateCard` (перенести текущий вид
-  карточки без изменения стиля, добавить колбэк `onCalculate` и иконку калькулятора с
-  `tooltip: 'Рассчитать смету'`), чтобы `menu_templates_screen.dart` остался <=300 строк.
-  В `AppBar.actions` добавить иконку калькулятора → `QuickEstimateScreen()`. На карточке
-  `onCalculate` → `QuickEstimateScreen(initialTemplateId: template.id)`. Переименование и
-  удаление сохранить.
-- **Готово:** калькулятор открывается из шапки и из конкретного шаблона с выбранным
-  шаблоном; переименование/удаление не сломаны; `flutter analyze --no-pub
-  lib/screens/menu_templates_screen.dart lib/screens/widgets/menu_template_card.dart`.
+- [ ] **I2 — Сквозная приёмочная проверка топ-3.**
+  - Файлы: нет (отчёт и чек-лист в чате).
+  - Что сделать: M — сценарии активации/оплаты, офлайна, отзыва и выхода; L — публичные
+    страницы в инкогнито, «О приложении» в release-сборке, Data Safety и ссылки до оплаты;
+    R — сборка AAB/APK с keystore пользователем, проверка версии/подписи, native-чек-лист,
+    production Supabase/Worker; сверить, что офлайн-режим и синхронизация не сломаны.
+  - Критерий готовности: все пункты подтверждены пользователем/тестами; известные ограничения
+    (M5/R5, если применимы) перечислены явно.
+
+- [ ] **I3 — Закрытие плана.**
+  - Файлы: `PLAN.md`.
+  - Что сделать: отметить выполненные пункты `- [x]`; при полном закрытии заменить первую строку
+    на `STATUS: COMPLETED`; если пункт пропущен по решению пользователя (например, M5 не
+    требуется) — зафиксировать причину и не считать его блокером.
+  - Критерий готовности: статус плана соответствует факту; отчёт по топ-3 и оставшимся ручным
+    действиям пользователя готов.
 
 ---
 
-## Этап I — Сборка / Интеграция (после A–H)
+## Вне рамок этого плана
 
-### [x] I1. Интеграционные widget-тесты сценариев (CRITICAL)
-- **Files:** `test/quick_estimate_screen_test.dart`, `test/order_import_review_test.dart`
-- **Что:** с in-memory `DatabaseService` и seed продуктов/рецептов/шаблона: (1) калькулятор —
-  итоги себестоимости/выручки/маржи/фудкоста, изменение порций пересчитывает итоги, «В заказ»
-  открывает форму, после ввода заказчика создаётся заказ с блюдами и ценой; (2) проверка
-  импорта — черновик с сопоставленным и кастомным блюдом, предупреждение о кастомном,
-  «Оформить заказ» → форма → в БД заказ с непустым `recipeId` у всех блюд и сохранёнными
-  порциями/ценами. При необходимости точечно поправить UI-файлы F/G/H только по итогам тестов.
-- **Готово:** `flutter test test/quick_estimate_screen_test.dart
-  test/order_import_review_test.dart` зелёные.
-
-### [x] I2. Финальная проверка и ревью стыковки (Обязательный этап)
-- **Files:** без новых правок (только исправления по итогам ревью)
-- **Что:** `flutter analyze --no-pub` по всем изменённым файлам A–H и новым тестам; запустить
-  `flutter test test/order_import_draft_test.dart test/quick_estimate_test.dart
-  test/order_table_reader_test.dart test/order_form_draft_test.dart
-  test/quick_estimate_screen_test.dart test/order_import_review_test.dart
-  test/banquet_estimate_test.dart`; проверить: новых зависимостей в `pubspec.yaml` нет;
-  `OrderDish.recipeId` никогда не пустой (кастомные — `custom:<id>`); `showOrderFormSheet`
-  обратно совместим; импорт и калькулятор не пишут заказ до подтверждения формы; файлы
-  ветвей изолированы, UI-файлы ~<=300 строк, стиль 12–16/8/16/24; ручной smoke: кнопки
-  входа из «Заказов» и «Шаблонов меню», сценарии текст/фото/Excel и «В заказ».
-- **Готово:** 0 ошибок анализа, все перечисленные тесты зелёные; после закрытия всех пунктов —
-  `STATUS: COMPLETED` в первой строке `PLAN.md`.
+- P1/P2 из аудита: новые функции, улучшение OCR/импорта, редизайн, ASO/маркетинг, автоматизация
+  публикации в сторы, рефакторинг вне топ-3.
+- Изменения в `android/`/`ios/` без явного разрешения; реальные платежи и публикация в сторах без
+  участия пользователя.

@@ -15,6 +15,9 @@
 
 const DEFAULT_RATE_LIMIT = 30;
 const DEFAULT_SYNC_RATE_LIMIT = 60;
+const DEFAULT_AUTH_RATE_LIMIT = 30;
+const DEFAULT_MAX_DEVICES = 1;
+const DEVICES_TABLE = 'user_devices';
 const RATE_WINDOW_MS = 60_000;
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const UPSTREAM_BASE = 'https://generativelanguage.googleapis.com';
@@ -546,9 +549,490 @@ async function proxyToGemini(request, env, cors) {
   }
 }
 
+// ---------- Worker Auth: /auth/login | /auth/refresh | /auth/logout | /auth/replace-device ----------
+
+function supabaseBase(env) {
+  return String(env?.SUPABASE_URL || '').replace(/\/+$/, '');
+}
+
+function authRateLimit(env) {
+  const parsed = Number.parseInt(env?.AUTH_RATE_LIMIT_PER_MINUTE || '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AUTH_RATE_LIMIT;
+}
+
+/** Лимит устройств на пользователя; 0 / 'off' отключает проверку. */
+function maxDevicesPerUser(env) {
+  const raw = String(env?.MAX_DEVICES_PER_USER ?? '').trim().toLowerCase();
+  if (raw === 'off' || raw === '0') return 0;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_DEVICES;
+}
+
+async function readJsonObject(request, env, cors) {
+  const body = await readLimitedBody(request, env, cors);
+  if (body.response) return { response: body.response };
+  let payload;
+  try {
+    payload = JSON.parse(body.text);
+  } catch (_) {
+    return { response: errorResponse(400, 'Invalid JSON body', cors) };
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { response: errorResponse(400, 'Invalid JSON body', cors) };
+  }
+  return { payload };
+}
+
+function parseJsonSafe(text) {
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    return null;
+  }
+}
+
+function isDeviceStoreMissing(status, text, payload) {
+  const code = String(payload?.code || '');
+  return (
+    status === 404 ||
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    /PGRST205|42P01/.test(text || '')
+  );
+}
+
+function deviceStoreMissingResponse(cors) {
+  return jsonResponse(
+    502,
+    {
+      error: 'Supabase table public.user_devices is missing',
+      code: 'DEVICE_STORE_MISSING',
+    },
+    cors,
+  );
+}
+
+/** Вызов Supabase Auth /auth/v1/token (password или refresh_token grant). */
+async function supabaseTokenGrant(env, grantType, body, cors) {
+  if (!supabaseBase(env) || !env.SUPABASE_ANON_KEY) {
+    return {
+      response: jsonResponse(
+        502,
+        { error: 'Supabase auth is not configured', code: 'WORKER_MISCONFIGURED' },
+        cors,
+      ),
+    };
+  }
+  let upstream;
+  try {
+    upstream = await fetchWithTimeout(
+      `${supabaseBase(env)}/auth/v1/token?grant_type=${encodeURIComponent(grantType)}`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: env.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+  } catch (error) {
+    if (error?.code === 'UPSTREAM_TIMEOUT') {
+      return { response: errorResponse(504, 'Supabase auth request timed out', cors) };
+    }
+    return { response: errorResponse(502, 'Supabase auth request failed', cors) };
+  }
+  const text = await upstream.text();
+  const data = parseJsonSafe(text);
+  if (!upstream.ok) {
+    if (upstream.status === 400 || upstream.status === 401 || upstream.status === 422) {
+      return {
+        response:
+          grantType === 'refresh_token'
+            ? jsonResponse(
+                401,
+                { error: 'Invalid refresh token', code: 'INVALID_REFRESH_TOKEN' },
+                cors,
+              )
+            : jsonResponse(
+                401,
+                { error: 'Invalid login credentials', code: 'INVALID_CREDENTIALS' },
+                cors,
+              ),
+      };
+    }
+    if (upstream.status === 429) {
+      return {
+        response: errorResponse(429, 'Too many requests', cors, { 'Retry-After': '60' }),
+      };
+    }
+    return { response: errorResponse(502, 'Supabase auth request failed', cors) };
+  }
+  if (!data || typeof data.access_token !== 'string' || !data.access_token) {
+    return { response: errorResponse(502, 'Invalid response from Supabase auth', cors) };
+  }
+  return { data };
+}
+
+/** Best-effort отзыв сессии Supabase, если вход отклонён лимитом устройств. */
+async function revokeSupabaseSession(env, accessToken) {
+  if (!accessToken || !supabaseBase(env) || !env.SUPABASE_ANON_KEY) return;
+  try {
+    await fetchWithTimeout(
+      `${supabaseBase(env)}/auth/v1/logout`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: env.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+      env,
+    );
+  } catch (_) {}
+}
+
+function deviceLimitResponse(cors) {
+  return jsonResponse(
+    403,
+    {
+      error: 'Device limit exceeded',
+      code: 'DEVICE_LIMIT_EXCEEDED',
+      message: 'DEVICE_LIMIT_EXCEEDED',
+    },
+    cors,
+  );
+}
+
+function sessionPayload(data, deviceId) {
+  const payload = {
+    access_token: data.access_token,
+    token_type: data.token_type || 'bearer',
+    refresh_token: data.refresh_token,
+    expires_in: data.expires_in,
+    expires_at: data.expires_at,
+    device_id: deviceId,
+  };
+  if (data.user && typeof data.user === 'object') {
+    payload.user = { id: data.user.id, email: data.user.email };
+  }
+  if (payload.refresh_token === undefined) delete payload.refresh_token;
+  if (payload.expires_in === undefined) delete payload.expires_in;
+  if (payload.expires_at === undefined) delete payload.expires_at;
+  return payload;
+}
+
+/** Список устройств пользователя через service role; возвращает Response при ошибке. */
+async function listUserDevices(env, userId, cors) {
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey) {
+    return {
+      response: jsonResponse(
+        502,
+        { error: 'SUPABASE_SERVICE_ROLE_KEY is not configured', code: 'WORKER_MISCONFIGURED' },
+        cors,
+      ),
+    };
+  }
+  let upstream;
+  try {
+    upstream = await fetchWithTimeout(
+      `${supabaseBase(env)}/rest/v1/${DEVICES_TABLE}` +
+        `?user_id=eq.${encodeURIComponent(userId)}&select=device_id`,
+      { method: 'GET', headers: serviceRoleHeaders(serviceKey) },
+      env,
+    );
+  } catch (error) {
+    if (error?.code === 'UPSTREAM_TIMEOUT') {
+      return { response: errorResponse(504, 'Supabase request timed out', cors) };
+    }
+    return { response: errorResponse(502, 'Supabase request failed', cors) };
+  }
+  const text = await upstream.text();
+  const parsed = parseJsonSafe(text);
+  if (!upstream.ok) {
+    if (isDeviceStoreMissing(upstream.status, text, parsed)) {
+      return { response: deviceStoreMissingResponse(cors) };
+    }
+    if (upstream.status === 401) {
+      return {
+        response: jsonResponse(
+          502,
+          {
+            error: 'SUPABASE_SERVICE_ROLE_KEY is rejected by Supabase (401)',
+            code: 'WORKER_MISCONFIGURED',
+          },
+          cors,
+        ),
+      };
+    }
+    return { response: errorResponse(502, 'Supabase request failed', cors) };
+  }
+  if (!Array.isArray(parsed)) {
+    return { response: errorResponse(502, 'Invalid response from Supabase', cors) };
+  }
+  return { devices: parsed };
+}
+
+async function touchUserDevice(env, userId, deviceId) {
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey) return;
+  try {
+    await fetchWithTimeout(
+      `${supabaseBase(env)}/rest/v1/${DEVICES_TABLE}` +
+        `?user_id=eq.${encodeURIComponent(userId)}&device_id=eq.${encodeURIComponent(deviceId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          ...serviceRoleHeaders(serviceKey),
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ last_seen_at: new Date().toISOString() }),
+      },
+      env,
+    );
+  } catch (_) {}
+}
+
+async function insertUserDevice(env, userId, deviceId, deviceName, cors) {
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  let upstream;
+  try {
+    upstream = await fetchWithTimeout(`${supabaseBase(env)}/rest/v1/${DEVICES_TABLE}`, {
+      method: 'POST',
+      headers: {
+        ...serviceRoleHeaders(serviceKey),
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        user_id: userId,
+        device_id: deviceId,
+        device_name: deviceName || null,
+        last_seen_at: new Date().toISOString(),
+      }),
+    }, env);
+  } catch (error) {
+    if (error?.code === 'UPSTREAM_TIMEOUT') {
+      return errorResponse(504, 'Supabase request timed out', cors);
+    }
+    return errorResponse(502, 'Supabase request failed', cors);
+  }
+  const text = await upstream.text();
+  if (!upstream.ok) {
+    const parsed = parseJsonSafe(text);
+    if (isDeviceStoreMissing(upstream.status, text, parsed)) {
+      return deviceStoreMissingResponse(cors);
+    }
+    return errorResponse(502, 'Supabase request failed', cors);
+  }
+  return null;
+}
+
+/** Вход: устройство уже привязано или есть свободный слот, иначе 403. */
+async function authorizeDeviceLogin(env, cors, userId, deviceId, deviceName) {
+  const limit = maxDevicesPerUser(env);
+  if (limit === 0) return null;
+  const listed = await listUserDevices(env, userId, cors);
+  if (listed.response) return listed.response;
+  const known = listed.devices.some((row) => row?.device_id === deviceId);
+  if (known) {
+    await touchUserDevice(env, userId, deviceId);
+    return null;
+  }
+  if (listed.devices.length >= limit) return deviceLimitResponse(cors);
+  return insertUserDevice(env, userId, deviceId, deviceName, cors);
+}
+
+/** Refresh: устройство должно оставаться активным. */
+async function verifyActiveDevice(env, cors, userId, deviceId) {
+  const limit = maxDevicesPerUser(env);
+  if (limit === 0) return null;
+  const listed = await listUserDevices(env, userId, cors);
+  if (listed.response) return listed.response;
+  const known = listed.devices.some((row) => row?.device_id === deviceId);
+  if (!known) return deviceLimitResponse(cors);
+  await touchUserDevice(env, userId, deviceId);
+  return null;
+}
+
+async function replaceUserDevice(env, cors, userId, deviceId, deviceName) {
+  const limit = maxDevicesPerUser(env);
+  if (limit === 0) return null;
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey) {
+    return jsonResponse(
+      502,
+      { error: 'SUPABASE_SERVICE_ROLE_KEY is not configured', code: 'WORKER_MISCONFIGURED' },
+      cors,
+    );
+  }
+  let upstream;
+  try {
+    upstream = await fetchWithTimeout(
+      `${supabaseBase(env)}/rest/v1/${DEVICES_TABLE}?user_id=eq.${encodeURIComponent(userId)}`,
+      {
+        method: 'DELETE',
+        headers: { ...serviceRoleHeaders(serviceKey), Prefer: 'return=minimal' },
+      },
+      env,
+    );
+  } catch (error) {
+    if (error?.code === 'UPSTREAM_TIMEOUT') {
+      return errorResponse(504, 'Supabase request timed out', cors);
+    }
+    return errorResponse(502, 'Supabase request failed', cors);
+  }
+  const text = await upstream.text();
+  if (!upstream.ok) {
+    const parsed = parseJsonSafe(text);
+    if (isDeviceStoreMissing(upstream.status, text, parsed)) {
+      return deviceStoreMissingResponse(cors);
+    }
+    return errorResponse(502, 'Supabase request failed', cors);
+  }
+  return insertUserDevice(env, userId, deviceId, deviceName, cors);
+}
+
+function readCredentials(payload) {
+  const email = typeof payload.email === 'string' ? payload.email.trim() : '';
+  const password = typeof payload.password === 'string' ? payload.password : '';
+  const deviceId = typeof payload.deviceId === 'string' ? payload.deviceId.trim() : '';
+  const deviceName =
+    typeof payload.deviceName === 'string' ? payload.deviceName.trim().slice(0, 200) : '';
+  if (!email || !password || !deviceId) return null;
+  return { email, password, deviceId, deviceName };
+}
+
+async function handleAuthLogin(request, env, cors) {
+  const body = await readJsonObject(request, env, cors);
+  if (body.response) return body.response;
+  const creds = readCredentials(body.payload);
+  if (!creds) return errorResponse(400, 'email, password and deviceId are required', cors);
+  const grant = await supabaseTokenGrant(
+    env,
+    'password',
+    { email: creds.email, password: creds.password },
+    cors,
+  );
+  if (grant.response) return grant.response;
+  const userId = grant.data.user?.id;
+  if (!userId) return errorResponse(502, 'Invalid response from Supabase auth', cors);
+  const deviceError = await authorizeDeviceLogin(
+    env,
+    cors,
+    userId,
+    creds.deviceId,
+    creds.deviceName,
+  );
+  if (deviceError) {
+    if (deviceError.status === 403) {
+      await revokeSupabaseSession(env, grant.data.access_token);
+    }
+    return deviceError;
+  }
+  return jsonResponse(200, sessionPayload(grant.data, creds.deviceId), cors);
+}
+
+async function handleAuthReplaceDevice(request, env, cors) {
+  const body = await readJsonObject(request, env, cors);
+  if (body.response) return body.response;
+  const creds = readCredentials(body.payload);
+  if (!creds) return errorResponse(400, 'email, password and deviceId are required', cors);
+  const grant = await supabaseTokenGrant(
+    env,
+    'password',
+    { email: creds.email, password: creds.password },
+    cors,
+  );
+  if (grant.response) return grant.response;
+  const userId = grant.data.user?.id;
+  if (!userId) return errorResponse(502, 'Invalid response from Supabase auth', cors);
+  const deviceError = await replaceUserDevice(
+    env,
+    cors,
+    userId,
+    creds.deviceId,
+    creds.deviceName,
+  );
+  if (deviceError) return deviceError;
+  return jsonResponse(200, sessionPayload(grant.data, creds.deviceId), cors);
+}
+
+async function handleAuthRefresh(request, env, cors) {
+  const body = await readJsonObject(request, env, cors);
+  if (body.response) return body.response;
+  const refreshToken =
+    typeof body.payload.refresh_token === 'string' ? body.payload.refresh_token.trim() : '';
+  const deviceId =
+    typeof body.payload.deviceId === 'string' ? body.payload.deviceId.trim() : '';
+  if (!refreshToken) return errorResponse(400, 'refresh_token is required', cors);
+  const grant = await supabaseTokenGrant(env, 'refresh_token', { refresh_token: refreshToken }, cors);
+  if (grant.response) return grant.response;
+  const userId = grant.data.user?.id;
+  if (!userId) return errorResponse(502, 'Invalid response from Supabase auth', cors);
+  if (maxDevicesPerUser(env) > 0 && !deviceId) {
+    await revokeSupabaseSession(env, grant.data.access_token);
+    return deviceLimitResponse(cors);
+  }
+  const deviceError = await verifyActiveDevice(env, cors, userId, deviceId);
+  if (deviceError) {
+    if (deviceError.status === 403) {
+      await revokeSupabaseSession(env, grant.data.access_token);
+    }
+    return deviceError;
+  }
+  return jsonResponse(200, sessionPayload(grant.data, deviceId), cors);
+}
+
+async function handleAuthLogout(request, env, cors) {
+  const token = bearerToken(request);
+  if (!token) return errorResponse(401, 'Missing authorization token', cors);
+  if (!supabaseBase(env) || !env.SUPABASE_ANON_KEY) {
+    return jsonResponse(
+      502,
+      { error: 'Supabase auth is not configured', code: 'WORKER_MISCONFIGURED' },
+      cors,
+    );
+  }
+  try {
+    await fetchWithTimeout(
+      `${supabaseBase(env)}/auth/v1/logout`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: env.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${token}`,
+        },
+      },
+      env,
+    );
+  } catch (_) {
+    // Best-effort: клиент всё равно очищает сессию локально.
+  }
+  return jsonResponse(200, { ok: true }, cors);
+}
+
+async function handleAuthRoute(request, env, cors, pathname) {
+  if (request.method !== 'POST') return errorResponse(405, 'Method not allowed', cors);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (!checkBucketRateLimit(`auth:${ip}`, authRateLimit(env))) {
+    return errorResponse(429, 'Too many requests', cors, { 'Retry-After': '60' });
+  }
+  if (pathname === '/auth/login') return handleAuthLogin(request, env, cors);
+  if (pathname === '/auth/refresh') return handleAuthRefresh(request, env, cors);
+  if (pathname === '/auth/logout') return handleAuthLogout(request, env, cors);
+  if (pathname === '/auth/replace-device') return handleAuthReplaceDevice(request, env, cors);
+  return errorResponse(404, 'Not found', cors);
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
+    const { pathname } = new URL(request.url);
 
     if (request.method === 'OPTIONS') {
       const origin = request.headers.get('Origin');
@@ -556,6 +1040,11 @@ export default {
         return errorResponse(403, 'Origin not allowed');
       }
       return new Response(null, { status: 204, headers: cors });
+    }
+
+    // Auth-маршруты вызываются до входа в аккаунт и не требуют JWT.
+    if (pathname.startsWith('/auth/')) {
+      return handleAuthRoute(request, env, cors, pathname);
     }
 
     const token = bearerToken(request);
@@ -569,7 +1058,6 @@ export default {
     }
 
     const userId = user.id || user.sub;
-    const { pathname } = new URL(request.url);
     // /v1/sync использует отдельный bucket лимита, чтобы не конкурировать с Gemini.
     const isSync = pathname === '/v1/sync';
     const allowed = isSync
