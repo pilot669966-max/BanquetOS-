@@ -3,14 +3,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
+import 'replace_device_dialog.dart';
 import 'reset_sent_card.dart';
 
 /// Экран входа/регистрации по email и паролю.
 /// Показывается AuthGate, когда триал истёк и нет входа.
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, this.service});
+  const AuthScreen({super.key, this.service, this.notice});
 
   final AuthService? service;
+  final String? notice;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -26,6 +28,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   bool _register = false;
   bool _obscure = true;
+  bool _rememberMe = true;
   bool _busy = false;
   bool _resending = false;
   bool _resetting = false;
@@ -36,10 +39,32 @@ class _AuthScreenState extends State<AuthScreen> {
   /// Email, на который отправлено письмо сброса пароля.
   String? _resetSentEmail;
 
+  /// Последнее показанное значение notice, чтобы не дублировать SnackBar.
+  String? _lastNoticeShown;
+
   @override
   void initState() {
     super.initState();
     _service = widget.service ?? AuthService.instance;
+    _scheduleNotice(widget.notice);
+  }
+
+  @override
+  void didUpdateWidget(covariant AuthScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.notice != widget.notice) {
+      _scheduleNotice(widget.notice);
+    }
+  }
+
+  void _scheduleNotice(String? notice) {
+    final text = notice?.trim() ?? '';
+    if (text.isEmpty || text == _lastNoticeShown) return;
+    _lastNoticeShown = text;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _snack(text);
+    });
   }
 
   @override
@@ -78,8 +103,8 @@ class _AuthScreenState extends State<AuthScreen> {
     final password = _passwordCtrl.text;
     try {
       final result = _register
-          ? await _service.signUp(email, password)
-          : await _service.signIn(email, password);
+          ? await _service.signUp(email, password, rememberMe: _rememberMe)
+          : await _service.signIn(email, password, rememberMe: _rememberMe);
       if (!mounted) return;
       if (result.success) {
         // Регистрация без сессии: показываем постоянный блок подтверждения.
@@ -92,6 +117,22 @@ class _AuthScreenState extends State<AuthScreen> {
         // Если экран открыт поверх приложения (из баннера/настроек) — закрываем;
         // корневой экран переключит AuthGate по statusNotifier.
         if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+      } else if (result.errorCode == 'DEVICE_LIMIT_EXCEEDED') {
+        // Снимаем блокировку формы, пока открыт диалог замены устройства.
+        setState(() => _busy = false);
+        final replaced = await showReplaceDeviceDialog(
+          context,
+          email: email,
+          onConfirm: () async => _service.replaceDevice(
+            email,
+            password,
+            rememberMe: _rememberMe,
+          ),
+        );
+        if (!mounted) return;
+        if (replaced) {
+          if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+        }
       } else {
         _snack(result.errorMessage ?? 'Не удалось выполнить вход');
       }
@@ -251,6 +292,12 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
               ),
               validator: _validatePassword,
+            ),
+            const SizedBox(height: 8),
+            _RememberMeRow(
+              value: _rememberMe,
+              enabled: !_busy && !_resetting,
+              onChanged: (v) => setState(() => _rememberMe = v),
             ),
             const SizedBox(height: 16),
             ElevatedButton(
@@ -415,6 +462,60 @@ class _AuthHeader extends StatelessWidget {
           style: theme.textTheme.bodySmall,
         ),
       ],
+    );
+  }
+}
+
+/// Строка переключателя «Запомнить меня» с зоной нажатия по всей ширине.
+class _RememberMeRow extends StatelessWidget {
+  const _RememberMeRow({
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: AppColors.card,
+      borderRadius: BorderRadius.circular(kRadiusButton),
+      child: InkWell(
+        onTap: enabled ? () => onChanged(!value) : null,
+        borderRadius: BorderRadius.circular(kRadiusButton),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(kRadiusButton),
+            border: Border.all(color: AppColors.cardBorder),
+          ),
+          child: Row(
+            children: [
+              Checkbox(
+                value: value,
+                activeColor: AppColors.accent,
+                onChanged: enabled ? (v) => onChanged(v ?? false) : null,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Запомнить меня',
+                  style: theme.textTheme.bodyMedium!.copyWith(
+                    color: enabled
+                        ? AppColors.textPrimary
+                        : AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

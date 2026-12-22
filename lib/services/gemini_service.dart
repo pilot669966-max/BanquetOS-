@@ -7,9 +7,11 @@ import 'package:http/http.dart' as http;
 
 import '../data/database_service.dart';
 import '../models/app_settings.dart';
+import '../models/order_import_draft.dart';
 import '../models/scan_results.dart';
 import 'auth_service.dart';
 import 'http_retry.dart';
+import 'keys_service.dart';
 
 /// Ошибка ИИ-распознавания с сообщением для пользователя.
 class GeminiException implements Exception {
@@ -78,13 +80,16 @@ class GeminiService {
 
   static final GeminiService instance = GeminiService._();
 
-  /// Единый базовый URL воркера для всех ИИ-запросов приложения.
-  static const _workerBase = 'https://banquetos.pilot669966.workers.dev/v1beta';
-  static const _proxyBase = '$_workerBase/models';
-  /// База эндпоинта LLM-нормализации ингредиентов на Cloudflare Worker.
+  /// Единый базовый URL воркера (из KeysService, без завершающего `/`).
+  String get _workerBase => KeysService.instance.workerBaseUrl;
+  /// Legacy-маршрут списка моделей Gemini.
+  String get _proxyBase => '$_workerBase/v1beta/models';
+  /// Legacy-маршрут LLM-нормализации ингредиентов на Cloudflare Worker.
   /// Воркер сам выполняет нормализацию (system prompt + Structured Outputs)
   /// и возвращает строгий JSON по контракту NormalizationResult.
-  static const _normalizeBase = _workerBase;
+  String get _normalizeBase => '$_workerBase/v1beta/normalize-ingredients';
+  /// Единый генеративный маршрут воркера (проксирует Gemini).
+  String get _generateBase => '$_workerBase/ai/generate';
   static const _fallbackModels = ['gemini-3.5-flash-lite'];
   /// Таймаут для фото и лёгких текстовых запросов.
   static const _timeout = Duration(seconds: 25);
@@ -305,6 +310,66 @@ class GeminiService {
     return _parseItems(text);
   }
 
+  /// Заказ из текста (сообщение, таблица TSV, список блюд) -> черновик импорта.
+  Future<OrderImportDraft> parseOrderText(String text) async {
+    final content = text.trim();
+    if (content.isEmpty) {
+      throw GeminiException('Введите текст заказа.');
+    }
+    final response = await _ask(
+      parts: [
+        _textPart(_orderPrompt(
+          'Извлеки заказ из текста. Текст заказа:\n"""\n$content\n"""',
+        )),
+      ],
+      label: 'Заказ из текста',
+      timeout: _documentTimeout,
+    );
+    return _parseOrderDraft(response, OrderImportSource.text);
+  }
+
+  /// Заказ с фото (рукопись, скриншот, макет) -> черновик импорта.
+  Future<OrderImportDraft> parseOrderImage(File image) async {
+    final response = await _ask(
+      parts: [
+        await _imagePart(image),
+        _textPart(_orderPrompt(
+          'Распознай заказ на фото (рукописный текст, скриншот, сообщение или макет).',
+        )),
+      ],
+      label: 'Заказ с фото',
+    );
+    return _parseOrderDraft(response, OrderImportSource.photo);
+  }
+
+  /// Заказ из бинарного Excel (.xls) -> черновик импорта.
+  /// Байты отправляются в Gemini как есть, без декодирования как текста.
+  Future<OrderImportDraft> parseOrderXls(Uint8List bytes) async {
+    if (bytes.isEmpty) {
+      throw GeminiException('Файл Excel пустой.');
+    }
+    if (bytes.length > _maxInlineBytes) {
+      throw GeminiException('Файл Excel слишком большой (более 15 МБ). Уменьшите файл.');
+    }
+    final response = await _ask(
+      parts: [
+        {
+          'inline_data': {
+            'mime_type': 'application/vnd.ms-excel',
+            'data': base64Encode(bytes),
+          },
+        },
+        _textPart(_orderPrompt(
+          'Извлеки заказ из Excel-файла (.xls): заказчик, количество гостей, '
+          'дата, комментарий и список блюд с порциями, ценами и выходом, если указаны.',
+        )),
+      ],
+      label: 'Заказ из Excel',
+      timeout: _documentTimeout,
+    );
+    return _parseOrderDraft(response, OrderImportSource.excel);
+  }
+
   /// Массовая рассортировка продуктов: [namesById] — id продукта -> название.
   /// Возвращает id -> категория из актуального списка [categories]
   /// (по умолчанию — AppSettings.productCategories из локальной базы).
@@ -486,7 +551,7 @@ class GeminiService {
       response = await _authorizedSend(
         (authHeader) => http
             .post(
-              Uri.parse('$_normalizeBase/normalize-ingredients'),
+              Uri.parse(_normalizeBase),
               headers: {
                 'Content-Type': 'application/json',
                 'Authorization': authHeader,
@@ -538,6 +603,24 @@ class GeminiService {
       'для штучных товаров укажи общий вес в граммах, если он есть; '
       'не включай итоговые строки, скидки, налоги, пакеты, доставку и услуги; '
       'названия очищай от артикулов и штрихкодов; числа с десятичной точкой.';
+
+  /// Общий промпт для разбора заказа в черновик `OrderImportDraft`.
+  String _orderPrompt(String task) =>
+      '$task\n'
+      'Верни СТРОГО JSON без пояснений по схеме:\n'
+      '{"customer":"имя заказчика или null",'
+      '"guestCount":количество_гостей_или_null,'
+      '"eventDate":"дата в формате YYYY-MM-DD или null",'
+      '"comment":"комментарий или пустая строка",'
+      '"dishes":[{"name":"название блюда",'
+      '"portions":количество_порций_или_null,'
+      '"pricePerPortion":цена_за_порцию_или_null,'
+      '"yieldGrams":выход_порции_в_граммах_или_null}]}\n'
+      'Правила: не выдумывай позиции и блюда, которых нет в источнике; '
+      'если данных нет — используй null (для comment — пустую строку); '
+      'порции, цену за порцию и выход указывай только если они есть в источнике; '
+      'числа — с десятичной точкой, без единиц измерения; '
+      'цены — в BYN, если валюта не указана иначе.';
 
   /// Актуальный список категорий продуктов: из настроек, если база открыта,
   /// иначе стандартный. [override] нужен для массовой рассортировки.
@@ -674,7 +757,8 @@ class GeminiService {
     Duration timeout = _timeout,
   }) async {
     final models = await _resolveModels();
-    final payload = jsonEncode({
+    // Модель передаётся в теле — воркер проксирует запрос в Gemini.
+    final basePayload = <String, dynamic>{
       'contents': [
         {'role': 'user', 'parts': parts},
       ],
@@ -682,16 +766,17 @@ class GeminiService {
         'temperature': 0.1,
         'responseMimeType': 'application/json',
       },
-    });
+    };
 
     http.Response? response;
     for (final model in models) {
+      final payload = jsonEncode({'model': model, ...basePayload});
       final http.Response current;
       try {
         current = await _authorizedSend(
           (authHeader) => http
               .post(
-                Uri.parse('$_proxyBase/$model:generateContent'),
+                Uri.parse(_generateBase),
                 headers: {
                   'Content-Type': 'application/json',
                   'Authorization': authHeader,
@@ -745,6 +830,15 @@ class GeminiService {
       rethrow;
     } catch (_) {
       throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
+
+    // Контракт воркера: либо `{text}`, либо Gemini-совместимый `candidates`.
+    final rawText = body['text'];
+    if (rawText is String) {
+      if (rawText.trim().isEmpty) {
+        throw GeminiException('Gemini вернул пустой ответ. Попробуйте еще раз.');
+      }
+      return rawText;
     }
 
     final rawCandidates = body['candidates'];
@@ -845,6 +939,20 @@ class GeminiService {
   KbjuResult _parseKbju(String text) {
     try {
       return KbjuResult.fromJson(_decodeJson(text));
+    } on GeminiException {
+      rethrow;
+    } catch (_) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
+  }
+
+  OrderImportDraft _parseOrderDraft(String text, OrderImportSource source) {
+    final json = _decodeJson(text);
+    if (json.isEmpty) {
+      throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте еще раз.');
+    }
+    try {
+      return OrderImportDraft.fromJson(json).copyWith(source: source);
     } on GeminiException {
       rethrow;
     } catch (_) {

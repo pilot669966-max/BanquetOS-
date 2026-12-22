@@ -365,8 +365,9 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
           ),
         ),
         const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(12, 8, 12, 12),
           child: SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(

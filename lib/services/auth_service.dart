@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show SocketException;
+import 'dart:io' show Platform, SocketException;
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -22,6 +23,28 @@ import 'keys_service.dart';
 /// от подтверждённого 401/400 (недействительный refresh-токен).
 enum TokenRefreshStatus { fresh, networkError, expired }
 
+/// Итог тихой проверки сохранённой сессии при запуске приложения.
+enum StartupSessionResult {
+  /// Сохранённой сессии нет.
+  none,
+
+  /// Сессия подтверждена/обновлена онлайн.
+  online,
+
+  /// Нет сети, но локальный токен ещё не истёк — вход в офлайн-режиме.
+  offline,
+
+  /// Сервер отклонил сессию (401/403/истёк refresh) — сессия очищена.
+  expired,
+
+  /// Нет сети, а локальный токен уже истёк — сессия очищена.
+  offlineExpired,
+
+  /// Рабочих мест больше нет: сервер отклонил вход с кодом
+  /// DEVICE_LIMIT_EXCEEDED — сессия очищена, нужно заменить устройство.
+  deviceLimit,
+}
+
 class AuthService {
   AuthService({
     FlutterSecureStorage? storage,
@@ -29,6 +52,7 @@ class AuthService {
     DateTime Function()? now,
     String? supabaseUrl,
     String? supabaseKey,
+    String? workerBaseUrl,
     this.trialDays = defaultTrialDays,
   })  : _storage = storage ?? const FlutterSecureStorage(aOptions: AndroidOptions()),
         // Приватный named-параметр нельзя передать из тестов (другая library),
@@ -39,7 +63,9 @@ class AuthService {
         // ignore: prefer_initializing_formals
         _supabaseUrl = supabaseUrl,
         // ignore: prefer_initializing_formals
-        _supabaseKey = supabaseKey;
+        _supabaseKey = supabaseKey,
+        // ignore: prefer_initializing_formals
+        _workerBaseUrl = workerBaseUrl;
 
   /// Единственный экземпляр для продакшена (см. Этап 4 — main.dart).
   static final AuthService instance = AuthService();
@@ -69,6 +95,8 @@ class AuthService {
   static const kRefreshTokenKey = 'auth_refresh_token';
   static const kUserIdKey = 'auth_user_id';
   static const kTokenExpiresAtKey = 'auth_token_expires_at';
+  static const kDeviceIdKey = 'auth_device_id';
+  static const kSubscriptionKey = 'auth_subscription_json';
 
   /// Запас до истечения access-токена, после которого нужен refresh.
   static const Duration tokenRefreshLeeway = Duration(seconds: 30);
@@ -78,6 +106,7 @@ class AuthService {
   final DateTime Function() _now;
   final String? _supabaseUrl;
   final String? _supabaseKey;
+  final String? _workerBaseUrl;
   final int trialDays;
 
   /// Реактивный статус доступа — слушают AuthGate и UI-карточки.
@@ -88,7 +117,10 @@ class AuthService {
   String? _userEmail;
   String? _refreshToken;
   String? _userId;
+  String? _deviceId;
+  SubscriptionInfo? _subscription;
   DateTime? _tokenExpiresAt;
+  bool _lastRefreshDeviceLimit = false;
   Future<TokenRefreshStatus>? _refreshInFlight;
   int _sessionEpoch = 0;
   DateTime? _trialStartedAt;
@@ -96,6 +128,9 @@ class AuthService {
   bool _clockTampered = false;
   bool _ready = false;
   bool _offline = false;
+  // Запоминать ли сессию в secure storage (флаг «Запомнить меня»).
+  // Действует и для последующих refresh, пока сессия активна.
+  bool _rememberSession = true;
 
   bool get isReady => _ready;
 
@@ -110,6 +145,47 @@ class AuthService {
   int get trialDaysLeft => trialDaysLeftAt(_trialStartedAt, now: _now(), trialDays: trialDays);
 
   String? get userEmail => _userEmail;
+
+  SubscriptionInfo? get subscription => _subscription;
+
+  /// Постоянный ID устройства. Лениво генерируется (16 случайных байт → hex)
+  /// при первом обращении и сохраняется в secure storage; не сбрасывается
+  /// при выходе/инвалидации сессии и не зависит от «Запомнить меня».
+  String get deviceId {
+    final existing = _deviceId;
+    if (existing != null && existing.isNotEmpty) return existing;
+    final id = _generateDeviceId();
+    _deviceId = id;
+    // Запись best-effort: геттер синхронный.
+    try {
+      _writeSecure(kDeviceIdKey, id).catchError((_) {});
+    } catch (_) {}
+    return id;
+  }
+
+  static String _generateDeviceId() {
+    final rnd = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rnd.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  String get _deviceName {
+    try {
+      final host = Platform.localHostname.trim();
+      if (host.isNotEmpty) return host;
+    } catch (_) {}
+    try {
+      return Platform.operatingSystem;
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
+  /// База воркера без завершающего слэша.
+  String get _workerBase {
+    final raw = _workerBaseUrl ?? KeysService.instance.workerBaseUrl;
+    return raw.replaceAll(RegExp(r'/+$'), '');
+  }
 
   // ---------- Инициализация и триал ----------
 
@@ -145,6 +221,7 @@ class AuthService {
         _tokenExpiresAt ??= _jwtExpiry(jwt);
       }
     }
+    _rememberSession = isLoggedIn;
     if (storageFailed) {
       // Не сбрасываем и не перезаписываем сохранённые триал/lastSeen/сессию:
       // работаем в памяти, чтение повторится при следующем запуске.
@@ -152,6 +229,14 @@ class AuthService {
       _ready = true;
       _emit();
       return;
+    }
+    // Постоянный ID устройства: генерируем один раз и храним в secure storage.
+    if ((_deviceId ?? '').isEmpty) {
+      final id = _generateDeviceId();
+      _deviceId = id;
+      try {
+        await _writeSecure(kDeviceIdKey, id);
+      } catch (_) {}
     }
     // Анти-чит: перевод системных часов назад более чем на 10 минут.
     final now = _now().toUtc();
@@ -194,11 +279,27 @@ class AuthService {
     final expiresRaw = await _readSecure(kTokenExpiresAtKey);
     final trialRaw = await _readSecure(kTrialStartedAtKey);
     final lastSeenRaw = await _readSecure(kLastSeenAtKey);
+    final deviceIdRaw = await _readSecure(kDeviceIdKey);
+    final subscriptionRaw = await _readSecure(kSubscriptionKey);
     _sessionToken = token;
     _userEmail = email;
     _refreshToken =
         (refreshRaw != null && refreshRaw.isNotEmpty) ? refreshRaw : null;
     _userId = (userIdRaw != null && userIdRaw.isNotEmpty) ? userIdRaw : null;
+    _deviceId =
+        (deviceIdRaw != null && deviceIdRaw.isNotEmpty) ? deviceIdRaw : null;
+    if (subscriptionRaw != null && subscriptionRaw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(subscriptionRaw);
+        _subscription = decoded is Map<String, dynamic>
+            ? SubscriptionInfo.fromJson(decoded)
+            : null;
+      } catch (_) {
+        _subscription = null;
+      }
+    } else {
+      _subscription = null;
+    }
     _tokenExpiresAt = (expiresRaw != null && expiresRaw.isNotEmpty)
         ? DateTime.tryParse(expiresRaw)?.toUtc()
         : null;
@@ -212,47 +313,108 @@ class AuthService {
 
   // ---------- Онлайн: Supabase Auth REST ----------
 
-  /// Вход по email+паролю: POST /auth/v1/token?grant_type=password.
-  Future<AuthResult> signIn(String email, String password) async {
-    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
-    final key = _supabaseKey ?? KeysService.instance.supabaseKey;
-    if (url == null || key == null) {
-      return const AuthResult.fail(
-          'Supabase не настроен: проверьте SUPABASE_URL и SUPABASE_ANON_KEY в .env.');
-    }
+  /// Вход по email+паролю через воркер: POST {base}/auth/login.
+  /// [rememberMe] == false — сессия не сохраняется в secure storage.
+  Future<AuthResult> signIn(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) async {
     try {
       final response = await _post(
-        Uri.parse('$url/auth/v1/token?grant_type=password'),
-        headers: _headers(key),
-        body: jsonEncode({'email': email, 'password': password}),
+        Uri.parse('$_workerBase/auth/login'),
+        headers: _jsonHeaders(),
+        body: jsonEncode({
+          'email': email,
+          'password': password,
+          'deviceId': deviceId,
+          'deviceName': _deviceName,
+        }),
       );
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final session = _parseSessionResponse(_decodeJson(response), fallbackEmail: email);
+        final session = _parseSessionResponse(
+          _decodeJson(response),
+          fallbackEmail: email,
+        );
         if (session == null) {
           return const AuthResult.fail('Не удалось получить токен сессии.');
         }
+        _rememberSession = rememberMe;
+        await _saveSession(session);
+        return const AuthResult.ok();
+      }
+      if (response.statusCode == 403 &&
+          _isDeviceLimitError(_decodeJson(response))) {
+        return const AuthResult.fail(
+          'Достигнут лимит устройств. Замените устройство, чтобы войти.',
+          errorCode: 'DEVICE_LIMIT_EXCEEDED',
+        );
+      }
+      if (response.statusCode == 400 || response.statusCode == 401) {
+        return const AuthResult.fail('Неверный email или пароль.');
+      }
+      return AuthResult.fail(_workerHttpError(response));
+    } catch (e) {
+      return AuthResult.fail(_workerNetworkError(e));
+    }
+  }
+
+  /// Замена устройства: POST {base}/auth/replace-device.
+  Future<AuthResult> replaceDevice(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) async {
+    try {
+      final response = await _post(
+        Uri.parse('$_workerBase/auth/replace-device'),
+        headers: _jsonHeaders(),
+        body: jsonEncode({
+          'email': email,
+          'password': password,
+          'deviceId': deviceId,
+          'deviceName': _deviceName,
+        }),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final session = _parseSessionResponse(
+          _decodeJson(response),
+          fallbackEmail: email,
+        );
+        if (session == null) {
+          return const AuthResult.fail('Не удалось получить токен сессии.');
+        }
+        _rememberSession = rememberMe;
         await _saveSession(session);
         return const AuthResult.ok();
       }
       if (response.statusCode == 400 || response.statusCode == 401) {
-        final data = _decodeJson(response);
-        final errorCode = data?['error_code'];
-        final message = (data?['message'] as String?) ?? '';
-        if (errorCode == 'email_not_confirmed' ||
-            message.toLowerCase().contains('email not confirmed')) {
-          return const AuthResult.fail(
-              'Подтвердите email по ссылке из письма, затем войдите.');
-        }
         return const AuthResult.fail('Неверный email или пароль.');
       }
-      return AuthResult.fail(_httpError(response));
+      return AuthResult.fail(_workerHttpError(response));
     } catch (e) {
-      return AuthResult.fail(_networkError(e));
+      return AuthResult.fail(_workerNetworkError(e));
     }
   }
 
+  bool _isDeviceLimitError(Map<String, dynamic>? data) {
+    if (data == null) return false;
+    final code = data['code'] ?? data['error'] ?? data['error_code'];
+    if (code is String && code.toUpperCase() == 'DEVICE_LIMIT_EXCEEDED') {
+      return true;
+    }
+    final message = data['message'];
+    return message is String &&
+        message.toUpperCase().contains('DEVICE_LIMIT_EXCEEDED');
+  }
+
   /// Регистрация: POST /auth/v1/signup.
-  Future<AuthResult> signUp(String email, String password) async {
+  /// [rememberMe] == false — сессия не сохраняется в secure storage.
+  Future<AuthResult> signUp(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) async {
     final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
     final key = _supabaseKey ?? KeysService.instance.supabaseKey;
     if (url == null || key == null) {
@@ -268,8 +430,9 @@ class AuthService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final session = _parseSessionResponse(_decodeJson(response), fallbackEmail: email);
         if (session != null) {
-          await _saveSession(session);
-          return const AuthResult.ok();
+          // Возврат сессии из Supabase — входим через воркер, чтобы получить
+          // актуальные deviceId/подписку/токены.
+          return await signIn(email, password, rememberMe: rememberMe);
         }
         return const AuthResult.ok(
           'Регистрация выполнена — подтвердите email по ссылке',
@@ -374,6 +537,48 @@ class AuthService {
     });
   }
 
+  /// Тихая проверка сохранённой сессии при запуске приложения.
+  ///
+  /// Онлайн: подтверждает/обновляет сессию через Supabase. Офлайн (таймаут,
+  /// [SocketException], 5xx): пускает внутрь, если локальный токен не истёк.
+  /// При отказе сервера или истёкшем локальном токене без сети сессия
+  /// очищается из secure storage.
+  Future<StartupSessionResult> restoreSession() async {
+    if (!_ready) await init();
+    if (!isLoggedIn) return StartupSessionResult.none;
+    final refreshToken = _refreshToken;
+    if (refreshToken == null || refreshToken.isEmpty) {
+      if (_isTokenExpired()) {
+        await _invalidateSession(_sessionEpoch);
+        return StartupSessionResult.offlineExpired;
+      }
+      _offline = true;
+      _emit();
+      return StartupSessionResult.offline;
+    }
+    _lastRefreshDeviceLimit = false;
+    final status = await ensureTokenStatus(force: true);
+    switch (status) {
+      case TokenRefreshStatus.fresh:
+        return StartupSessionResult.online;
+      case TokenRefreshStatus.expired:
+        if (_lastRefreshDeviceLimit) {
+          _lastRefreshDeviceLimit = false;
+          return StartupSessionResult.deviceLimit;
+        }
+        return StartupSessionResult.expired;
+      case TokenRefreshStatus.networkError:
+        if (!isLoggedIn) return StartupSessionResult.expired;
+        if (_isTokenExpired()) {
+          await _invalidateSession(_sessionEpoch);
+          return StartupSessionResult.offlineExpired;
+        }
+        _offline = true;
+        _emit();
+        return StartupSessionResult.offline;
+    }
+  }
+
   /// Сбрасывает офлайн-флаг после любого успешного валидного ответа сервера
   /// (refresh, синхронизация и т.п.) и уведомляет слушателей.
   void reportOnline() {
@@ -405,33 +610,30 @@ class AuthService {
     _userEmail = null;
     _refreshToken = null;
     _userId = null;
+    _subscription = null;
     _tokenExpiresAt = null;
     _offline = false;
-    try {
-      await _deleteSecure(kSessionTokenKey);
-      await _deleteSecure(kUserEmailKey);
-      await _deleteSecure(kRefreshTokenKey);
-      await _deleteSecure(kUserIdKey);
-      await _deleteSecure(kTokenExpiresAtKey);
-    } catch (_) {}
+    _rememberSession = false;
+    await _clearStoredSession();
     _emit();
     return TokenRefreshStatus.expired;
   }
 
-  /// Выход: best-effort POST /auth/v1/logout, очистка сессии.
-  /// Триал (`auth_trial_started_at`) и анти-чит (`auth_last_seen_at`) не сбрасываются.
+  /// Выход: best-effort POST {base}/auth/logout, очистка сессии.
+  /// Триал (`auth_trial_started_at`), анти-чит (`auth_last_seen_at`)
+  /// и постоянный `auth_device_id` не сбрасываются.
   Future<void> signOut() async {
     // Сессия устаревает сразу: незавершённый refresh не применит результат.
     _sessionEpoch++;
     _refreshInFlight = null;
-    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
-    if (isLoggedIn && url != null) {
+    final token = _sessionToken;
+    if (isLoggedIn && token != null && token.isNotEmpty) {
       try {
         await _post(
-          Uri.parse('$url/auth/v1/logout'),
+          Uri.parse('$_workerBase/auth/logout'),
           headers: {
-            ..._headers(_supabaseKey ?? KeysService.instance.supabaseKey ?? ''),
-            'Authorization': 'Bearer $_sessionToken',
+            ..._jsonHeaders(),
+            'Authorization': 'Bearer $token',
           },
         );
         // Ошибки выхода игнорируются — сессия очищается локально в любом случае.
@@ -441,18 +643,33 @@ class AuthService {
     _userEmail = null;
     _refreshToken = null;
     _userId = null;
+    _subscription = null;
     _tokenExpiresAt = null;
     _offline = false;
-    try {
-      await _deleteSecure(kSessionTokenKey);
-      await _deleteSecure(kUserEmailKey);
-      await _deleteSecure(kRefreshTokenKey);
-      await _deleteSecure(kUserIdKey);
-      await _deleteSecure(kTokenExpiresAtKey);
-      // auth_trial_started_at и auth_last_seen_at не удаляем:
-      // выход из аккаунта не должен сбрасывать триал и анти-чит часов.
-    } catch (_) {}
+    _rememberSession = false;
+    // auth_trial_started_at и auth_last_seen_at не удаляем:
+    // выход из аккаунта не должен сбрасывать триал и анти-чит часов.
+    await _clearStoredSession();
     _emit();
+  }
+
+  /// Удаляет ключи сессии из secure storage. Каждый ключ удаляется независимо,
+  /// чтобы ошибка одного не оставила остальные токены в хранилище.
+  /// Триал, `auth_last_seen_at` и `auth_device_id` не затрагиваются.
+  Future<void> _clearStoredSession() async {
+    const keys = [
+      kSessionTokenKey,
+      kUserEmailKey,
+      kRefreshTokenKey,
+      kUserIdKey,
+      kTokenExpiresAtKey,
+      kSubscriptionKey,
+    ];
+    for (final key in keys) {
+      try {
+        await _deleteSecure(key);
+      } catch (_) {}
+    }
   }
 
   // ---------- Внутреннее ----------
@@ -466,7 +683,7 @@ class AuthService {
     _emit();
   }
 
-  /// Записывает сессию в память и secure storage без событий статуса.
+  /// Записывает сессию в память и (если «Запомнить меня») в secure storage.
   /// Отсутствующие в ответе поля очищают соответствующие ключи.
   Future<void> _applySession(_SessionData session) async {
     _sessionToken = session.token;
@@ -474,6 +691,22 @@ class AuthService {
     _refreshToken = session.refreshToken;
     _userId = session.userId;
     _tokenExpiresAt = session.expiresAt?.toUtc();
+    _subscription = session.subscription;
+    final sessionDevice = session.deviceId;
+    final effectiveDevice =
+        (sessionDevice != null && sessionDevice.isNotEmpty)
+            ? sessionDevice
+            : deviceId;
+    _deviceId = effectiveDevice;
+    // Постоянный ID устройства храним всегда, даже без «Запомнить меня».
+    try {
+      await _writeSecure(kDeviceIdKey, effectiveDevice);
+    } catch (_) {}
+    if (!_rememberSession) {
+      // Вход без запоминания: токены остаются только в памяти.
+      await _clearStoredSession();
+      return;
+    }
     try {
       await _writeSecure(kSessionTokenKey, session.token);
       await _writeSecure(kUserEmailKey, session.email);
@@ -489,6 +722,15 @@ class AuthService {
       } else {
         await _deleteSecure(kUserIdKey);
       }
+      final savedSubscription = _subscription;
+      if (savedSubscription != null) {
+        await _writeSecure(
+          kSubscriptionKey,
+          jsonEncode(savedSubscription.toJson()),
+        );
+      } else {
+        await _deleteSecure(kSubscriptionKey);
+      }
       final expiresAt = session.expiresAt;
       if (expiresAt != null) {
         await _writeSecure(kTokenExpiresAtKey, expiresAt.toUtc().toIso8601String());
@@ -496,6 +738,13 @@ class AuthService {
         await _deleteSecure(kTokenExpiresAtKey);
       }
     } catch (_) {}
+  }
+
+  /// Строгая проверка локального срока токена (без запаса) — для офлайн-веток.
+  bool _isTokenExpired() {
+    final expiresAt = _tokenExpiresAt;
+    if (expiresAt == null) return false;
+    return !_now().toUtc().isBefore(expiresAt);
   }
 
   bool _isAccessTokenExpired() {
@@ -509,15 +758,17 @@ class AuthService {
     String refreshToken,
     int epoch,
   ) async {
-    final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
-    final key = _supabaseKey ?? KeysService.instance.supabaseKey;
-    if (url == null || key == null) return TokenRefreshStatus.networkError;
+    if (_workerBase.isEmpty) return TokenRefreshStatus.networkError;
     try {
       final response = await _post(
-        Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
-        headers: _headers(key),
-        body: jsonEncode({'refresh_token': refreshToken}),
+        Uri.parse('$_workerBase/auth/refresh'),
+        headers: _jsonHeaders(),
+        body: jsonEncode({
+          'refresh_token': refreshToken,
+          'deviceId': deviceId,
+        }),
         notifyOnline: false,
+        label: 'Auth worker',
       );
       // Результат устарел (signOut/смена сессии), пока шёл запрос.
       if (epoch != _sessionEpoch || !isLoggedIn) {
@@ -531,7 +782,15 @@ class AuthService {
           return TokenRefreshStatus.networkError;
         }
         // 429 — временное ограничение, сессию не сбрасываем.
-        if (status == 429) return TokenRefreshStatus.networkError;
+        if (status == 429) {
+          _markOffline(epoch);
+          return TokenRefreshStatus.networkError;
+        }
+        // 403 DEVICE_LIMIT_EXCEEDED — устройство больше не активно.
+        if (status == 403 && _isDeviceLimitError(_decodeJson(response))) {
+          _lastRefreshDeviceLimit = true;
+          return await _invalidateSession(epoch);
+        }
         // Прочие 4xx (400/401/403/422 и т.п.) — refresh-токен недействителен.
         return await _invalidateSession(epoch);
       }
@@ -571,12 +830,12 @@ class AuthService {
     final jwt = decodeJwtPayload(token);
     final user = data['user'];
     final userMap = user is Map<String, dynamic> ? user : const <String, dynamic>{};
-    final rawEmail = userMap['email'];
+    final rawEmail = userMap['email'] ?? data['email'];
     final email = rawEmail is String && rawEmail.isNotEmpty ? rawEmail : fallbackEmail;
     final rawRefresh = data['refresh_token'];
     final refreshToken =
         rawRefresh is String && rawRefresh.isNotEmpty ? rawRefresh : fallbackRefreshToken;
-    final rawId = userMap['id'];
+    final rawId = userMap['id'] ?? data['user_id'];
     String? userId = rawId is String && rawId.isNotEmpty ? rawId : null;
     if (userId == null) {
       final sub = jwt?['sub'];
@@ -584,12 +843,28 @@ class AuthService {
     }
     userId ??= fallbackUserId;
     final expiresAt = _parseExpiresAt(data) ?? _jwtExpiry(jwt);
+    final rawDevice = data['device_id'] ??
+        data['deviceId'] ??
+        userMap['device_id'] ??
+        userMap['deviceId'];
+    final deviceId =
+        rawDevice is String && rawDevice.isNotEmpty ? rawDevice : null;
+    SubscriptionInfo? subscription;
+    final rawSubscription = data['subscription'];
+    if (rawSubscription is Map<String, dynamic>) {
+      subscription = SubscriptionInfo.fromJson(rawSubscription);
+    } else if (rawSubscription is Map) {
+      subscription =
+          SubscriptionInfo.fromJson(Map<String, dynamic>.from(rawSubscription));
+    }
     return _SessionData(
       token: token,
       email: email,
       refreshToken: refreshToken,
       userId: userId,
       expiresAt: expiresAt,
+      deviceId: deviceId,
+      subscription: subscription,
     );
   }
 
@@ -674,6 +949,7 @@ class AuthService {
     Map<String, String>? headers,
     Object? body,
     bool notifyOnline = true,
+    String label = 'Supabase auth',
   }) async {
     final client = _client;
     final response = await HttpRetry.send(
@@ -681,7 +957,7 @@ class AuthService {
               ? client.post(uri, headers: headers, body: body)
               : http.post(uri, headers: headers, body: body))
           .timeout(networkTimeout),
-      label: 'Supabase auth',
+      label: label,
       retries: 0,
     );
     if (notifyOnline &&
@@ -698,6 +974,34 @@ class AuthService {
         'Authorization': 'Bearer $key',
         'Content-Type': 'application/json',
       };
+
+  Map<String, String> _jsonHeaders() => {
+        'Content-Type': 'application/json',
+      };
+
+  String _workerHttpError(http.Response response) {
+    String detail = '';
+    try {
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      if (body is Map<String, dynamic>) {
+        final msg = body['message'] ?? body['error'];
+        if (msg is String) detail = msg;
+      }
+    } catch (_) {}
+    final text = detail.trim();
+    if (text.isNotEmpty) return text;
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      return 'Доступ запрещён.';
+    }
+    return 'Ошибка сервера ${response.statusCode}.';
+  }
+
+  String _workerNetworkError(Object e) {
+    if (e is TimeoutException) {
+      return 'Сервер не отвечает (таймаут). Проверьте интернет.';
+    }
+    return 'Нет подключения к серверу. Проверьте интернет.';
+  }
 
   Map<String, dynamic>? _decodeJson(http.Response response) {
     try {
@@ -774,6 +1078,8 @@ class _SessionData {
     required this.refreshToken,
     required this.userId,
     required this.expiresAt,
+    this.deviceId,
+    this.subscription,
   });
 
   final String token;
@@ -781,4 +1087,6 @@ class _SessionData {
   final String? refreshToken;
   final String? userId;
   final DateTime? expiresAt;
+  final String? deviceId;
+  final SubscriptionInfo? subscription;
 }

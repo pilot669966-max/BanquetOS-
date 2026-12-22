@@ -8,19 +8,26 @@ import '../utils/formatters.dart';
 
 /// Форма параметров заказа (bottom-sheet): заказчик, кол-во гостей, дата,
 /// статус, процент/сумма предоплаты. Возвращает true, если заказ сохранён.
-Future<bool> showOrderFormSheet(BuildContext context, {BanquetOrder? order}) async {
+Future<bool> showOrderFormSheet(
+  BuildContext context, {
+  BanquetOrder? order,
+  BanquetOrder? draft,
+}) async {
+  assert(order == null || draft == null);
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => _OrderFormSheet(order: order),
+    builder: (ctx) => _OrderFormSheet(order: order, draft: draft),
   );
   return result ?? false;
 }
 
 class _OrderFormSheet extends StatefulWidget {
-  const _OrderFormSheet({this.order});
+  const _OrderFormSheet({this.order, this.draft})
+      : assert(order == null || draft == null);
 
   final BanquetOrder? order;
+  final BanquetOrder? draft;
 
   @override
   State<_OrderFormSheet> createState() => _OrderFormSheetState();
@@ -44,7 +51,7 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
   @override
   void initState() {
     super.initState();
-    final order = widget.order;
+    final order = widget.order ?? widget.draft;
     _customerCtrl = TextEditingController(text: order?.customer ?? '');
     _guestsCtrl = TextEditingController(
       text: order != null && order.guestCount > 0 ? '${order.guestCount}' : '',
@@ -62,7 +69,9 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
           ? AppFormats.number(order.prepaymentAmount)
           : '',
     );
-    if (order == null) {
+    final draftHasDishes =
+        widget.draft != null && widget.draft!.dishes.isNotEmpty;
+    if (widget.order == null && !draftHasDishes) {
       _templates = DatabaseService.instance.getMenuTemplates();
     }
   }
@@ -154,28 +163,44 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
     final percent = (parseDecimal(_percentCtrl.text) ?? 0).clamp(0.0, 100.0);
     final amount = parseDecimal(_amountCtrl.text) ?? 0;
     final existing = widget.order;
+    final draft = widget.draft;
     final template = existing == null ? _selectedTemplate : null;
-    final order = existing == null
-        ? BanquetOrder(
-            id: newId(),
-            customer: customer,
-            guestCount: guests,
-            eventDate: _date,
-            status: _status,
-            prepaymentPercent: percent,
-            prepaymentAmount: amount,
-            dishes: template == null
-                ? null
-                : _dishesFromTemplate(template, guests),
-          )
-        : existing.copyWith(
-            customer: customer,
-            guestCount: guests,
-            eventDate: _date,
-            status: _status,
-            prepaymentPercent: percent,
-            prepaymentAmount: amount,
-          );
+    final BanquetOrder order;
+    if (existing != null) {
+      order = existing.copyWith(
+        customer: customer,
+        guestCount: guests,
+        eventDate: _date,
+        status: _status,
+        prepaymentPercent: percent,
+        prepaymentAmount: amount,
+      );
+    } else if (draft != null) {
+      order = draft.copyWith(
+        customer: customer,
+        guestCount: guests,
+        eventDate: _date,
+        status: _status,
+        prepaymentPercent: percent,
+        prepaymentAmount: amount,
+        dishes: template == null
+            ? null
+            : _dishesFromTemplate(template, guests),
+      );
+    } else {
+      order = BanquetOrder(
+        id: newId(),
+        customer: customer,
+        guestCount: guests,
+        eventDate: _date,
+        status: _status,
+        prepaymentPercent: percent,
+        prepaymentAmount: amount,
+        dishes: template == null
+            ? null
+            : _dishesFromTemplate(template, guests),
+      );
+    }
     setState(() => _saving = true);
     try {
       await DatabaseService.instance.saveOrder(order);
@@ -195,6 +220,8 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isNew = widget.order == null;
+    final draft = widget.draft;
+    final hasDraftDishes = draft != null && draft.dishes.isNotEmpty;
     final selectedTemplate = _selectedTemplate;
     final scaleRatio =
         selectedTemplate == null ? null : _scaleRatio(selectedTemplate);
@@ -249,7 +276,14 @@ class _OrderFormSheetState extends State<_OrderFormSheet> {
                 ),
               ],
             ),
-            if (isNew && _templates.isNotEmpty) ...[
+            if (isNew && hasDraftDishes) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Блюд: ${draft.dishes.length} · гостей: $_guestsCount',
+                style: theme.textTheme.bodyMedium,
+              ),
+            ],
+            if (isNew && !hasDraftDishes && _templates.isNotEmpty) ...[
               const SizedBox(height: 8),
               DropdownButtonFormField<String?>(
                 initialValue: _selectedTemplateId,

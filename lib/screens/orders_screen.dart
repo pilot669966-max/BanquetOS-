@@ -8,8 +8,10 @@ import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
 import '../widgets/banquet_pattern_background.dart';
 import 'banquet_screen.dart';
+import 'estimates/quick_estimate_screen.dart';
 import 'menu_templates_screen.dart';
 import 'order_form_sheet.dart';
+import 'orders/order_import_screen.dart';
 
 /// Экран 1: «Заказы» — список банкетов с живым поиском по заказчику
 /// и фильтром по статусам (SPEC.md, этап 4).
@@ -36,6 +38,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (!mounted || !saved) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(order == null ? 'Заказ создан' : 'Заказ сохранён')),
+    );
+  }
+
+  Future<void> _openOrderImport() async {
+    final orderId = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const OrderImportScreen()),
+    );
+    if (!mounted || orderId == null || orderId.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Заказ создан из импорта')),
     );
   }
 
@@ -86,6 +98,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
               onPressed: () => _openOrderForm(),
               icon: const Icon(LucideIcons.plus, size: 18),
               label: const Text('Новый заказ'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _openOrderImport,
+              icon: const Icon(LucideIcons.fileUp, size: 18),
+              label: const Text('Импорт заказа'),
             ),
           ),
           const SizedBox(height: 8),
@@ -200,6 +221,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
         appBar: AppBar(
           title: const Text('Заказы'),
           actions: [
+            IconButton(
+              tooltip: 'Быстрый калькулятор сметы',
+              icon: const Icon(LucideIcons.calculator, size: 18),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const QuickEstimateScreen(),
+                  ),
+                );
+              },
+            ),
             PopupMenuButton<String>(
               tooltip: 'Действия',
               icon: const Icon(LucideIcons.moreVertical, size: 18),

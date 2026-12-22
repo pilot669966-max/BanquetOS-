@@ -24,6 +24,7 @@ void main() {
       now: clock ?? () => now ?? fixedNow,
       supabaseUrl: 'https://example.supabase.co',
       supabaseKey: 'anon-key',
+      workerBaseUrl: 'https://worker.test',
     );
   }
 
@@ -213,8 +214,13 @@ void main() {
     test('signIn: успех сохраняет токен и email', () async {
       FlutterSecureStorage.setMockInitialValues({});
       final client = MockClient((request) async {
-        expect(request.url.path, '/auth/v1/token');
-        expect(request.url.queryParameters['grant_type'], 'password');
+        expect(request.method, 'POST');
+        expect(request.url.toString(), 'https://worker.test/auth/login');
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['email'], 'chef@example.com');
+        expect(body['password'], 'secret1');
+        expect((body['deviceId'] as String).isNotEmpty, isTrue);
+        expect((body['deviceName'] as String).isNotEmpty, isTrue);
         return http.Response(
           jsonEncode({
             'access_token': 'token-123',
@@ -253,14 +259,14 @@ void main() {
       expect(service.isLoggedIn, isFalse);
     });
 
-    test('signIn: email_not_confirmed → просьба подтвердить email', () async {
+    test('signIn: 403 DEVICE_LIMIT_EXCEEDED → errorCode без входа', () async {
       FlutterSecureStorage.setMockInitialValues({});
       final client = MockClient((request) async => http.Response(
             jsonEncode({
-              'error_code': 'email_not_confirmed',
-              'message': 'Email not confirmed',
+              'code': 'DEVICE_LIMIT_EXCEEDED',
+              'message': 'Device limit exceeded',
             }),
-            400,
+            403,
           ));
       final service = makeService(client: client);
       await service.init();
@@ -268,8 +274,66 @@ void main() {
       final result = await service.signIn('chef@example.com', 'secret1');
 
       expect(result.success, isFalse);
-      expect(result.errorMessage,
-          'Подтвердите email по ссылке из письма, затем войдите.');
+      expect(result.errorCode, 'DEVICE_LIMIT_EXCEEDED');
+      expect(service.isLoggedIn, isFalse);
+      expect(await storage.read(key: AuthService.kSessionTokenKey), isNull);
+    });
+
+    test('replaceDevice: успех сохраняет сессию и подписку', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final expires = fixedNow.add(const Duration(hours: 1));
+      final client = MockClient((request) async {
+        expect(request.url.path, '/auth/replace-device');
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['email'], 'chef@example.com');
+        expect(body['password'], 'secret1');
+        expect((body['deviceId'] as String).isNotEmpty, isTrue);
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-replaced',
+            'refresh_token': 'refresh-replaced',
+            'expires_at': expires.millisecondsSinceEpoch ~/ 1000,
+            'user': {'id': 'user-1', 'email': 'chef@example.com'},
+            'subscription': {
+              'plan': 'pro',
+              'status': 'active',
+              'expires_at':
+                  fixedNow.add(const Duration(days: 30)).millisecondsSinceEpoch ~/
+                      1000,
+            },
+          }),
+          200,
+        );
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.replaceDevice('chef@example.com', 'secret1');
+
+      expect(result.success, isTrue);
+      expect(service.isLoggedIn, isTrue);
+      expect(service.accessToken, 'access-replaced');
+      expect(service.statusNotifier.value.state, AuthAccessState.authenticated);
+      expect(service.subscription?.plan, 'pro');
+      expect(service.subscription?.status, 'active');
+      expect(await storage.read(key: AuthService.kSessionTokenKey),
+          'access-replaced');
+      expect(await storage.read(key: AuthService.kSubscriptionKey), isNotNull);
+    });
+
+    test('replaceDevice: 401 → неверный email или пароль', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({'error': 'invalid_credentials'}),
+            401,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.replaceDevice('chef@example.com', 'wrong');
+
+      expect(result.success, isFalse);
+      expect(result.errorMessage, 'Неверный email или пароль.');
       expect(service.isLoggedIn, isFalse);
     });
 
@@ -545,11 +609,21 @@ void main() {
         () async {
       FlutterSecureStorage.setMockInitialValues({});
       final client = MockClient((request) async {
-        expect(request.url.path, '/auth/v1/signup');
+        if (request.url.path == '/auth/v1/signup') {
+          return http.Response(
+            jsonEncode({
+              'access_token': 'signup-token',
+              'refresh_token': 'signup-refresh',
+              'user': {'id': 'user-1', 'email': 'chef@example.com'},
+            }),
+            200,
+          );
+        }
+        expect(request.url.path, '/auth/login');
         return http.Response(
           jsonEncode({
-            'access_token': 'signup-token',
-            'refresh_token': 'signup-refresh',
+            'access_token': 'login-token',
+            'refresh_token': 'login-refresh',
             'user': {'id': 'user-1', 'email': 'chef@example.com'},
           }),
           200,
@@ -564,8 +638,8 @@ void main() {
       expect(service.isLoggedIn, isTrue);
       expect(service.statusNotifier.value.state, AuthAccessState.authenticated);
       expect(service.statusNotifier.value.isOffline, isFalse);
-      expect(await storage.read(key: AuthService.kSessionTokenKey), 'signup-token');
-      expect(await storage.read(key: AuthService.kRefreshTokenKey), 'signup-refresh');
+      expect(await storage.read(key: AuthService.kSessionTokenKey), 'login-token');
+      expect(await storage.read(key: AuthService.kRefreshTokenKey), 'login-refresh');
     });
 
     test('signOut очищает сессию и isOffline, но не трогает триал и анти-чит',
@@ -854,10 +928,11 @@ void main() {
       final client = MockClient((request) async {
         requests++;
         expect(request.method, 'POST');
-        expect(request.url.path, '/auth/v1/token');
-        expect(request.url.queryParameters['grant_type'], 'refresh_token');
-        expect(request.headers['apikey'], 'anon-key');
-        expect(jsonDecode(request.body)['refresh_token'], 'refresh-old');
+        expect(request.url.path, '/auth/refresh');
+        expect(request.headers['apikey'], isNull);
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['refresh_token'], 'refresh-old');
+        expect((body['deviceId'] as String).isNotEmpty, isTrue);
         return refreshOkResponse(
           accessToken: 'access-new',
           refreshToken: 'refresh-new',
@@ -1100,7 +1175,7 @@ void main() {
         storedSession(expiresAt: expires.toIso8601String()),
       );
       final client = MockClient((request) async {
-        if (request.url.path.endsWith('/auth/v1/logout')) {
+        if (request.url.path.endsWith('/auth/logout')) {
           return http.Response('', 204);
         }
         await Future<void>.delayed(const Duration(milliseconds: 60));
@@ -1254,6 +1329,408 @@ void main() {
       expect(service.statusNotifier.value.isOffline, isTrue);
       expect(service.isLoggedIn, isTrue);
       expect(await storage.read(key: AuthService.kRefreshTokenKey), 'refresh-old');
+    });
+  });
+
+  group('Запоминание сессии и restoreSession', () {
+    const sessionKeys = [
+      AuthService.kSessionTokenKey,
+      AuthService.kUserEmailKey,
+      AuthService.kRefreshTokenKey,
+      AuthService.kUserIdKey,
+      AuthService.kTokenExpiresAtKey,
+      AuthService.kSubscriptionKey,
+    ];
+
+    test('signIn rememberMe: false не пишет сессию и очищает старую',
+        () async {
+      final oldExpires = fixedNow.add(const Duration(hours: 1));
+      FlutterSecureStorage.setMockInitialValues({
+        ...storedSession(expiresAt: oldExpires.toIso8601String()),
+        AuthService.kDeviceIdKey: 'old-device',
+      });
+      final client = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-mem',
+            'refresh_token': 'refresh-mem',
+            'expires_at':
+                fixedNow.add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
+                    1000,
+            'user': {'id': 'user-1', 'email': 'chef@example.com'},
+          }),
+          200,
+        );
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.signIn(
+        'chef@example.com',
+        'secret1',
+        rememberMe: false,
+      );
+
+      expect(result.success, isTrue);
+      expect(service.accessToken, 'access-mem');
+      expect(service.statusNotifier.value.state, AuthAccessState.authenticated);
+      for (final key in sessionKeys) {
+        expect(await storage.read(key: key), isNull, reason: key);
+      }
+      // Постоянный ID устройства не зависит от «Запомнить меня».
+      expect(
+        await storage.read(key: AuthService.kDeviceIdKey),
+        'old-device',
+      );
+    });
+
+    test('signIn rememberMe: true сохраняет сессию (по умолчанию)', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final client = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-remember',
+            'refresh_token': 'refresh-remember',
+            'device_id': 'device-42',
+            'user': {'id': 'user-1', 'email': 'chef@example.com'},
+          }),
+          200,
+        );
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.signIn('chef@example.com', 'secret1');
+
+      expect(result.success, isTrue);
+      expect(
+        await storage.read(key: AuthService.kSessionTokenKey),
+        'access-remember',
+      );
+      expect(
+        await storage.read(key: AuthService.kDeviceIdKey),
+        'device-42',
+      );
+    });
+
+    test('refresh при rememberMe: false не пишет токен в storage', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final expired = fixedNow.subtract(const Duration(minutes: 1));
+      final client = MockClient((request) async {
+        if (request.url.path == '/auth/refresh') {
+          return refreshOkResponse(
+            accessToken: 'access-refreshed',
+            refreshToken: 'refresh-refreshed',
+            expiresAt: fixedNow.add(const Duration(hours: 1)),
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'access_token': 'access-mem',
+            'refresh_token': 'refresh-mem',
+            'expires_at': expired.millisecondsSinceEpoch ~/ 1000,
+            'user': {'id': 'user-1', 'email': 'chef@example.com'},
+          }),
+          200,
+        );
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.signIn(
+        'chef@example.com',
+        'secret1',
+        rememberMe: false,
+      );
+      expect(result.success, isTrue);
+      expect(await service.ensureFreshAccessToken(), isTrue);
+      expect(service.accessToken, 'access-refreshed');
+      for (final key in sessionKeys) {
+        expect(await storage.read(key: key), isNull, reason: key);
+      }
+      expect(
+        await storage.read(key: AuthService.kDeviceIdKey),
+        isNotNull,
+      );
+    });
+
+    test('signOut сохраняет постоянный device_id и удаляет ключи сессии',
+        () async {
+      FlutterSecureStorage.setMockInitialValues({
+        ...storedSession(
+          expiresAt: fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+        ),
+        AuthService.kDeviceIdKey: 'device-1',
+      });
+      final client = MockClient((request) async => http.Response('', 204));
+      final service = makeService(client: client);
+      await service.init();
+
+      await service.signOut();
+
+      expect(service.isLoggedIn, isFalse);
+      for (final key in sessionKeys) {
+        expect(await storage.read(key: key), isNull, reason: key);
+      }
+      expect(
+        await storage.read(key: AuthService.kDeviceIdKey),
+        'device-1',
+      );
+      expect(
+        await storage.read(key: AuthService.kTrialStartedAtKey),
+        fixedNow.toIso8601String(),
+      );
+    });
+
+    test('restoreSession: нет сессии → none без сети', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response('', 500);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.restoreSession(), StartupSessionResult.none);
+      expect(requests, 0);
+    });
+
+    test('restoreSession: refresh успешен → online', () async {
+      FlutterSecureStorage.setMockInitialValues(
+        storedSession(
+          expiresAt: fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+        ),
+      );
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return refreshOkResponse(
+          accessToken: 'access-online',
+          expiresAt: fixedNow.add(const Duration(hours: 2)),
+        );
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.restoreSession(), StartupSessionResult.online);
+      expect(requests, 1);
+      expect(service.accessToken, 'access-online');
+      expect(service.statusNotifier.value.isOffline, isFalse);
+      expect(
+        await storage.read(key: AuthService.kSessionTokenKey),
+        'access-online',
+      );
+    });
+
+    test('restoreSession: 401/403 → expired, сессия очищена', () async {
+      for (final status in [401, 403]) {
+        FlutterSecureStorage.setMockInitialValues(
+          storedSession(
+            expiresAt: fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+          ),
+        );
+        final client = MockClient((request) async => http.Response(
+              jsonEncode({'error': 'invalid_grant'}),
+              status,
+            ));
+        final service = makeService(client: client);
+        await service.init();
+
+        expect(
+          await service.restoreSession(),
+          StartupSessionResult.expired,
+          reason: '$status',
+        );
+        expect(service.isLoggedIn, isFalse, reason: '$status');
+        for (final key in sessionKeys) {
+          expect(await storage.read(key: key), isNull, reason: '$status $key');
+        }
+      }
+    });
+
+    test('restoreSession: нет сети + валидный токен → offline', () async {
+      FlutterSecureStorage.setMockInitialValues(
+        storedSession(
+          expiresAt: fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+        ),
+      );
+      final client = MockClient((request) async {
+        throw http.ClientException('Нет сети');
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.restoreSession(), StartupSessionResult.offline);
+      expect(service.isLoggedIn, isTrue);
+      expect(service.accessToken, 'old-token');
+      expect(service.statusNotifier.value.isOffline, isTrue);
+      expect(
+        await storage.read(key: AuthService.kSessionTokenKey),
+        'old-token',
+      );
+    });
+
+    test('restoreSession: нет сети + истёкший токен → offlineExpired, очистка',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(
+        storedSession(
+          expiresAt:
+              fixedNow.subtract(const Duration(minutes: 1)).toIso8601String(),
+        ),
+      );
+      final client = MockClient((request) async {
+        throw http.ClientException('Нет сети');
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(
+        await service.restoreSession(),
+        StartupSessionResult.offlineExpired,
+      );
+      expect(service.isLoggedIn, isFalse);
+      for (final key in sessionKeys) {
+        expect(await storage.read(key: key), isNull, reason: key);
+      }
+    });
+
+    test('restoreSession: нет refresh + валидный токен → offline без сети',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(
+        storedSession(
+          refreshToken: null,
+          expiresAt: fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+        ),
+      );
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response('', 500);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.restoreSession(), StartupSessionResult.offline);
+      expect(requests, 0);
+      expect(service.isLoggedIn, isTrue);
+      expect(service.statusNotifier.value.isOffline, isTrue);
+    });
+
+    test('restoreSession: нет refresh + истёкший токен → offlineExpired, очистка',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(
+        storedSession(
+          refreshToken: null,
+          expiresAt:
+              fixedNow.subtract(const Duration(minutes: 1)).toIso8601String(),
+        ),
+      );
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response('', 500);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.restoreSession(), StartupSessionResult.offlineExpired);
+      expect(requests, 0);
+      expect(service.isLoggedIn, isFalse);
+      for (final key in sessionKeys) {
+        expect(await storage.read(key: key), isNull, reason: key);
+      }
+    });
+
+    test('restoreSession: 403 DEVICE_LIMIT_EXCEEDED → deviceLimit, очистка',
+        () async {
+      FlutterSecureStorage.setMockInitialValues({
+        ...storedSession(
+          expiresAt: fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+        ),
+        AuthService.kDeviceIdKey: 'device-1',
+      });
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({'code': 'DEVICE_LIMIT_EXCEEDED'}),
+            403,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.restoreSession(), StartupSessionResult.deviceLimit);
+      expect(service.isLoggedIn, isFalse);
+      for (final key in sessionKeys) {
+        expect(await storage.read(key: key), isNull, reason: key);
+      }
+      expect(
+        await storage.read(key: AuthService.kDeviceIdKey),
+        'device-1',
+      );
+    });
+
+    test('restoreSession: нет сети + токен ещё действует 10 с → offline',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(
+        storedSession(
+          expiresAt:
+              fixedNow.add(const Duration(seconds: 10)).toIso8601String(),
+        ),
+      );
+      final client = MockClient((request) async {
+        throw http.ClientException('Нет сети');
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(await service.restoreSession(), StartupSessionResult.offline);
+      expect(service.isLoggedIn, isTrue);
+      expect(service.statusNotifier.value.isOffline, isTrue);
+    });
+
+    test('restoreSession: подписка восстанавливается из storage', () async {
+      final subscription = SubscriptionInfo(
+        plan: 'pro',
+        status: 'active',
+        expiresAt: fixedNow.add(const Duration(days: 10)),
+      );
+      FlutterSecureStorage.setMockInitialValues({
+        ...storedSession(
+          expiresAt: fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+        ),
+        AuthService.kSubscriptionKey: jsonEncode(subscription.toJson()),
+      });
+      final client = MockClient((request) async {
+        throw http.ClientException('Нет сети');
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      expect(service.subscription?.plan, 'pro');
+      expect(service.subscription?.status, 'active');
+      expect(service.subscription?.expiresAt, subscription.expiresAt);
+    });
+
+    test('refresh без подписки в ответе очищает старую подписку', () async {
+      final expires = fixedNow.subtract(const Duration(minutes: 1));
+      FlutterSecureStorage.setMockInitialValues({
+        ...storedSession(expiresAt: expires.toIso8601String()),
+        AuthService.kSubscriptionKey: jsonEncode({
+          'plan': 'pro',
+          'status': 'active',
+        }),
+      });
+      final client = MockClient((request) async {
+        return refreshOkResponse(
+          expiresAt: fixedNow.add(const Duration(hours: 1)),
+        );
+      });
+      final service = makeService(client: client);
+      await service.init();
+      expect(service.subscription?.plan, 'pro');
+
+      expect(await service.ensureFreshAccessToken(), isTrue);
+      expect(service.subscription, isNull);
+      expect(await storage.read(key: AuthService.kSubscriptionKey), isNull);
     });
   });
 }

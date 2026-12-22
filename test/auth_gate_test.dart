@@ -17,8 +17,10 @@ import 'package:material_ui/material_ui.dart';
 
 /// Фейковый сервис без сети и хранилища: UI-тесты только проверяют гейтинг.
 class _FakeAuthService extends AuthService {
-  _FakeAuthService(AuthStatus status)
-      : super(storage: const FlutterSecureStorage()) {
+  _FakeAuthService(
+    AuthStatus status, {
+    this.startupResult = StartupSessionResult.none,
+  }) : super(storage: const FlutterSecureStorage()) {
     statusNotifier.value = status;
   }
 
@@ -28,8 +30,28 @@ class _FakeAuthService extends AuthService {
   @override
   Future<void> init() async {}
 
+  StartupSessionResult startupResult;
+  Future<StartupSessionResult> Function()? onRestoreSession;
+  int restoreCalls = 0;
+  int signOutCalls = 0;
+  final List<bool> signInRememberMe = [];
+  final List<bool> signUpRememberMe = [];
+
   @override
-  Future<void> signOut() async {}
+  Future<StartupSessionResult> restoreSession() {
+    restoreCalls++;
+    final handler = onRestoreSession;
+    if (handler != null) return handler();
+    return Future.value(startupResult);
+  }
+
+  @override
+  Future<void> signOut() async {
+    signOutCalls++;
+    statusNotifier.value = const AuthStatus(
+      state: AuthAccessState.unauthenticated,
+    );
+  }
 
   Future<AuthResult> Function(String email, String password)? onSignUp;
   Future<AuthResult> Function(String email, String password)? onSignIn;
@@ -39,16 +61,30 @@ class _FakeAuthService extends AuthService {
   final List<String> resetCalls = [];
 
   @override
-  Future<AuthResult> signUp(String email, String password) async {
+  Future<AuthResult> signUp(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) async {
+    signUpRememberMe.add(rememberMe);
     final handler = onSignUp;
-    if (handler == null) return super.signUp(email, password);
+    if (handler == null) {
+      return super.signUp(email, password, rememberMe: rememberMe);
+    }
     return handler(email, password);
   }
 
   @override
-  Future<AuthResult> signIn(String email, String password) async {
+  Future<AuthResult> signIn(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) async {
+    signInRememberMe.add(rememberMe);
     final handler = onSignIn;
-    if (handler == null) return super.signIn(email, password);
+    if (handler == null) {
+      return super.signIn(email, password, rememberMe: rememberMe);
+    }
     return handler(email, password);
   }
 
@@ -838,5 +874,236 @@ void main() {
           .onPressed,
       isNotNull,
     );
+  });
+
+  testWidgets(
+      'AuthGate: во время restoreSession показывает сплэш без AuthScreen',
+      (tester) async {
+    final completer = Completer<StartupSessionResult>();
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.unauthenticated),
+    );
+    service.onRestoreSession = () => completer.future;
+
+    await tester.pumpWidget(app(service));
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(AuthScreen), findsNothing);
+    expect(service.restoreCalls, 1);
+
+    completer.complete(StartupSessionResult.online);
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  for (final result in [
+    StartupSessionResult.online,
+    StartupSessionResult.offline,
+  ]) {
+    testWidgets('AuthGate: restoreSession $result → MainScreen',
+        (tester) async {
+      final service = _FakeAuthService(
+        AuthStatus(
+          state: AuthAccessState.authenticated,
+          userEmail: 'chef@example.com',
+          isOffline: result == StartupSessionResult.offline,
+        ),
+        startupResult: result,
+      );
+      await tester.pumpWidget(app(service));
+      await tester.pumpAndSettle();
+
+      expect(service.restoreCalls, 1);
+      expect(find.byType(MainScreen), findsOneWidget);
+      expect(find.byType(AuthScreen), findsNothing);
+    });
+  }
+
+  testWidgets('AuthGate: expired → AuthScreen с сообщением', (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+      startupResult: StartupSessionResult.expired,
+    );
+    await tester.pumpWidget(app(service));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.text('Сессия истекла. Войдите снова.'), findsOneWidget);
+  });
+
+  testWidgets('AuthGate: offlineExpired → AuthScreen с сообщением',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+      startupResult: StartupSessionResult.offlineExpired,
+    );
+    await tester.pumpWidget(app(service));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(
+      find.text('Нет подключения, срок сессии истёк. Войдите снова.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('AuthGate: deviceLimit → AuthScreen с сообщением',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+      startupResult: StartupSessionResult.deviceLimit,
+    );
+    await tester.pumpWidget(app(service));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(
+      find.text(
+        'Устройство заменено или лимит устройств превышен. Войдите снова.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('AuthGate: notice сбрасывается после успешного входа',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+      startupResult: StartupSessionResult.expired,
+    );
+    await tester.pumpWidget(app(service));
+    await tester.pumpAndSettle();
+    expect(find.text('Сессия истекла. Войдите снова.'), findsOneWidget);
+
+    service.statusNotifier.value = const AuthStatus(
+      state: AuthAccessState.authenticated,
+      userEmail: 'chef@example.com',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MainScreen), findsOneWidget);
+
+    // Даём SnackBar исчезнуть и возвращаемся на экран входа.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    service.statusNotifier.value = const AuthStatus(
+      state: AuthAccessState.trialExpired,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.text('Сессия истекла. Войдите снова.'), findsNothing);
+  });
+
+  testWidgets(
+      'AuthScreen: «Запомнить меня» включён по умолчанию и передаётся в signIn',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    service.onSignIn = (_, _) async => const AuthResult.ok();
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Запомнить меня'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+
+    await fillAndSubmitAuth(
+      tester,
+      email: 'chef@example.com',
+      password: 'secret1',
+      register: false,
+    );
+
+    expect(service.signInRememberMe, [true]);
+  });
+
+  testWidgets(
+      'AuthScreen: переключатель «Запомнить меня» передаёт rememberMe: false',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    service.onSignIn = (_, _) async => const AuthResult.ok();
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Запомнить меня'));
+    await tester.pump();
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+
+    await fillAndSubmitAuth(
+      tester,
+      email: 'chef@example.com',
+      password: 'secret1',
+      register: false,
+    );
+
+    expect(service.signInRememberMe, [false]);
+  });
+
+  testWidgets('AuthScreen: регистрация передаёт rememberMe в signUp',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(state: AuthAccessState.trialExpired),
+    );
+    service.onSignUp = (_, _) async => pendingResult;
+    await tester.pumpWidget(authScreen(service));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Регистрация'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Запомнить меня'));
+    await tester.pump();
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'new@example.com');
+    await tester.enterText(fields.at(1), 'secret1');
+    await tester.tap(
+      find.widgetWithText(ElevatedButton, 'Зарегистрироваться'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(service.signUpRememberMe, [false]);
+  });
+
+  testWidgets('AuthGate: выход из аккаунта возвращает на AuthScreen',
+      (tester) async {
+    final service = _FakeAuthService(
+      const AuthStatus(
+        state: AuthAccessState.authenticated,
+        userEmail: 'chef@example.com',
+      ),
+      startupResult: StartupSessionResult.online,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: AuthGate(
+          service: service,
+          child: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: AuthStatusCard(service: service),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Выйти'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Выйти'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(service.signOutCalls, 1);
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.byType(MainScreen), findsNothing);
   });
 }

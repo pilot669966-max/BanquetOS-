@@ -30,13 +30,60 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   late final AuthService _service;
 
+  /// Идёт тихий bootstrap: init() + restoreSession().
+  bool _bootstrapping = true;
+
+  /// Результат тихой проверки сохранённой сессии.
+  StartupSessionResult? _startupResult;
+
+  /// Сообщение на экране входа (истёкшая сессия).
+  String? _notice;
+
   @override
   void initState() {
     super.initState();
     _service = widget.service ?? AuthService.instance;
-    // Идемпотентно: на свежем устройстве авто-стартует 14-дневный триал.
-    if (!_service.isReady) {
-      _service.init();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    try {
+      // Идемпотентно: на свежем устройстве авто-стартует 14-дневный триал.
+      if (!_service.isReady) {
+        await _service.init();
+      }
+    } catch (_) {
+      // Ошибка инициализации не должна оставлять гейт в вечном сплэше.
+    }
+
+    StartupSessionResult? result;
+    try {
+      result = await _service.restoreSession();
+    } catch (_) {
+      // При ошибке сервиса показываем текущее состояние гейта.
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _startupResult = result;
+      _notice = _noticeForResult(result);
+      _bootstrapping = false;
+    });
+  }
+
+  String? _noticeForResult(StartupSessionResult? result) {
+    switch (result) {
+      case StartupSessionResult.expired:
+        return 'Сессия истекла. Войдите снова.';
+      case StartupSessionResult.offlineExpired:
+        return 'Нет подключения, срок сессии истёк. Войдите снова.';
+      case StartupSessionResult.deviceLimit:
+        return 'Устройство заменено или лимит устройств превышен. Войдите снова.';
+      case StartupSessionResult.none:
+      case StartupSessionResult.online:
+      case StartupSessionResult.offline:
+      case null:
+        return null;
     }
   }
 
@@ -46,13 +93,13 @@ class _AuthGateState extends State<AuthGate> {
     return ValueListenableBuilder<AuthStatus>(
       valueListenable: _service.statusNotifier,
       builder: (context, status, _) {
-        if (!_service.isReady) {
+        if (_bootstrapping || (!_service.isReady && _startupResult == null)) {
           return const _AuthSplash();
         }
         final bool showMain = status.state == AuthAccessState.authenticated ||
             status.state == AuthAccessState.trialActive;
         if (!showMain) {
-          final auth = AuthScreen(service: _service);
+          final auth = AuthScreen(service: _service, notice: _notice);
           if (!status.clockTampered) return auth;
           return Column(
             children: [
@@ -60,6 +107,15 @@ class _AuthGateState extends State<AuthGate> {
               Expanded(child: auth),
             ],
           );
+        }
+        // Успешный вход или повторный показ MainScreen сбрасывает notice,
+        // чтобы старое сообщение не всплыло после следующего выхода.
+        if (_notice != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _notice != null) {
+              setState(() => _notice = null);
+            }
+          });
         }
         // Единая структура для authenticated/trialActive/clockTampered:
         // слот MainScreen всегда на одной позиции с одним ключом, поэтому

@@ -62,6 +62,7 @@ class AuthResult {
   const AuthResult({
     required this.success,
     this.errorMessage,
+    this.errorCode,
     this.emailConfirmationRequired = false,
   });
 
@@ -69,9 +70,10 @@ class AuthResult {
     String? message,
     this.emailConfirmationRequired = false,
   ])  : success = true,
-        errorMessage = message;
+        errorMessage = message,
+        errorCode = null;
 
-  const AuthResult.fail(String message)
+  const AuthResult.fail(String message, {this.errorCode})
       : success = false,
         errorMessage = message,
         emailConfirmationRequired = false;
@@ -82,6 +84,49 @@ class AuthResult {
   /// (например «(офлайн)»).
   final String? errorMessage;
 
+  /// Машиночитаемый код ошибки (например, DEVICE_LIMIT_EXCEEDED).
+  final String? errorCode;
+
   /// Регистрация прошла без сессии: нужно подтвердить email по ссылке.
   final bool emailConfirmationRequired;
+}
+
+/// Информация о подписке аккаунта.
+class SubscriptionInfo {
+  const SubscriptionInfo({this.plan, this.status, this.expiresAt});
+
+  final String? plan;
+  final String? status;
+  final DateTime? expiresAt;
+
+  /// Подписка активна: статус active/paid или срок ещё не истёк.
+  bool get isActive {
+    final s = (status ?? '').trim().toLowerCase();
+    if (s == 'active' || s == 'paid') return true;
+    final exp = expiresAt;
+    return exp != null && exp.isAfter(DateTime.now());
+  }
+
+  factory SubscriptionInfo.fromJson(Map<String, dynamic> json) {
+    final rawExpires = json['expiresAt'] ?? json['expires_at'];
+    DateTime? expiresAt;
+    if (rawExpires is String && rawExpires.trim().isNotEmpty) {
+      expiresAt = DateTime.tryParse(rawExpires.trim());
+    } else if (rawExpires is int) {
+      expiresAt = DateTime.fromMillisecondsSinceEpoch(
+        rawExpires > 100000000000 ? rawExpires : rawExpires * 1000,
+      );
+    }
+    return SubscriptionInfo(
+      plan: json['plan'] as String?,
+      status: json['status'] as String?,
+      expiresAt: expiresAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'plan': plan,
+        'status': status,
+        'expiresAt': expiresAt?.toIso8601String(),
+      };
 }

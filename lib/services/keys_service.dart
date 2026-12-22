@@ -17,7 +17,7 @@ class KeysService {
   static const _kKitchenCode = 'kitchen_code';
   static const _kSyncWorkerUrl = 'sync_worker_url';
 
-  static const _defaultSyncWorkerUrl =
+  static const _defaultWorkerBaseUrl =
       'https://banquetos.pilot669966.workers.dev';
 
   static const _storage = FlutterSecureStorage(
@@ -70,6 +70,7 @@ class KeysService {
     final value = switch (name) {
       'SUPABASE_URL' => const String.fromEnvironment('SUPABASE_URL'),
       'SUPABASE_ANON_KEY' => const String.fromEnvironment('SUPABASE_ANON_KEY'),
+      'WORKER_URL' => const String.fromEnvironment('WORKER_URL'),
       'SYNC_WORKER_URL' => const String.fromEnvironment('SYNC_WORKER_URL'),
       _ => '',
     }.trim();
@@ -85,14 +86,20 @@ class KeysService {
     return raw == null ? null : _normalizeUrl(raw);
   }
 
-  /// URL воркера синхронизации: secure storage → --dart-define → .env → дефолт.
-  String get syncWorkerUrl {
+  /// Базовый URL воркера: secure storage → --dart-define WORKER_URL → .env WORKER_URL
+  /// → legacy SYNC_WORKER_URL (--dart-define/.env) → дефолт.
+  String get workerBaseUrl {
     final raw = _nonEmpty(_syncWorkerUrl) ??
+        _fromDefine('WORKER_URL') ??
+        _fromEnv('WORKER_URL') ??
         _fromDefine('SYNC_WORKER_URL') ??
         _fromEnv('SYNC_WORKER_URL') ??
-        _defaultSyncWorkerUrl;
+        _defaultWorkerBaseUrl;
     return _normalizeUrl(raw);
   }
+
+  /// Алиас для синхронизации (совместимость с `sync_service.dart`).
+  String get syncWorkerUrl => workerBaseUrl;
 
   /// Обрезает пробелы, добавляет https:// при отсутствии схемы и убирает
   /// завершающие «/».

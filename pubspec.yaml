@@ -85,10 +85,10 @@ flutter:
 
   # Roboto (кириллица) используется генераторами PDF.
   # GolosText и JetBrainsMono — локальные офлайн-шрифты интерфейса.
-  # .env не включается в assets: секреты (Gemini) хранятся только
-  # в Cloudflare Worker Secret, публичные ключи Supabase задаются
-  # через --dart-define при сборке.
+  # .env содержит только публичные значения (Supabase anon key, WORKER_URL);
+  # секреты (Gemini) хранятся только в Cloudflare Worker Secret.
   assets:
+    - .env
     - assets/fonts/
     - assets/data/
     - assets/icon/

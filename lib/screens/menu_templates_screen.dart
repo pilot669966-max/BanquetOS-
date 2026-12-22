@@ -4,8 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import '../data/database_service.dart';
 import '../models/menu_template.dart';
 import '../theme/app_theme.dart';
-import '../utils/formatters.dart';
 import '../widgets/banquet_pattern_background.dart';
+import 'estimates/quick_estimate_screen.dart';
+import 'widgets/menu_template_card.dart';
 
 /// Управление шаблонами банкетных меню: просмотр, переименование, удаление.
 class MenuTemplatesScreen extends StatelessWidget {
@@ -63,7 +64,22 @@ class MenuTemplatesScreen extends StatelessWidget {
     return BanquetPatternBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('Шаблоны меню')),
+        appBar: AppBar(
+          title: const Text('Шаблоны меню'),
+          actions: [
+            IconButton(
+              tooltip: 'Быстрый калькулятор сметы',
+              icon: const Icon(LucideIcons.calculator, size: 18),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const QuickEstimateScreen(),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
         body: ListenableBuilder(
           listenable: DatabaseService.instance,
           builder: (context, _) {
@@ -75,99 +91,21 @@ class MenuTemplatesScreen extends StatelessWidget {
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final template = templates[index];
-                return _TemplateCard(
+                return MenuTemplateCard(
                   template: template,
                   onRename: () => _rename(context, template),
                   onDelete: () => _delete(context, template),
+                  onCalculate: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          QuickEstimateScreen(initialTemplateId: template.id),
+                    ),
+                  ),
                 );
               },
             );
           },
         ),
-      ),
-    );
-  }
-}
-
-class _TemplateCard extends StatelessWidget {
-  const _TemplateCard({
-    required this.template,
-    required this.onRename,
-    required this.onDelete,
-  });
-
-  final MenuTemplate template;
-  final VoidCallback onRename;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      decoration: cardDecoration(),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  template.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium!.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(kRadiusBadge),
-                      ),
-                      child: Text(
-                        template.tag,
-                        style: theme.textTheme.bodySmall!.copyWith(
-                          color: AppColors.accent,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${template.items.length} блюд · '
-                      '${AppFormats.guests(template.baseGuestsCount)}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: 'Переименовать',
-            icon: const Icon(LucideIcons.pencil, size: 18),
-            onPressed: onRename,
-          ),
-          IconButton(
-            tooltip: 'Удалить',
-            icon: const Icon(LucideIcons.trash2, size: 18),
-            color: AppColors.danger,
-            onPressed: onDelete,
-          ),
-        ],
       ),
     );
   }
