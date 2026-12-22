@@ -286,41 +286,45 @@ void main() {
       expect(updated.updatedAt, newer);
     });
 
-    test('mergeAll откатывает изменения при ошибке записи', () async {
+    test('mergeAll не пишет сырой JSON и отбрасывает неизвестные поля',
+        () async {
       final beforeMarkup = db.getSettings().baseMarkupPercent;
       final ts = DateTime.now().toUtc().toIso8601String();
       final futureTs = DateTime.now()
           .toUtc()
           .add(const Duration(days: 1))
           .toIso8601String();
-      await expectLater(
-        db.mergeAll({
-          'products': [
-            {
-              'id': 'rollback-product',
-              'name': 'Не должен сохраниться',
-              'updatedAt': ts,
-            },
-          ],
-          'recipes': [
-            {
-              'id': 'rollback-recipe',
-              'name': 'Сломает запись',
-              'updatedAt': ts,
-              // Несериализуемое Hive значение вызовет ошибку при записи бокса.
-              'unsupported': Object(),
-            },
-          ],
-          'settings': {
-            'baseMarkupPercent': beforeMarkup + 100,
-            'updatedAt': futureTs,
+      final applied = await db.mergeAll({
+        'products': [
+          {
+            'id': 'rollback-product',
+            'name': 'Нормализованный продукт',
+            'updatedAt': ts,
           },
-        }),
-        throwsA(anything),
-      );
-      expect(db.getProduct('rollback-product'), isNull);
-      expect(db.getRecipe('rollback-recipe'), isNull);
-      expect(db.getSettings().baseMarkupPercent, beforeMarkup);
+        ],
+        'recipes': [
+          {
+            'id': 'rollback-recipe',
+            'name': 'Нормализованный рецепт',
+            'updatedAt': ts,
+            // Неизвестное поле не должно сохраняться сырым JSON в Hive.
+            'unsupported': Object(),
+          },
+        ],
+        'settings': {
+          'baseMarkupPercent': beforeMarkup + 100,
+          'updatedAt': futureTs,
+        },
+      });
+      expect(applied, 3);
+      expect(db.getProduct('rollback-product')?.name, 'Нормализованный продукт');
+      expect(db.getRecipe('rollback-recipe')?.name, 'Нормализованный рецепт');
+      final exported = db.exportAll();
+      final recipeJson = (exported['recipes'] as List)
+          .cast<Map>()
+          .firstWhere((entry) => entry['id'] == 'rollback-recipe');
+      expect(recipeJson.containsKey('unsupported'), isFalse);
+      expect(db.getSettings().baseMarkupPercent, beforeMarkup + 100);
     });
 
     test('saveProduct/saveProducts/saveRecipe/saveOrder обновляют updatedAt',

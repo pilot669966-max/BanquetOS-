@@ -1,39 +1,59 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Хранение ключей API и кода кухни (Этап 5).
+/// Хранение конфигурации Supabase и кода кухни (Этап 5).
 /// Приоритет: пользовательские значения из flutter_secure_storage,
-/// затем значения из .env (asset, работает в собранном APK).
+/// затем значения из --dart-define и .env (если файл доступен).
 class KeysService {
   KeysService._();
 
   static final KeysService instance = KeysService._();
 
-  static const _kGeminiKey = 'gemini_api_key';
   static const _kSupabaseUrl = 'supabase_url';
   static const _kSupabaseKey = 'supabase_anon_key';
   static const _kKitchenCode = 'kitchen_code';
+  static const _kSyncWorkerUrl = 'sync_worker_url';
+
+  static const _defaultSyncWorkerUrl =
+      'https://banquetos.pilot669966.workers.dev';
 
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(),
   );
 
-  String? _geminiKey;
   String? _supabaseUrl;
   String? _supabaseKey;
   String? _kitchenCode;
+  String? _syncWorkerUrl;
   bool _loaded = false;
 
-  /// Чтение пользовательских ключей из защищенного хранилища.
+  /// Ограничение времени на чтение secure storage при запуске.
+  static const _initTimeout = Duration(seconds: 3);
+
+  /// Чтение пользовательских значений из защищенного хранилища.
+  /// При зависании/ошибке хранилища не блокируем запуск дольше таймаута:
+  /// остаёмся в безопасном состоянии «ключи из хранилища недоступны».
   Future<void> init() async {
     if (_loaded) return;
     try {
-      _geminiKey = await _storage.read(key: _kGeminiKey);
-      _supabaseUrl = await _storage.read(key: _kSupabaseUrl);
-      _supabaseKey = await _storage.read(key: _kSupabaseKey);
-      _kitchenCode = await _storage.read(key: _kKitchenCode);
-    } catch (_) {
-      // Хранилище недоступно (тесты/эмулятор) — работаем на значениях .env.
+      final values = await Future.wait<String?>([
+        _storage.read(key: _kSupabaseUrl),
+        _storage.read(key: _kSupabaseKey),
+        _storage.read(key: _kKitchenCode),
+        _storage.read(key: _kSyncWorkerUrl),
+      ]).timeout(_initTimeout);
+      _supabaseUrl = values[0];
+      _supabaseKey = values[1];
+      _kitchenCode = values[2];
+      _syncWorkerUrl = values[3];
+    } on TimeoutException {
+      debugPrint('[KeysService] init: таймаут чтения secure storage');
+    } catch (e) {
+      // Хранилище недоступно (тесты/эмулятор) — работаем на --dart-define/.env.
+      debugPrint('[KeysService] init: ошибка чтения secure storage: $e');
     }
     _loaded = true;
   }
@@ -50,29 +70,10 @@ class KeysService {
     final value = switch (name) {
       'SUPABASE_URL' => const String.fromEnvironment('SUPABASE_URL'),
       'SUPABASE_ANON_KEY' => const String.fromEnvironment('SUPABASE_ANON_KEY'),
+      'SYNC_WORKER_URL' => const String.fromEnvironment('SYNC_WORKER_URL'),
       _ => '',
     }.trim();
     return value.isEmpty ? null : value;
-  }
-
-  // ---------- Gemini ----------
-
-  String? get geminiKey =>
-      _nonEmpty(_geminiKey) ?? _fromEnv('GEMINI_API_KEY');
-
-  bool get hasGeminiKey => geminiKey != null;
-
-  /// true — ключ задан пользователем, false — взят из .env.
-  bool get geminiKeyIsCustom => _nonEmpty(_geminiKey) != null;
-
-  Future<void> setGeminiKey(String? value) async {
-    final key = _nonEmpty(value);
-    if (key == null) {
-      await _storage.delete(key: _kGeminiKey);
-    } else {
-      await _storage.write(key: _kGeminiKey, value: key);
-    }
-    _geminiKey = key;
   }
 
   // ---------- Supabase ----------
@@ -81,7 +82,21 @@ class KeysService {
     final raw = _nonEmpty(_supabaseUrl) ??
         _fromDefine('SUPABASE_URL') ??
         _fromEnv('SUPABASE_URL');
-    if (raw == null) return null;
+    return raw == null ? null : _normalizeUrl(raw);
+  }
+
+  /// URL воркера синхронизации: secure storage → --dart-define → .env → дефолт.
+  String get syncWorkerUrl {
+    final raw = _nonEmpty(_syncWorkerUrl) ??
+        _fromDefine('SYNC_WORKER_URL') ??
+        _fromEnv('SYNC_WORKER_URL') ??
+        _defaultSyncWorkerUrl;
+    return _normalizeUrl(raw);
+  }
+
+  /// Обрезает пробелы, добавляет https:// при отсутствии схемы и убирает
+  /// завершающие «/».
+  static String _normalizeUrl(String raw) {
     var url = raw.trim();
     // Типичная опечатка: потерянная «h» в https://.
     if (url.startsWith('ttps://')) url = 'h$url';

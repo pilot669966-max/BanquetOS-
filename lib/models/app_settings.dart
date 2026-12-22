@@ -1,5 +1,11 @@
 import 'recipe.dart';
 
+/// Режим реакции на рост цен: только подсветка в Кулинарной книге.
+const String kFoodCostAlertModeHighlight = 'highlight';
+
+/// Режим реакции на рост цен: предложить пересчёт после сохранения чека.
+const String kFoodCostAlertModePromptOnScan = 'prompt_on_scan';
+
 /// Настройки приложения: калькулятор маржи, синхронизация (SPEC.md, экран 4).
 class AppSettings {
   AppSettings({
@@ -8,6 +14,10 @@ class AppSettings {
     List<String>? recipeCategories,
     List<String>? productCategories,
     this.autoRecalcPrices = true,
+    this.foodCostAlertEnabled = true,
+    this.maxFoodCostPercent = 35.0,
+    this.priceJumpSensitivityPercent = 10.0,
+    this.foodCostAlertMode = kFoodCostAlertModeHighlight,
     this.syncEnabled = false,
     this.lastSyncAt,
     this.updatedAt,
@@ -65,6 +75,18 @@ class AppSettings {
   /// при изменении наценки.
   bool autoRecalcPrices;
 
+  /// Контроль фудкоста при росте закупочных цен.
+  bool foodCostAlertEnabled;
+
+  /// Критический порог доли себестоимости в цене продажи, %.
+  double maxFoodCostPercent;
+
+  /// Порог срабатывания при скачке цены продукта, %.
+  double priceJumpSensitivityPercent;
+
+  /// Режим реакции: подсветка в книге или вопрос после сохранения чека.
+  String foodCostAlertMode;
+
   /// Облачная синхронизация включена.
   bool syncEnabled;
 
@@ -109,6 +131,10 @@ class AppSettings {
     List<String>? recipeCategories,
     List<String>? productCategories,
     bool? autoRecalcPrices,
+    bool? foodCostAlertEnabled,
+    double? maxFoodCostPercent,
+    double? priceJumpSensitivityPercent,
+    String? foodCostAlertMode,
     bool? syncEnabled,
     DateTime? lastSyncAt,
     DateTime? updatedAt,
@@ -119,22 +145,33 @@ class AppSettings {
       recipeCategories: recipeCategories ?? this.recipeCategories,
       productCategories: productCategories ?? this.productCategories,
       autoRecalcPrices: autoRecalcPrices ?? this.autoRecalcPrices,
+      foodCostAlertEnabled:
+          foodCostAlertEnabled ?? this.foodCostAlertEnabled,
+      maxFoodCostPercent: maxFoodCostPercent ?? this.maxFoodCostPercent,
+      priceJumpSensitivityPercent:
+          priceJumpSensitivityPercent ?? this.priceJumpSensitivityPercent,
+      foodCostAlertMode: foodCostAlertMode ?? this.foodCostAlertMode,
       syncEnabled: syncEnabled ?? this.syncEnabled,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({bool includeLocalOnly = true}) => {
         'baseMarkupPercent': baseMarkupPercent,
         'categoryMarkups':
             categoryMarkups.map((key, value) => MapEntry(key, value)),
         'recipeCategories': recipeCategories,
         'productCategories': productCategories,
         'autoRecalcPrices': autoRecalcPrices,
-        'syncEnabled': syncEnabled,
-        'lastSyncAt': lastSyncAt?.toIso8601String(),
-        'updatedAt': updatedAt?.toIso8601String(),
+        'foodCostAlertEnabled': foodCostAlertEnabled,
+        'maxFoodCostPercent': maxFoodCostPercent,
+        'priceJumpSensitivityPercent': priceJumpSensitivityPercent,
+        'foodCostAlertMode': foodCostAlertMode,
+        // Локальный тумблер устройства не попадает в облако/резервную копию.
+        if (includeLocalOnly) 'syncEnabled': syncEnabled,
+        'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
+        'updatedAt': updatedAt?.toUtc().toIso8601String(),
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -151,6 +188,10 @@ class AppSettings {
     final rawProductCats = json['productCategories'];
     final rawBaseMarkup = json['baseMarkupPercent'];
     final rawAutoRecalc = json['autoRecalcPrices'];
+    final rawAlertEnabled = json['foodCostAlertEnabled'];
+    final rawMaxFoodCost = json['maxFoodCostPercent'];
+    final rawPriceJump = json['priceJumpSensitivityPercent'];
+    final rawAlertMode = json['foodCostAlertMode'];
     final rawSyncEnabled = json['syncEnabled'];
     final rawLastSyncAt = json['lastSyncAt'];
     final rawUpdatedAt = json['updatedAt'];
@@ -165,11 +206,24 @@ class AppSettings {
           ? _sanitizeCategories(rawProductCats, kDefaultProductCategories)
           : null,
       autoRecalcPrices: rawAutoRecalc is bool ? rawAutoRecalc : true,
+      foodCostAlertEnabled:
+          rawAlertEnabled is bool ? rawAlertEnabled : true,
+      maxFoodCostPercent: rawMaxFoodCost is num && rawMaxFoodCost.isFinite
+          ? rawMaxFoodCost.toDouble()
+          : 35.0,
+      priceJumpSensitivityPercent: rawPriceJump is num && rawPriceJump.isFinite
+          ? rawPriceJump.toDouble()
+          : 10.0,
+      foodCostAlertMode: rawAlertMode == kFoodCostAlertModePromptOnScan
+          ? kFoodCostAlertModePromptOnScan
+          : kFoodCostAlertModeHighlight,
       syncEnabled: rawSyncEnabled is bool ? rawSyncEnabled : false,
       lastSyncAt: rawLastSyncAt is String
-          ? DateTime.tryParse(rawLastSyncAt)
+          ? DateTime.tryParse(rawLastSyncAt)?.toUtc()
           : null,
-      updatedAt: rawUpdatedAt is String ? DateTime.tryParse(rawUpdatedAt) : null,
+      updatedAt: rawUpdatedAt is String
+          ? DateTime.tryParse(rawUpdatedAt)?.toUtc()
+          : null,
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
@@ -30,7 +31,8 @@ Future<Object?> _initApp() async {
   } catch (e) {
     return e;
   }
-  // Ключи Gemini/Supabase: .env (asset) + пользовательские из secure storage.
+  // Ключи Supabase: --dart-define + .env (если доступен; в APK не входит).
+  // Ключ Gemini клиенту не передаётся — он хранится в Cloudflare Worker.
   try {
     await dotenv.load(fileName: '.env');
   } catch (_) {
@@ -38,6 +40,11 @@ Future<Object?> _initApp() async {
   }
   try {
     await KeysService.instance.init();
+  } catch (e) {
+    // Ошибка/таймаут хранилища ключей не должны блокировать запуск.
+    debugPrint('[main] KeysService.init: $e');
+  }
+  try {
     // Авторизация/сессия/триал: читаем secure storage до запуска UI.
     await AuthService.instance.init();
     // Автосинхронизация с облаком (если включена в настройках).
@@ -139,6 +146,16 @@ class ChefBookApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
+      // Светлый фон приложения: тёмные иконки статус-бара на всех экранах,
+      // в том числе поверх баннера триала и экрана входа.
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark.copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: AppColors.card,
+          systemNavigationBarIconBrightness: Brightness.dark,
+        ),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: const AuthGate(child: MainScreen()),
     );
   }

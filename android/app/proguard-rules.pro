@@ -47,6 +47,9 @@
 -keep class androidx.security.crypto.** { *; }
 -dontwarn androidx.security.crypto.**
 
+# Flutter Play Core (deferred components не используются, классы отсутствуют)
+-dontwarn com.google.android.play.core.**
+
 # Нативные методы Flutter и плагинов
 -keepclasseswithmembernames class * {
     native <methods>;

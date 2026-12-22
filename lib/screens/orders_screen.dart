@@ -8,6 +8,7 @@ import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
 import '../widgets/banquet_pattern_background.dart';
 import 'banquet_screen.dart';
+import 'menu_templates_screen.dart';
 import 'order_form_sheet.dart';
 
 /// Экран 1: «Заказы» — список банкетов с живым поиском по заказчику
@@ -44,117 +45,232 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
+  bool get _hasFilter => _query.isNotEmpty || _statusFilter != null;
+
+  List<BanquetOrder> _visibleOrders() {
+    return DatabaseService.instance.getOrders().where((o) {
+      if (_statusFilter != null && o.status != _statusFilter) return false;
+      if (_query.isEmpty) return true;
+      return o.customer.toLowerCase().contains(_query);
+    }).toList();
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Column(
+        children: [
+          TextField(
+            controller: _searchController,
+            onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Поиск по заказчику',
+              prefixIcon: const Icon(LucideIcons.search, size: 18),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Очистить',
+                      icon: const Icon(LucideIcons.x, size: 18),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => _openOrderForm(),
+              icon: const Icon(LucideIcons.plus, size: 18),
+              label: const Text('Новый заказ'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _StatusChip(
+                  label: 'Все',
+                  selected: _statusFilter == null,
+                  onSelected: () => setState(() => _statusFilter = null),
+                ),
+                for (final status in OrderStatus.values) ...[
+                  const SizedBox(width: 6),
+                  _StatusChip(
+                    label: status.label,
+                    selected: _statusFilter == status,
+                    onSelected: () => setState(
+                      () => _statusFilter = _statusFilter == status ? null : status,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrdersPanel(
+    BuildContext context,
+    List<BanquetOrder> orders,
+    bool hasFilter,
+  ) {
+    if (orders.isEmpty) return _EmptyOrders(hasFilter: hasFilter);
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          child: Row(
+            children: [
+              Text(
+                'Найдено: ${orders.length}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+            itemCount: orders.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (context, index) => _OrderRow(
+              order: orders[index],
+              onTap: () => _openBanquet(orders[index]),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildOrderSlivers(
+    BuildContext context,
+    List<BanquetOrder> orders,
+    bool hasFilter,
+  ) {
+    if (orders.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _EmptyOrders(hasFilter: hasFilter),
+        ),
+      ];
+    }
+    final theme = Theme.of(context);
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+          child: Text(
+            'Найдено: ${orders.length}',
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+      ),
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+        sliver: SliverList.builder(
+          itemCount: orders.length,
+          itemBuilder: (context, index) => Padding(
+            padding: EdgeInsets.only(bottom: index == orders.length - 1 ? 0 : 6),
+            child: _OrderRow(
+              order: orders[index],
+              onTap: () => _openBanquet(orders[index]),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return BanquetPatternBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('Заказы')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-            child: Column(
-              children: [
-                TextField(
-                  controller: _searchController,
-                  onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: 'Поиск по заказчику',
-                    prefixIcon: const Icon(LucideIcons.search, size: 18),
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Очистить',
-                            icon: const Icon(LucideIcons.x, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _query = '');
-                            },
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: () => _openOrderForm(),
-                    icon: const Icon(LucideIcons.plus, size: 18),
-                    label: const Text('Новый заказ'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 36,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      _StatusChip(
-                        label: 'Все',
-                        selected: _statusFilter == null,
-                        onSelected: () => setState(() => _statusFilter = null),
-                      ),
-                      for (final status in OrderStatus.values) ...[
-                        const SizedBox(width: 6),
-                        _StatusChip(
-                          label: status.label,
-                          selected: _statusFilter == status,
-                          onSelected: () => setState(
-                            () => _statusFilter = _statusFilter == status ? null : status,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+        appBar: AppBar(
+          title: const Text('Заказы'),
+          actions: [
+            PopupMenuButton<String>(
+              tooltip: 'Действия',
+              icon: const Icon(LucideIcons.moreVertical, size: 18),
+              onSelected: (value) {
+                if (value == 'templates') {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MenuTemplatesScreen(),
+                    ),
+                  );
+                }
+              },
+              itemBuilder: (ctx) => const [
+                PopupMenuItem(
+                  value: 'templates',
+                  child: Text('Шаблоны меню'),
                 ),
               ],
             ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: ListenableBuilder(
+          ],
+        ),
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            // В ландшафте/при низкой высоте фиксированная шапка съедает всё место.
+            final compact = constraints.maxHeight < 320;
+            return ListenableBuilder(
               listenable: DatabaseService.instance,
               builder: (context, _) {
-                final orders = DatabaseService.instance.getOrders().where((o) {
-                  if (_statusFilter != null && o.status != _statusFilter) return false;
-                  if (_query.isEmpty) return true;
-                  return o.customer.toLowerCase().contains(_query);
-                }).toList();
-                if (orders.isEmpty) {
-                  return _EmptyOrders(hasFilter: _query.isNotEmpty || _statusFilter != null);
-                }
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-                      child: Row(
-                        children: [
-                          Text(
-                            'Найдено: ${orders.length}',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+                final orders = _visibleOrders();
+                if (!compact) {
+                  return Column(
+                    children: [
+                      _buildHeader(context),
+                      const Divider(height: 1),
+                      Expanded(
+                        child: _buildOrdersPanel(context, orders, _hasFilter),
                       ),
-                    ),
-                    Expanded(
-                      child: ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-                        itemCount: orders.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (context, index) => _OrderRow(
-                          order: orders[index],
-                          onTap: () => _openBanquet(orders[index]),
+                    ],
+                  );
+                }
+                if (constraints.maxWidth >= 560) {
+                  final panelWidth =
+                      (constraints.maxWidth * 0.42).clamp(200.0, 320.0);
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: panelWidth,
+                        child: ListView(
+                          padding: EdgeInsets.zero,
+                          children: [_buildHeader(context)],
                         ),
                       ),
-                    ),
+                      const VerticalDivider(width: 1, thickness: 1),
+                      Expanded(
+                        child: _buildOrdersPanel(context, orders, _hasFilter),
+                      ),
+                    ],
+                  );
+                }
+                return CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(child: _buildHeader(context)),
+                    const SliverToBoxAdapter(child: Divider(height: 1)),
+                    ..._buildOrderSlivers(context, orders, _hasFilter),
                   ],
                 );
               },
-            ),
-          ),
-        ],
-      ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -201,29 +317,36 @@ class _EmptyOrders extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(LucideIcons.receipt, size: 40, color: AppColors.textSecondary),
-            const SizedBox(height: 8),
-            Text(
-              hasFilter ? 'Ничего не найдено' : 'Заказов пока нет',
-              style: theme.textTheme.titleMedium,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final dense = constraints.maxHeight < 180;
+        return Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(dense ? 8 : 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!dense) ...[
+                  const Icon(LucideIcons.receipt, size: 40, color: AppColors.textSecondary),
+                  const SizedBox(height: 8),
+                ],
+                Text(
+                  hasFilter ? 'Ничего не найдено' : 'Заказов пока нет',
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  hasFilter
+                      ? 'Проверьте запрос или сбросьте фильтр статусов.'
+                      : 'Нажмите «Новый заказ», чтобы создать первый банкет.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              hasFilter
-                  ? 'Проверьте запрос или сбросьте фильтр статусов.'
-                  : 'Нажмите «Новый заказ», чтобы создать первый банкет.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

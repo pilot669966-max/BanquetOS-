@@ -11,83 +11,13 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/database_service.dart';
 import '../services/auth_service.dart';
-import '../services/keys_service.dart';
 import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
-/// Диалог ввода ключа Gemini. Контроллер живёт в State диалога и
-/// освобождается после завершения анимации закрытия, а не во время неё.
-class _GeminiKeyDialog extends StatefulWidget {
-  const _GeminiKeyDialog();
-
-  @override
-  State<_GeminiKeyDialog> createState() => _GeminiKeyDialogState();
-}
-
-class _GeminiKeyDialogState extends State<_GeminiKeyDialog> {
-  late final TextEditingController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = TextEditingController(text: KeysService.instance.geminiKey ?? '');
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  void _close([String? action]) {
-    FocusManager.instance.primaryFocus?.unfocus();
-    Navigator.of(context).pop(
-      action == null ? null : (action: action, text: _ctrl.text),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Ключ Gemini API'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Ключ хранится в защищенном хранилище устройства и имеет приоритет над .env.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _ctrl,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'GEMINI_API_KEY'),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => _close(),
-          child: const Text('Отмена'),
-        ),
-        TextButton(
-          onPressed: () => _close('reset'),
-          child: const Text('Сбросить к .env'),
-        ),
-        TextButton(
-          onPressed: () => _close('save'),
-          child: const Text('Сохранить'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Секция «Синхронизация и ключи» экрана «Настройки» (Этап 5):
+/// Секция «Синхронизация» экрана «Настройки» (Этап 5):
 /// облачная синхронизация по аккаунту Supabase, загрузка/скачивание,
-/// время последнего обновления, ключ Gemini и резервные копии JSON.
+/// время последнего обновления и резервные копии JSON.
 class SyncSection extends StatefulWidget {
   const SyncSection({super.key, this.auth, this.sync});
 
@@ -102,16 +32,9 @@ class _SyncSectionState extends State<SyncSection> {
   AuthService get _auth => widget.auth ?? AuthService.instance;
   SyncService get _sync => widget.sync ?? SyncService.instance;
 
-  bool _autoSync = false;
+  bool get _autoSync => DatabaseService.instance.getSettings().syncEnabled;
   bool _isSaving = false;
   bool _isImporting = false;
-  bool _isKeyBusy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _autoSync = DatabaseService.instance.getSettings().syncEnabled;
-  }
 
   void _snack(String message) {
     if (!mounted) return;
@@ -129,10 +52,11 @@ class _SyncSectionState extends State<SyncSection> {
     setState(() => _isSaving = true);
     try {
       final settings = db.getSettings()..syncEnabled = value;
-      await db.saveSettings(settings);
+      // Локальный тумблер не меняет пользовательский updatedAt настроек,
+      // чтобы не перекрывать более свежие облачные настройки (B3).
+      await db.saveSettings(settings, touch: false);
       saved = true;
       if (!mounted) return;
-      setState(() => _autoSync = db.getSettings().syncEnabled);
       if (value) {
         if (_sync.isConfigured) {
           final result = await _sync.syncNow(silent: true);
@@ -141,15 +65,11 @@ class _SyncSectionState extends State<SyncSection> {
           _snack(result.message);
         } else {
           _snack(
-              'Для автосинхронизации задайте SUPABASE_URL и SUPABASE_ANON_KEY в .env');
+              'Для автосинхронизации задайте SUPABASE_URL и SUPABASE_ANON_KEY при сборке (--dart-define)');
         }
       }
     } catch (_) {
       if (!mounted) return;
-      if (!saved) {
-        // Переключатель показываем по фактически сохранённому значению.
-        setState(() => _autoSync = db.getSettings().syncEnabled);
-      }
       _snack(saved
           ? 'Не удалось выполнить синхронизацию'
           : 'Не удалось изменить настройку синхронизации');
@@ -168,31 +88,6 @@ class _SyncSectionState extends State<SyncSection> {
       _snack(result.message);
     } finally {
       if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  // ---------- Ключ Gemini ----------
-
-  Future<void> _editGeminiKey() async {
-    if (_isKeyBusy) return;
-    final result = await showDialog<({String action, String text})>(
-      context: context,
-      builder: (_) => const _GeminiKeyDialog(),
-    );
-    if (result == null || !mounted) return;
-    setState(() => _isKeyBusy = true);
-    try {
-      if (result.action == 'reset') {
-        await KeysService.instance.setGeminiKey(null);
-      } else if (result.action == 'save' && result.text.trim().isNotEmpty) {
-        await KeysService.instance.setGeminiKey(result.text);
-      }
-      if (!mounted) return;
-      setState(() {});
-    } catch (_) {
-      _snack('Не удалось сохранить ключ Gemini');
-    } finally {
-      if (mounted) setState(() => _isKeyBusy = false);
     }
   }
 
@@ -299,15 +194,15 @@ class _SyncSectionState extends State<SyncSection> {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
     return ListenableBuilder(
-      listenable: Listenable.merge([_sync, _auth.statusNotifier]),
+      listenable: Listenable.merge([
+        _sync,
+        _auth.statusNotifier,
+        DatabaseService.instance,
+      ]),
       builder: (context, _) {
         final sync = _sync;
         final auth = _auth;
-        final keys = KeysService.instance;
         final lastSync = sync.lastSyncAt;
-        final keyStatus = !keys.hasGeminiKey
-            ? 'не задан'
-            : (keys.geminiKeyIsCustom ? 'пользовательский' : 'из .env');
         return Container(
           decoration: cardDecoration(),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -315,7 +210,7 @@ class _SyncSectionState extends State<SyncSection> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Синхронизация и ключи',
+                'Синхронизация',
                 style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
@@ -412,26 +307,6 @@ class _SyncSectionState extends State<SyncSection> {
                   style: small.copyWith(fontSize: 12, color: AppColors.danger),
                 ),
               ],
-              const Divider(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Ключ Gemini: $keyStatus',
-                      style: small.copyWith(fontSize: 12.5),
-                    ),
-                  ),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(0, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                    ),
-                    onPressed: _isKeyBusy ? null : _editGeminiKey,
-                    child: const Text('Изменить', style: TextStyle(fontSize: 12)),
-                  ),
-                ],
-              ),
               const Divider(height: 16),
               Row(
                 children: [

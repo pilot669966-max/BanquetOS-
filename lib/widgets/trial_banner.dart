@@ -40,21 +40,21 @@ class TrialBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Material(
-      color: AppColors.badgeContractBg,
+      color: AppColors.categoryVegBg,
       child: SafeArea(
         bottom: false,
         child: Container(
-          height: 40,
+          height: 42,
           decoration: const BoxDecoration(
             border: Border(bottom: kCardBorderSide),
           ),
-          padding: const EdgeInsets.only(left: 12, right: 4),
+          padding: const EdgeInsets.only(left: 14, right: 8),
           child: Row(
             children: [
               const Icon(
                 LucideIcons.clock,
                 size: 16,
-                color: AppColors.badgeContractText,
+                color: AppColors.accent,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -63,7 +63,7 @@ class TrialBanner extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall!.copyWith(
-                    color: AppColors.badgeContractText,
+                    color: AppColors.categoryVegText,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -71,10 +71,14 @@ class TrialBanner extends StatelessWidget {
               TextButton(
                 onPressed: () => _openLogin(context),
                 style: TextButton.styleFrom(
-                  foregroundColor: AppColors.badgeContractText,
-                  minimumSize: const Size(0, 32),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  foregroundColor: AppColors.card,
+                  backgroundColor: AppColors.accent,
+                  minimumSize: const Size(0, 30),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                   textStyle: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,

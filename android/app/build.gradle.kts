@@ -4,6 +4,55 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Flutter встраивает абсолютный путь к dart_plugin_registrant.dart в libapp.so.
+// Регистрируем .dart_tool/flutter_build как служебный пакет, чтобы компилятор
+// использовал package:-URI и путь разработчика не попадал в бинарник.
+val patchDartRegistrantPackage by tasks.registering {
+    outputs.upToDateWhen { false }
+    doLast {
+        val packageConfig = rootProject.projectDir.parentFile.resolve(".dart_tool/package_config.json")
+        if (!packageConfig.exists()) return@doLast
+        @Suppress("UNCHECKED_CAST")
+        val json = groovy.json.JsonSlurper().parse(packageConfig) as MutableMap<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val packages = json["packages"] as MutableList<MutableMap<String, Any?>>
+        val name = "flutter_build_registrant"
+        if (packages.none { it["name"] == name }) {
+            packages.add(mutableMapOf(
+                "name" to name,
+                "rootUri" to "flutter_build",
+                "packageUri" to "./",
+                "languageVersion" to "3.0",
+            ))
+            packageConfig.writeText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json)))
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name.startsWith("compileFlutterBuild")) {
+        dependsOn(patchDartRegistrantPackage)
+    }
+}
+
+// Release-подпись берётся только из переменных окружения/CI.
+// Ключи и пароли в репозиторий не коммитятся.
+val releaseKeystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val releaseKeystorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias: String? = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword: String? = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val hasReleaseSigning = listOf(
+    releaseKeystorePath,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { it != null }
+// Проверяем только при сборке release-варианта, чтобы не ломать debug-сборки.
+val isReleaseBuildRequested = gradle.startParameter.taskNames.any { fullName ->
+    val name = fullName.substringAfterLast(':')
+    name.contains("Release", ignoreCase = true) || name in setOf("build", "assemble", "bundle")
+}
+
 android {
     namespace = "by.chefbook.chef_book"
     compileSdk = flutter.compileSdkVersion
@@ -29,11 +78,34 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // При отсутствии секретов release-сборка падает с понятной ошибкой,
+            // а не подписывается debug-ключом.
+            if (isReleaseBuildRequested && !hasReleaseSigning) {
+                throw GradleException(
+                    "Release-подпись не настроена. Задайте переменные окружения " +
+                        "ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
+                        "ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+                )
+            }
+            if (isReleaseBuildRequested && !file(releaseKeystorePath!!).exists()) {
+                throw GradleException(
+                    "Release-keystore не найден по пути из ANDROID_KEYSTORE_PATH: $releaseKeystorePath"
+                )
+            }
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
             // Обфускация и удаление неиспользуемых ресурсов/кода в релизе.
             isMinifyEnabled = true
             isShrinkResources = true

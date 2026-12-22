@@ -3,9 +3,10 @@ import '../models/recipe.dart';
 
 /// Число из JSON ИИ: допускает num и строку («2,5») как запасной вариант.
 double _num(dynamic value) {
-  if (value is num) return value.toDouble();
+  if (value is num) return value.isFinite ? value.toDouble() : 0;
   if (value is String) {
-    return double.tryParse(value.trim().replaceAll(',', '.')) ?? 0;
+    final parsed = double.tryParse(value.trim().replaceAll(',', '.'));
+    return parsed != null && parsed.isFinite ? parsed : 0;
   }
   return 0;
 }

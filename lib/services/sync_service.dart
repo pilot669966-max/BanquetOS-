@@ -16,20 +16,48 @@ class SyncResult {
   final String message;
 }
 
-/// Результат авторизованного запроса: ответ или ошибка истекшей сессии.
+/// Результат авторизованного запроса: ответ или ошибка (сеть/сессия).
 class _AuthorizedResult {
   const _AuthorizedResult.response(this.response) : error = null;
-  const _AuthorizedResult.sessionExpired(this.error) : response = null;
+  const _AuthorizedResult.failure(this.error) : response = null;
 
   final http.Response? response;
   final String? error;
 }
 
+/// Результат чтения строки синхронизации из Supabase.
+class _ServerRead {
+  const _ServerRead({
+    this.payload = const <String, dynamic>{},
+    this.rowExists = false,
+    this.error,
+  });
+
+  final Map<String, dynamic> payload;
+  final bool rowExists;
+  final String? error;
+}
+
+/// Результат запроса к Worker `/v1/sync` (merge или pull).
+class _WorkerResult {
+  const _WorkerResult({
+    this.payload = const <String, dynamic>{},
+    this.cursor,
+    this.error,
+    this.rpcMissing = false,
+  });
+
+  final Map<String, dynamic> payload;
+  final DateTime? cursor;
+  final String? error;
+  final bool rpcMissing;
+}
+
 /// Облачная синхронизация через Supabase (таблица chef_sync_data).
 /// Строка принадлежит аккаунту Supabase Auth: user_id (id = user_id),
 /// payload (jsonb со всеми данными), updated_at.
-/// Автосинхронизация: при включенном флаге загрузки локальных изменений
-/// с задержкой и синхронизация при старте приложения.
+/// Дельта-синхронизация: отправляются только изменённые записи (и tombstone-и)
+/// с последнего курсора, перед записью выполняется LWW-слияние по updatedAt.
 class SyncService extends ChangeNotifier {
   SyncService({
     http.Client? client,
@@ -52,8 +80,17 @@ class SyncService extends ChangeNotifier {
   static const _timeout = Duration(seconds: 30);
   static const _sessionExpiredMessage =
       'Сессия истекла — войдите в аккаунт заново.';
+  static const _refreshNetworkMessage =
+      'Не удалось обновить сессию: нет подключения к интернету. Повторите позже.';
   static const _corruptedFormatMessage =
       'В облаке поврежденный формат данных.';
+  static const _listKeys = [
+    'products',
+    'recipes',
+    'orders',
+    'menu_templates',
+    'ingredient_aliases',
+  ];
 
   /// SQL для создания/миграции таблицы (показывается в настройках).
   static const createTableSql = '''
@@ -186,7 +223,8 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
     super.dispose();
   }
 
-  /// Полная синхронизация: скачать удаленные изменения, затем загрузить свои.
+  /// Полная синхронизация: забрать изменения облака, применить LWW-слияние
+  /// и отправить локальную дельту (без перезаписи более новых данных).
   Future<SyncResult> syncNow({bool silent = false}) async {
     if (_disposed) {
       return const SyncResult(false, 'Сервис синхронизации остановлен.');
@@ -195,12 +233,10 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       _pendingSync = true;
       return const SyncResult(false, 'Синхронизация уже выполняется…');
     }
-    final down = await download(silent: silent);
-    if (!down.ok) return down;
     return _upload(silent: silent, requireEnabled: false);
   }
 
-  /// Загрузка всех локальных данных в облако (upsert по user_id аккаунта).
+  /// Загрузка локальных изменений (дельта) в облако с LWW-слиянием.
   Future<SyncResult> upload({bool silent = false}) =>
       _upload(silent: silent, requireEnabled: true);
 
@@ -211,32 +247,35 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
     final guard = _begin(silent, requireSyncEnabled: requireEnabled);
     if (guard != null) return guard;
     try {
+      final db = DatabaseService.instance;
       final url = _url!;
       final key = _key!;
       final userId = _auth.userId!;
-      final payload = DatabaseService.instance.exportAll();
-      final now = DateTime.now().toUtc();
-      payload['syncedAt'] = now.toIso8601String();
-      final uri = Uri.parse('$url/rest/v1/$_table?on_conflict=user_id');
-      final body = jsonEncode({
-        'id': userId,
-        'user_id': userId,
-        'payload': payload,
-        'updated_at': now.toIso8601String(),
-      });
-      final result = await _sendAuthorized(
-        key: key,
-        label: 'Supabase upload',
-        prefer: 'resolution=merge-duplicates,return=minimal',
-        send: (headers) => _post(uri, headers, body),
-      );
-      if (result.error != null) return _fail(result.error!);
-      final response = result.response!;
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return _fail(_httpError(response));
+      final syncStartedAt = DateTime.now().toUtc();
+
+      final workerUrl = KeysService.instance.syncWorkerUrl;
+      if (workerUrl.isEmpty) {
+        return await _uploadLegacy(db, url, key, userId, syncStartedAt);
       }
+
+      // Серверный LWW-merge через Worker; старый путь — только как fallback.
+      final res = await _workerMerge(db, workerUrl, userId);
+      if (res.rpcMissing) {
+        return await _uploadLegacy(db, url, key, userId, syncStartedAt);
+      }
+      if (res.error != null) return _fail(res.error!);
+
+      if (res.payload.isNotEmpty) {
+        try {
+          await _applyRemote(res.payload);
+        } catch (_) {
+          return _fail('Не удалось применить данные из облака.');
+        }
+      }
+      await db.saveSyncCursor(res.cursor ?? syncStartedAt);
       await _markSynced();
-      return const SyncResult(true, 'Данные загружены в облако');
+      _auth.reportOnline();
+      return const SyncResult(true, 'Данные синхронизированы');
     } catch (e) {
       return _fail(_networkError(e));
     } finally {
@@ -244,78 +283,492 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
     }
   }
 
+  /// Старый путь синхронизации (read → merge → upsert в PostgREST).
+  /// Используется только как fallback, когда серверный merge недоступен.
+  Future<SyncResult> _uploadLegacy(
+    DatabaseService db,
+    String url,
+    String key,
+    String userId,
+    DateTime syncStartedAt,
+  ) async {
+    try {
+      // 1. Читаем текущее состояние облака.
+      final read = await _readPayload(url: url, key: key, userId: userId);
+      if (read.error != null) return _fail(read.error!);
+      final serverPayload = read.payload;
+
+      // 2. Применяем изменения других устройств (LWW по updatedAt).
+      if (serverPayload.isNotEmpty) {
+        try {
+          await _applyRemote(serverPayload);
+        } catch (_) {
+          return _fail('Не удалось применить данные из облака.');
+        }
+      }
+
+      // 3. Собираем локальную дельту с последнего курсора.
+      final cursor = db.getSyncCursor();
+      var delta = db.exportDelta(since: cursor, includeLocalOnly: false);
+      if (serverPayload.isEmpty && !_deltaHasChanges(delta) &&
+          db.hasLocalData()) {
+        // B9: облако пустое, а локальные данные есть — выгружаем всё.
+        delta = db.exportDelta(includeLocalOnly: false);
+      }
+      final hasLocalChanges = _deltaHasChanges(delta);
+
+      if (!hasLocalChanges) {
+        await db.saveSyncCursor(syncStartedAt);
+        await _markSynced();
+        _auth.reportOnline();
+        return const SyncResult(true, 'Данные синхронизированы');
+      }
+
+      // 4. Серверное состояние + дельта сливаются построчно (LWW).
+      final merged = _mergePayloads(serverPayload, delta);
+      merged['syncedAt'] = DateTime.now().toUtc().toIso8601String();
+      final writeError =
+          await _writePayload(url, key, userId, merged);
+      if (writeError != null) return _fail(writeError);
+
+      await db.saveSyncCursor(syncStartedAt);
+      await _markSynced();
+      _auth.reportOnline();
+      return const SyncResult(true, 'Данные загружены в облако');
+    } catch (e) {
+      return _fail(_networkError(e));
+    }
+  }
+
   /// Скачивание данных из облака и слияние с локальной базой
   /// (применяются записи, которые новее локальных).
+  /// При пустом облаке и наличии локальных данных выполняется первичная
+  /// выгрузка local → cloud (B9).
   Future<SyncResult> download({bool silent = false}) async {
     final guard = _begin(silent);
     if (guard != null) return guard;
     try {
+      final db = DatabaseService.instance;
       final url = _url!;
       final key = _key!;
       final userId = _auth.userId!;
-      final encodedId = Uri.encodeComponent(userId);
-      final uri = Uri.parse(
-        '$url/rest/v1/$_table?user_id=eq.$encodedId&select=payload,updated_at',
-      );
-      final result = await _sendAuthorized(
-        key: key,
-        label: 'Supabase download',
-        send: (headers) => _get(uri, headers),
-      );
-      if (result.error != null) return _fail(result.error!);
-      final response = result.response!;
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return _fail(_httpError(response));
+      final syncStartedAt = DateTime.now().toUtc();
+
+      final workerUrl = KeysService.instance.syncWorkerUrl;
+      if (workerUrl.isEmpty) {
+        return await _downloadLegacy(db, url, key, userId);
       }
-      final Map<String, dynamic> payload;
-      try {
-        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-        if (decoded is! List) {
-          return _fail(_corruptedFormatMessage);
+
+      final res = await _workerPull(workerUrl, userId);
+      if (res.rpcMissing) {
+        return await _downloadLegacy(db, url, key, userId);
+      }
+      if (res.error != null) return _fail(res.error!);
+
+      if (res.payload.isNotEmpty) {
+        final int applied;
+        try {
+          applied = await _applyRemote(res.payload);
+        } catch (_) {
+          return _fail('Не удалось применить данные из облака.');
         }
-        if (decoded.isEmpty) {
-          final account = _auth.userEmail ?? userId;
+        await db.saveSyncCursor(res.cursor ?? syncStartedAt);
+        await _markSynced();
+        _auth.reportOnline();
+        return SyncResult(
+          true,
+          'Скачано из облака, применено записей: $applied',
+        );
+      }
+
+      final account = _auth.userEmail ?? userId;
+      if (!db.hasLocalData()) {
+        return SyncResult(
+          true,
+          'В облаке пока нет данных для аккаунта $account. '
+          'Локальные данные будут загружены в облако.',
+        );
+      }
+      // B9: первичная выгрузка локальных данных тем же POST-merge.
+      final merge = await _workerMerge(db, workerUrl, userId);
+      if (merge.rpcMissing) {
+        return await _downloadLegacy(db, url, key, userId);
+      }
+      if (merge.error != null) return _fail(merge.error!);
+      if (merge.payload.isNotEmpty) {
+        try {
+          await _applyRemote(merge.payload);
+        } catch (_) {
+          return _fail('Не удалось применить данные из облака.');
+        }
+      }
+      await db.saveSyncCursor(merge.cursor ?? syncStartedAt);
+      await _markSynced();
+      _auth.reportOnline();
+      return SyncResult(
+        true,
+        'В облаке пока нет данных для аккаунта $account. '
+        'Локальные данные загружены в облако.',
+      );
+    } catch (e) {
+      return _fail(_networkError(e));
+    } finally {
+      _end();
+    }
+  }
+
+  /// Старый путь скачивания (read → upsert при пустом облаке / merge).
+  /// Используется только как fallback, когда серверный merge недоступен.
+  Future<SyncResult> _downloadLegacy(
+    DatabaseService db,
+    String url,
+    String key,
+    String userId,
+  ) async {
+    try {
+      final read = await _readPayload(url: url, key: key, userId: userId);
+      if (read.error != null) return _fail(read.error!);
+
+      if (!read.rowExists || read.payload.isEmpty) {
+        final account = _auth.userEmail ?? userId;
+        if (!db.hasLocalData()) {
           return SyncResult(
             true,
             'В облаке пока нет данных для аккаунта $account. '
             'Локальные данные будут загружены в облако.',
           );
         }
-        final first = decoded.first;
-        if (first is! Map) {
-          return _fail(_corruptedFormatMessage);
-        }
-        final rawPayload = first['payload'];
-        if (rawPayload is! Map) {
-          return _fail(_corruptedFormatMessage);
-        }
-        final map = <String, dynamic>{};
-        for (final entry in rawPayload.entries) {
-          if (entry.key is! String) {
-            return _fail(_corruptedFormatMessage);
-          }
-          map[entry.key as String] = entry.value;
-        }
-        payload = map;
-      } catch (_) {
-        // Ошибка декодирования/формата — не сетевая ошибка.
-        return _fail(_corruptedFormatMessage);
+        // B9: первичная выгрузка локальных данных в пустое облако.
+        final syncStartedAt = DateTime.now().toUtc();
+        final payload = db.exportAll(includeLocalOnly: false);
+        payload['syncedAt'] = DateTime.now().toUtc().toIso8601String();
+        final writeError = await _writePayload(url, key, userId, payload);
+        if (writeError != null) return _fail(writeError);
+        await db.saveSyncCursor(syncStartedAt);
+        await _markSynced();
+        _auth.reportOnline();
+        return SyncResult(
+          true,
+          'В облаке пока нет данных для аккаунта $account. '
+          'Локальные данные загружены в облако.',
+        );
       }
-      _applyingRemote = true;
+
       final int applied;
       try {
-        applied = await DatabaseService.instance.mergeAll(payload);
+        applied = await _applyRemote(read.payload);
       } catch (_) {
         return _fail('Не удалось применить данные из облака.');
       }
       await _markSynced();
+      _auth.reportOnline();
       return SyncResult(true, 'Скачано из облака, применено записей: $applied');
     } catch (e) {
       return _fail(_networkError(e));
-    } finally {
-      _applyingRemote = false;
-      _end();
     }
+  }
+
+  // ---------- Worker /v1/sync ----------
+
+  Future<_WorkerResult> _workerMerge(
+    DatabaseService db,
+    String workerUrl,
+    String userId,
+  ) async {
+    final cursor = db.getSyncCursor();
+    final delta = db.exportDelta(since: cursor, includeLocalOnly: false);
+    final body = jsonEncode({
+      'delta': delta,
+      'cursor': cursor?.toUtc().toIso8601String(),
+    });
+    final uri = Uri.parse('$workerUrl/v1/sync');
+    final result = await _sendToWorker(
+      label: 'Worker sync merge',
+      retryable: false,
+      send: (headers) => _post(uri, headers, body),
+    );
+    if (result.error != null) return _WorkerResult(error: result.error);
+    final response = result.response!;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return _workerError(response);
+    }
+    return _parseWorkerPayload(response);
+  }
+
+  Future<_WorkerResult> _workerPull(String workerUrl, String userId) async {
+    final uri = Uri.parse('$workerUrl/v1/sync');
+    final result = await _sendToWorker(
+      label: 'Worker sync pull',
+      retryable: true,
+      send: (headers) => _get(uri, headers),
+    );
+    if (result.error != null) return _WorkerResult(error: result.error);
+    final response = result.response!;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return _workerError(response);
+    }
+    return _parseWorkerPayload(response);
+  }
+
+  _WorkerResult _parseWorkerPayload(http.Response response) {
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final map = _toStringMap(decoded);
+      if (map == null) {
+        return const _WorkerResult(error: _corruptedFormatMessage);
+      }
+      final payload =
+          _toStringMap(map['payload']) ?? const <String, dynamic>{};
+      final rawCursor = map['cursor'];
+      final cursor = rawCursor is String
+          ? DatabaseService.parseUtcDate(rawCursor)
+          : null;
+      return _WorkerResult(payload: payload, cursor: cursor);
+    } catch (_) {
+      return const _WorkerResult(error: _corruptedFormatMessage);
+    }
+  }
+
+  _WorkerResult _workerError(http.Response response) {
+    var error = '';
+    var detail = '';
+    var code = '';
+    try {
+      final map = _toStringMap(jsonDecode(utf8.decode(response.bodyBytes)));
+      if (map != null) {
+        if (map['error'] is String) error = map['error'] as String;
+        if (map['message'] is String) detail = map['message'] as String;
+        if (map['code'] is String) code = map['code'] as String;
+      }
+    } catch (_) {}
+
+    if (response.statusCode == 404 || code == 'SYNC_RPC_MISSING') {
+      return const _WorkerResult(rpcMissing: true);
+    }
+    if (code == 'WORKER_MISCONFIGURED') {
+      final text = detail.isNotEmpty ? detail : error;
+      return _WorkerResult(
+        error: text.isEmpty
+            ? 'Сервер синхронизации настроен неверно. Проверьте настройки Worker.'
+            : 'Сервер синхронизации настроен неверно. $text',
+      );
+    }
+    if (response.statusCode == 401) {
+      return const _WorkerResult(error: _sessionExpiredMessage);
+    }
+    if (response.statusCode == 429) {
+      final raw = response.headers['retry-after'];
+      final seconds = int.tryParse(raw?.trim() ?? '') ?? 60;
+      return _WorkerResult(
+        error:
+            'Слишком много запросов синхронизации. Повторите через $seconds с.',
+      );
+    }
+    if (response.statusCode == 413 || response.statusCode == 400) {
+      return const _WorkerResult(
+        error: 'Неверный формат данных для синхронизации.',
+      );
+    }
+    if (response.statusCode == 504) {
+      return const _WorkerResult(
+        error: 'Сервер синхронизации не отвечает (таймаут). Повторите позже.',
+      );
+    }
+    return _WorkerResult(
+      error: 'Сервер синхронизации недоступен (${response.statusCode}). '
+          'Повторите позже.',
+    );
+  }
+
+  // ---------- Чтение/запись облака ----------
+
+  Future<_ServerRead> _readPayload({
+    required String url,
+    required String key,
+    required String userId,
+  }) async {
+    final encodedId = Uri.encodeComponent(userId);
+    final uri = Uri.parse(
+      '$url/rest/v1/$_table?user_id=eq.$encodedId&select=payload,updated_at',
+    );
+    final result = await _sendAuthorized(
+      key: key,
+      label: 'Supabase download',
+      retryable: true,
+      send: (headers) => _get(uri, headers),
+    );
+    if (result.error != null) return _ServerRead(error: result.error);
+    final response = result.response!;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return _ServerRead(error: _httpError(response));
+    }
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is! List) {
+        return const _ServerRead(error: _corruptedFormatMessage);
+      }
+      if (decoded.isEmpty) return const _ServerRead();
+      final first = decoded.first;
+      if (first is! Map) {
+        return const _ServerRead(error: _corruptedFormatMessage);
+      }
+      final rawPayload = first['payload'];
+      if (rawPayload is! Map) {
+        return const _ServerRead(error: _corruptedFormatMessage);
+      }
+      final map = <String, dynamic>{};
+      for (final entry in rawPayload.entries) {
+        if (entry.key is! String) {
+          return const _ServerRead(error: _corruptedFormatMessage);
+        }
+        map[entry.key as String] = entry.value;
+      }
+      return _ServerRead(payload: map, rowExists: true);
+    } catch (_) {
+      // Ошибка декодирования/формата — не сетевая ошибка.
+      return const _ServerRead(error: _corruptedFormatMessage);
+    }
+  }
+
+  Future<String?> _writePayload(
+    String url,
+    String key,
+    String userId,
+    Map<String, dynamic> payload,
+  ) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final uri = Uri.parse('$url/rest/v1/$_table?on_conflict=user_id');
+    final body = jsonEncode({
+      'id': userId,
+      'user_id': userId,
+      'payload': payload,
+      'updated_at': now,
+    });
+    final result = await _sendAuthorized(
+      key: key,
+      label: 'Supabase upload',
+      retryable: false,
+      prefer: 'resolution=merge-duplicates,return=minimal',
+      send: (headers) => _post(uri, headers, body),
+    );
+    if (result.error != null) return result.error;
+    final response = result.response!;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return _httpError(response);
+    }
+    return null;
+  }
+
+  Future<int> _applyRemote(Map<String, dynamic> payload) async {
+    final wasApplying = _applyingRemote;
+    _applyingRemote = true;
+    try {
+      return await DatabaseService.instance.mergeAll(payload);
+    } finally {
+      _applyingRemote = wasApplying;
+    }
+  }
+
+  // ---------- LWW-слияние payload (server + локальная дельта) ----------
+
+  static bool _deltaHasChanges(Map<String, dynamic> delta) {
+    for (final key in _listKeys) {
+      final value = delta[key];
+      if (value is List && value.isNotEmpty) return true;
+    }
+    return delta['settings'] is Map;
+  }
+
+  static Map<String, dynamic>? _toStringMap(Object? raw) {
+    if (raw is! Map) return null;
+    final result = <String, dynamic>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (key is! String) return null;
+      result[key] = entry.value;
+    }
+    return result;
+  }
+
+  static DateTime? _entryTimestamp(Map<String, dynamic> entry) {
+    final deleted = DatabaseService.parseUtcDate(entry['deletedAt']);
+    final updated = DatabaseService.parseUtcDate(entry['updatedAt']);
+    if (deleted != null && updated != null) {
+      return deleted.isAfter(updated) ? deleted : updated;
+    }
+    return deleted ?? updated;
+  }
+
+  static bool _isEntryDeleted(Map<String, dynamic> entry) {
+    final raw = entry['deletedAt'];
+    return raw != null && raw.toString().isNotEmpty;
+  }
+
+  /// Более новая метка побеждает; при равенстве tombstone приоритетнее.
+  static bool _isNewerEntry(
+    Map<String, dynamic> candidate,
+    Map<String, dynamic> existing,
+  ) {
+    final candidateTs = _entryTimestamp(candidate);
+    final existingTs = _entryTimestamp(existing);
+    if (candidateTs != null && existingTs != null) {
+      if (candidateTs.isAfter(existingTs)) return true;
+      if (candidateTs.isBefore(existingTs)) return false;
+      return _isEntryDeleted(candidate) && !_isEntryDeleted(existing);
+    }
+    if (candidateTs != null) return true;
+    if (existingTs != null) return false;
+    return _isEntryDeleted(candidate) && !_isEntryDeleted(existing);
+  }
+
+  static Map<String, dynamic>? _pickNewerSettings(
+    Map<String, dynamic>? remote,
+    Map<String, dynamic>? local,
+  ) {
+    if (remote == null && local == null) return null;
+    if (remote == null) return Map<String, dynamic>.from(local!);
+    if (local == null) return Map<String, dynamic>.from(remote);
+    final remoteTs = DatabaseService.parseUtcDate(remote['updatedAt']);
+    final localTs = DatabaseService.parseUtcDate(local['updatedAt']);
+    if (localTs == null) return Map<String, dynamic>.from(remote);
+    if (remoteTs == null) return Map<String, dynamic>.from(local);
+    return localTs.isAfter(remoteTs) || localTs.isAtSameMomentAs(remoteTs)
+        ? Map<String, dynamic>.from(local)
+        : Map<String, dynamic>.from(remote);
+  }
+
+  /// Построчный server-side merge по updatedAt (LWW) без потери чужих правок.
+  static Map<String, dynamic> _mergePayloads(
+    Map<String, dynamic> server,
+    Map<String, dynamic> localDelta,
+  ) {
+    final result = <String, dynamic>{};
+    for (final key in _listKeys) {
+      final byId = <String, Map<String, dynamic>>{};
+      for (final source in [server[key], localDelta[key]]) {
+        if (source is! List) continue;
+        for (final raw in source) {
+          final entry = _toStringMap(raw);
+          if (entry == null) continue;
+          final id = entry['id'];
+          if (id is! String || id.isEmpty) continue;
+          final existing = byId[id];
+          if (existing == null || _isNewerEntry(entry, existing)) {
+            byId[id] = entry;
+          }
+        }
+      }
+      result[key] = byId.values.toList();
+    }
+    final remoteSettings = _toStringMap(server['settings']);
+    final localSettings = _toStringMap(localDelta['settings']);
+    final chosen = _pickNewerSettings(remoteSettings, localSettings);
+    if (chosen != null) {
+      // syncEnabled — локальная настройка устройства, в облако не пишется.
+      chosen.remove('syncEnabled');
+      result['settings'] = chosen;
+    }
+    return result;
   }
 
   // ---------- Внутреннее ----------
@@ -377,7 +830,7 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
 
   Future<void> _markSynced() async {
     final db = DatabaseService.instance;
-    final settings = db.getSettings()..lastSyncAt = DateTime.now();
+    final settings = db.getSettings()..lastSyncAt = DateTime.now().toUtc();
     final wasApplying = _applyingRemote;
     _applyingRemote = true;
     try {
@@ -391,39 +844,88 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
 
   /// Запрос с access-токеном аккаунта: продление до запроса, при 401 —
   /// принудительное обновление токена и ровно один повтор.
+  /// Сетевой сбой refresh не трактуется как истёкшая сессия (B4).
   Future<_AuthorizedResult> _sendAuthorized({
     required String key,
     required String label,
     required Future<http.Response> Function(Map<String, String> headers) send,
     String? prefer,
+    bool retryable = true,
+  }) {
+    return _runAuthorized(
+      label: label,
+      retryable: retryable,
+      send: send,
+      headersFor: (token) => _headers(key, token, prefer: prefer),
+    );
+  }
+
+  /// Запрос к Cloudflare Worker `/v1/sync`: только Bearer-токен без apikey.
+  Future<_AuthorizedResult> _sendToWorker({
+    required String label,
+    required Future<http.Response> Function(Map<String, String> headers) send,
+    bool retryable = false,
+  }) {
+    return _runAuthorized(
+      label: label,
+      retryable: retryable,
+      send: send,
+      headersFor: (token) => {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+    );
+  }
+
+  /// Общий цикл авторизованного запроса: продление до запроса, при 401 —
+  /// принудительное обновление токена и ровно один повтор.
+  /// Сетевой сбой refresh не трактуется как истёкшая сессия (B4).
+  Future<_AuthorizedResult> _runAuthorized({
+    required String label,
+    required Future<http.Response> Function(Map<String, String> headers) send,
+    required Map<String, String> Function(String token) headersFor,
+    bool retryable = true,
   }) async {
     Future<http.Response> run(String token) {
       return HttpRetry.send(
-        () => send(_headers(key, token, prefer: prefer)).timeout(_timeout),
+        () => send(headersFor(token)).timeout(_timeout),
         label: label,
+        retryable: retryable,
       );
     }
 
-    final fresh = await _auth.ensureFreshAccessToken();
-    if (!fresh) return const _AuthorizedResult.sessionExpired(_sessionExpiredMessage);
+    final first = await _auth.ensureTokenStatus();
+    if (first == TokenRefreshStatus.networkError) {
+      return const _AuthorizedResult.failure(_refreshNetworkMessage);
+    }
+    if (first != TokenRefreshStatus.fresh) {
+      return const _AuthorizedResult.failure(_sessionExpiredMessage);
+    }
     var token = _auth.accessToken;
     if (token == null || token.isEmpty) {
-      return const _AuthorizedResult.sessionExpired(_sessionExpiredMessage);
+      return const _AuthorizedResult.failure(_sessionExpiredMessage);
     }
     var response = await run(token);
     if (response.statusCode == 401) {
-      final refreshed = await _auth.ensureFreshAccessToken(force: true);
-      if (!refreshed) {
-        return const _AuthorizedResult.sessionExpired(_sessionExpiredMessage);
+      final refreshed = await _auth.ensureTokenStatus(force: true);
+      if (refreshed == TokenRefreshStatus.networkError) {
+        return const _AuthorizedResult.failure(_refreshNetworkMessage);
+      }
+      if (refreshed != TokenRefreshStatus.fresh) {
+        return const _AuthorizedResult.failure(_sessionExpiredMessage);
       }
       token = _auth.accessToken;
       if (token == null || token.isEmpty) {
-        return const _AuthorizedResult.sessionExpired(_sessionExpiredMessage);
+        return const _AuthorizedResult.failure(_sessionExpiredMessage);
       }
       response = await run(token);
       if (response.statusCode == 401 || response.statusCode == 403) {
-        return const _AuthorizedResult.sessionExpired(_sessionExpiredMessage);
+        return const _AuthorizedResult.failure(_sessionExpiredMessage);
       }
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      // Успешный ответ сервера снимает офлайн-режим сессии (B5).
+      _auth.reportOnline();
     }
     return _AuthorizedResult.response(response);
   }

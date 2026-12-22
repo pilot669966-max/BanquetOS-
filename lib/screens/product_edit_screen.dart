@@ -9,6 +9,7 @@ import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/category_manager_sheet.dart';
 import '../widgets/product_save_bar.dart';
+import '../widgets/scan_items_preview.dart';
 import 'scanner/kbju_scan.dart';
 
 /// Карточка продукта: ручное добавление/редактирование, брутто/нетто,
@@ -360,6 +361,8 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
 
     try {
       await DatabaseService.instance.saveProduct(product);
+      if (!mounted) return;
+      await offerFoodCostRecalcAfterPriceUpdate(context);
       if (!mounted) return;
       FocusManager.instance.primaryFocus?.unfocus();
       Navigator.of(context).pop('saved');

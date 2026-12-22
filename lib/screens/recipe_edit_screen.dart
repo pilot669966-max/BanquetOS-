@@ -90,6 +90,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   late String _category;
   late bool _isSemiFinished;
+  late String _kitchenStation;
   final List<_IngredientDraft> _ingredients = [];
   bool _saving = false;
 
@@ -121,6 +122,10 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
       _category = categories.isNotEmpty ? categories.first : kDefaultRecipeCategory;
     }
     _isSemiFinished = r?.isSemiFinished ?? false;
+    _kitchenStation = normalizeKitchenStation(
+      r?.kitchenStation,
+      isSemiFinished: _isSemiFinished,
+    );
 
     for (final ing in r?.ingredients ?? <RecipeIngredient>[]) {
       final _IngredientDraft draft;
@@ -419,7 +424,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     });
   }
 
-  Future<void> _save() async {
+  Future<void> _save({bool resetPriceReview = false}) async {
     if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() => _saving = true);
@@ -462,10 +467,14 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
       yieldGrams: parseDecimal(_yieldCtrl.text) ?? 0,
       cookingLossPercent: _cookingLoss,
       isSemiFinished: _isSemiFinished,
+      kitchenStation: _kitchenStation,
       salePrice: salePrice,
       markupPercentOverride: _markupOverride,
       description: _descriptionCtrl.text.trim(),
       createdAt: existing?.createdAt,
+      // Обычное сохранение сохраняет флаг; сбрасывает только явный пересчёт.
+      needsPriceReview:
+          resetPriceReview ? false : (existing?.needsPriceReview ?? false),
     );
 
     // Защита от циклических зависимостей и слишком глубокой вложенности.
@@ -565,7 +574,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -647,13 +656,42 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         style: TextStyle(fontSize: 12.5),
                       ),
                       value: _isSemiFinished,
-                      onChanged: (value) =>
-                          setState(() => _isSemiFinished = value),
+                      onChanged: (value) => setState(() {
+                        _isSemiFinished = value;
+                        if (value) {
+                          _kitchenStation = kStationPrep24h;
+                        } else if (_kitchenStation == kStationPrep24h) {
+                          _kitchenStation = kDefaultKitchenStation;
+                        }
+                      }),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Цех / этап',
+                      style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final station in kKitchenStations)
+                        ChoiceChip(
+                          label: Text(kKitchenStationLabels[station] ?? station),
+                          selected: _kitchenStation == station,
+                          showCheckmark: false,
+                          onSelected: (_) =>
+                              setState(() => _kitchenStation = station),
+                        ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _Section(
                 title: 'Ингредиенты (на 1 порцию)',
                 children: [
@@ -685,9 +723,9 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         const SizedBox(width: 40),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 8),
                     for (var i = 0; i < _ingredients.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 6),
+                      if (i > 0) const SizedBox(height: 8),
                       _IngredientRow(
                         draft: _ingredients[i],
                         onChangeProduct: () => _changeProduct(i),
@@ -695,7 +733,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         nettoValidator: _validateNonNegative,
                       ),
                     ],
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -707,7 +745,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
                         SizedBox(
                           width: 84,
                           child: Text(
@@ -742,7 +780,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _Section(
                 title: 'Выход и наценка',
                 children: [
@@ -791,7 +829,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                     onChanged: (_) => _recalc(),
                   ),
                   if (_totalNetto > 0) ...[
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 8),
                     Text(
                       'Нетто до обработки: ${AppFormats.grams(_totalNetto)} → '
                       'готовый выход: ${AppFormats.grams(_finalOutput)} '
@@ -799,14 +837,14 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                       style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                     ),
                   ],
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
                   Text(
                     '$markupSource: ${AppFormats.percent(markup)}',
                     style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _Section(
                 title: 'Финансы (авторасчёт)',
                 children: [
@@ -829,7 +867,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                   ),
                   if (_noPriceCount > 0)
                     Padding(
-                      padding: const EdgeInsets.only(top: 4),
+                      padding: const EdgeInsets.only(top: 8),
                       child: Text(
                         'Не указана цена у продуктов: $_noPriceCount — '
                         'себестоимость занижена.',
@@ -839,9 +877,22 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         ),
                       ),
                     ),
+                  if (_isEditing && (widget.recipe?.needsPriceReview ?? false)) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _saving
+                          ? null
+                          : () => _save(resetPriceReview: true),
+                      icon: const Icon(LucideIcons.refreshCw, size: 16),
+                      label: Text(
+                        'Пересчитать цену по наценке ('
+                        '${AppFormats.number(markup, decimals: 0)}%)',
+                      ),
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _Section(
                 title: 'КБЖУ (авторасчёт)',
                 children: [
@@ -866,7 +917,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
                   _KbjuRow(
                     label: 'Ккал',
                     per100: per100Factor == null ? null : portion.kcal * per100Factor,
@@ -887,7 +938,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                     per100: per100Factor == null ? null : portion.carbs * per100Factor,
                     perPortion: portion.carbs,
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
                   Text(
                     yieldGrams > 0
                         ? 'Расчёт на выход ${AppFormats.grams(yieldGrams)}'
@@ -897,7 +948,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _Section(
                 title: 'Технология приготовления',
                 children: [
@@ -913,7 +964,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               ElevatedButton.icon(
                 onPressed: _saving ? null : _save,
                 icon: const Icon(LucideIcons.save, size: 18),
@@ -971,7 +1022,7 @@ class _IngredientRow extends StatelessWidget {
             onTap: onChangeProduct,
             borderRadius: BorderRadius.circular(kRadiusButton),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -997,7 +1048,7 @@ class _IngredientRow extends StatelessWidget {
                       children: [
                         const Icon(LucideIcons.helpCircle,
                             size: 14, color: AppColors.accentWarm),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 8),
                         Text(
                           'Требует уточнения',
                           maxLines: 1,
@@ -1015,7 +1066,7 @@ class _IngredientRow extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 8),
         SizedBox(
           width: 84,
           child: TextFormField(
@@ -1069,7 +1120,7 @@ class _KbjuRow extends StatelessWidget {
     final theme = Theme.of(context);
     final style = AppTheme.number(theme.textTheme.bodyMedium!).copyWith(fontSize: 13);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
           Expanded(
@@ -1109,7 +1160,7 @@ class _Section extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       decoration: cardDecoration(),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1139,7 +1190,7 @@ class _CalcCell extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: theme.textTheme.bodySmall!.copyWith(fontSize: 12)),
-        const SizedBox(height: 1),
+        const SizedBox(height: 8),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,

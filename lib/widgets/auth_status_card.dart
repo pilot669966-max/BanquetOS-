@@ -217,8 +217,8 @@ class _StatusBody extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: _StatusPill(
               label: 'Триал',
-              bg: AppColors.badgeContractBg,
-              fg: AppColors.badgeContractText,
+              bg: AppColors.categoryVegBg,
+              fg: AppColors.categoryVegText,
             ),
           ),
           const SizedBox(height: 8),

@@ -2,6 +2,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
+import '../models/app_settings.dart';
 import '../models/product.dart';
 import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
@@ -165,6 +166,49 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
   }
   await db.saveProducts(toSave);
   return (updated, added);
+}
+
+/// После обновления закупочных цен предлагает пересчитать продажные цены
+/// рецептов, если включён режим «prompt_on_scan». Возвращает число
+/// пересчитанных рецептов.
+Future<int> offerFoodCostRecalcAfterPriceUpdate(BuildContext context) async {
+  final db = DatabaseService.instance;
+  final settings = db.getSettings();
+  if (!settings.foodCostAlertEnabled ||
+      settings.foodCostAlertMode != kFoodCostAlertModePromptOnScan) {
+    return 0;
+  }
+  final count = db.countRecipesNeedingReview();
+  if (count == 0) return 0;
+  final noun = count % 10 == 1 && count % 100 != 11
+      ? 'рецепт'
+      : (count % 10 >= 2 &&
+              count % 10 <= 4 &&
+              (count % 100 < 10 || count % 100 >= 20))
+          ? 'рецепта'
+          : 'рецептов';
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Пересчитать цены блюд?'),
+      content: Text(
+        'Из-за роста закупочных цен требуют пересмотра $count $noun. '
+        'Обновить продажные цены по действующей наценке?',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Позже'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Пересчитать'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return 0;
+  return db.recalcRecipesForPriceReview();
 }
 
 /// Короткая подпись единицы для штучных товаров: «за 1 уп.» / «за 1 шт».

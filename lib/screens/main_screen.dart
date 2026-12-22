@@ -1,6 +1,6 @@
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/widgets/nav_icons.dart';
 import '../theme/app_theme.dart';
 import 'cookbook_screen.dart';
 import 'orders_screen.dart';
@@ -57,26 +57,50 @@ class _MainScreenState extends State<MainScreen> {
         child: BottomNavigationBar(
           currentIndex: _currentIndex,
           onTap: _onTabTapped,
-          items: const [
+          items: [
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.receipt),
-              activeIcon: Icon(LucideIcons.receipt),
+              icon: BanquetNavIcon(
+                type: BanquetTabIconType.orders,
+                isActive: _currentIndex == 0,
+              ),
+              activeIcon: const BanquetNavIcon(
+                type: BanquetTabIconType.orders,
+                isActive: true,
+              ),
               label: 'Заказы',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.bookOpen),
-              activeIcon: Icon(LucideIcons.bookOpen),
+              icon: BanquetNavIcon(
+                type: BanquetTabIconType.recipes,
+                isActive: _currentIndex == 1,
+              ),
+              activeIcon: const BanquetNavIcon(
+                type: BanquetTabIconType.recipes,
+                isActive: true,
+              ),
               // Короткая подпись, чтобы вкладка не обрезалась на узких экранах.
               label: 'Кулинария',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.package),
-              activeIcon: Icon(LucideIcons.package),
+              icon: BanquetNavIcon(
+                type: BanquetTabIconType.products,
+                isActive: _currentIndex == 2,
+              ),
+              activeIcon: const BanquetNavIcon(
+                type: BanquetTabIconType.products,
+                isActive: true,
+              ),
               label: 'Продукты',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.settings),
-              activeIcon: Icon(LucideIcons.settings),
+              icon: BanquetNavIcon(
+                type: BanquetTabIconType.settings,
+                isActive: _currentIndex == 3,
+              ),
+              activeIcon: const BanquetNavIcon(
+                type: BanquetTabIconType.settings,
+                isActive: true,
+              ),
               label: 'Настройки',
             ),
           ],

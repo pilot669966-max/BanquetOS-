@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/app_settings.dart';
 import '../models/banquet_order.dart';
+import '../models/menu_template.dart';
 import '../models/product.dart';
 import '../models/recipe.dart';
+import '../utils/recipe_resolver.dart';
 import 'reference_products.dart';
 import 'waste_norms.dart';
 
@@ -21,15 +24,19 @@ class DatabaseService extends ChangeNotifier {
   static const String productsBox = 'products';
   static const String recipesBox = 'recipes';
   static const String ordersBox = 'orders';
+  static const String menuTemplatesBox = 'menu_templates';
   static const String settingsBox = 'settings';
   static const String ingredientAliasesBox = 'ingredient_aliases';
   static const String _settingsKey = 'app_settings';
+  static const String _syncCursorKey = 'sync_cursor_v1';
+  static const String _purgedTombstonesKey = 'purged_tombstones_v1';
   static const String _waterPurchaseMigrationKey =
       'migration_water_excluded_v1';
 
   Box<Map>? _products;
   Box<Map>? _recipes;
   Box<Map>? _orders;
+  Box<Map>? _menuTemplates;
   Box<Map>? _settings;
   Box<String>? _ingredientAliases;
 
@@ -39,6 +46,8 @@ class DatabaseService extends ChangeNotifier {
       _recipes ?? (throw StateError('Локальная база данных не инициализирована'));
   Box<Map> get _ordersBox =>
       _orders ?? (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _menuTemplatesBox =>
+      _menuTemplates ?? (throw StateError('Локальная база данных не инициализирована'));
   Box<Map> get _settingsBox =>
       _settings ?? (throw StateError('Локальная база данных не инициализирована'));
   Box<String> get _ingredientAliasesBox => _ingredientAliases ??
@@ -75,6 +84,9 @@ class DatabaseService extends ChangeNotifier {
       final orders = await _openBox<Map>(ordersBox, inMemory);
       opened.add(orders);
       _orders = orders;
+      final menuTemplates = await _openBox<Map>(menuTemplatesBox, inMemory);
+      opened.add(menuTemplates);
+      _menuTemplates = menuTemplates;
       final settings = await _openBox<Map>(settingsBox, inMemory);
       opened.add(settings);
       _settings = settings;
@@ -87,12 +99,16 @@ class DatabaseService extends ChangeNotifier {
       await WasteNorms().init();
       await _seedReferenceProducts();
       await _migrateWaterPurchaseFlags();
+      await _normalizeStoredTimestamps();
+      await _normalizeStoredAliasTimestamps();
+      await _cleanupOldTombstones();
       _initialized = true;
     } catch (_) {
       _initialized = false;
       _products = null;
       _recipes = null;
       _orders = null;
+      _menuTemplates = null;
       _settings = null;
       _ingredientAliases = null;
       await _closeBoxes(opened);
@@ -107,6 +123,7 @@ class DatabaseService extends ChangeNotifier {
       ?_products,
       ?_recipes,
       ?_orders,
+      ?_menuTemplates,
       ?_settings,
       ?_ingredientAliases,
     ];
@@ -114,6 +131,7 @@ class DatabaseService extends ChangeNotifier {
     _products = null;
     _recipes = null;
     _orders = null;
+    _menuTemplates = null;
     _settings = null;
     _ingredientAliases = null;
     await _closeBoxes(boxes);
@@ -142,15 +160,457 @@ class DatabaseService extends ChangeNotifier {
   T? _tryParse<T>(Object? raw, T Function(Map<String, dynamic>) fromJson) {
     final map = _toStringMap(raw);
     if (map == null) return null;
+    // Tombstone — мягко удалённая запись для синхронизации; в UI не видна.
+    if (_isDeletedJson(map)) return null;
     try {
       return fromJson(map);
-    } catch (_) {
+    } catch (e) {
+      // Повреждённую запись не скрываем молча: оставляем след в логах.
+      debugPrint('DatabaseService: повреждённая запись пропущена: $e');
       return null;
     }
   }
 
-  DateTime? _parseDate(Object? value) =>
-      value is String ? DateTime.tryParse(value) : null;
+  /// Нормализует дату изменения/удаления к UTC (старые локальные значения
+  /// без часового пояса корректно переводятся в UTC).
+  static DateTime? parseUtcDate(Object? value) {
+    if (value is DateTime) return value.toUtc();
+    if (value is num) {
+      return DateTime.fromMillisecondsSinceEpoch(value.round(), isUtc: true);
+    }
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return null;
+      return DateTime.tryParse(trimmed)?.toUtc();
+    }
+    return null;
+  }
+
+  static String _nowUtcIso() => DateTime.now().toUtc().toIso8601String();
+
+  /// Признак tombstone-записи (мягкое удаление для синхронизации).
+  static bool _isDeletedJson(Map<String, dynamic> json) {
+    final raw = json['deletedAt'];
+    return raw != null && raw.toString().isNotEmpty;
+  }
+
+  bool _isDeletedRaw(Object? raw) {
+    final map = _toStringMap(raw);
+    return map != null && _isDeletedJson(map);
+  }
+
+  /// Актуальная метка записи для LWW: для tombstone — deletedAt/updatedAt.
+  static DateTime? _recordTimestamp(Map<String, dynamic> json) {
+    final deleted = parseUtcDate(json['deletedAt']);
+    final updated = parseUtcDate(json['updatedAt']);
+    if (deleted != null && updated != null) {
+      return deleted.isAfter(updated) ? deleted : updated;
+    }
+    return deleted ?? updated;
+  }
+
+  static bool _includedInDelta(DateTime? cutoff, DateTime? timestamp) =>
+      cutoff == null || timestamp == null || !timestamp.isBefore(cutoff);
+
+  /// Очередь критических операций записи/слияния: исключает гонки между
+  /// mergeAll и локальными сохранениями.
+  bool _lockBusy = false;
+  final List<Completer<void>> _lockWaiters = [];
+
+  Future<T> _synchronized<T>(Future<T> Function() action) async {
+    if (_lockBusy) {
+      final waiter = Completer<void>();
+      _lockWaiters.add(waiter);
+      await waiter.future;
+    } else {
+      _lockBusy = true;
+    }
+    try {
+      return await action();
+    } finally {
+      if (_lockWaiters.isNotEmpty) {
+        // Следующий ожидающий получает блокировку без повторного захвата.
+        _lockWaiters.removeAt(0).complete();
+      } else {
+        _lockBusy = false;
+      }
+    }
+  }
+
+  /// Разбирает запись алиаса из Hive. Старый формат — просто productId,
+  /// новый — JSON с productId/updatedAt/deletedAt (tombstone).
+  Map<String, dynamic> _parseAliasEntry(String key, Object? raw) {
+    String? productId;
+    DateTime? updatedAt;
+    DateTime? deletedAt;
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('{')) {
+        try {
+          final decoded = jsonDecode(trimmed);
+          final map = _toStringMap(decoded);
+          if (map != null) {
+            final pid = map['productId'] ?? map['product_id'];
+            if (pid is String && pid.isNotEmpty) productId = pid;
+            updatedAt = parseUtcDate(map['updatedAt']);
+            deletedAt = parseUtcDate(map['deletedAt']);
+          }
+        } catch (e) {
+          debugPrint('DatabaseService: повреждённый алиас "$key": $e');
+        }
+      } else if (trimmed.isNotEmpty) {
+        productId = trimmed;
+      }
+    } else if (raw is Map) {
+      final map = _toStringMap(raw);
+      if (map != null) {
+        final pid = map['productId'] ?? map['product_id'];
+        if (pid is String && pid.isNotEmpty) productId = pid;
+        updatedAt = parseUtcDate(map['updatedAt']);
+        deletedAt = parseUtcDate(map['deletedAt']);
+      }
+    }
+    return <String, dynamic>{
+      'id': key,
+      'productId': ?productId,
+      if (updatedAt != null) 'updatedAt': updatedAt.toIso8601String(),
+      if (deletedAt != null) 'deletedAt': deletedAt.toIso8601String(),
+    };
+  }
+
+  String _encodeAliasEntry(Map<String, dynamic> entry) {
+    final normalized = <String, dynamic>{
+      if (entry['productId'] is String) 'productId': entry['productId'],
+      if (parseUtcDate(entry['updatedAt']) != null)
+        'updatedAt': parseUtcDate(entry['updatedAt'])!.toIso8601String(),
+      if (parseUtcDate(entry['deletedAt']) != null)
+        'deletedAt': parseUtcDate(entry['deletedAt'])!.toIso8601String(),
+    };
+    return jsonEncode(normalized);
+  }
+
+  static DateTime? _aliasTimestamp(Map<String, dynamic> entry) {
+    final deleted = parseUtcDate(entry['deletedAt']);
+    final updated = parseUtcDate(entry['updatedAt']);
+    if (deleted != null && updated != null) {
+      return deleted.isAfter(updated) ? deleted : updated;
+    }
+    return deleted ?? updated;
+  }
+
+  static bool _isAliasDeleted(Map<String, dynamic> entry) =>
+      entry['deletedAt'] != null;
+
+  Map<String, dynamic> _loadPurgeMarkers() {
+    final raw = _settingsBox.get(_purgedTombstonesKey);
+    return _toStringMap(raw) ?? <String, dynamic>{};
+  }
+
+  /// Проверяет, был ли tombstone очищен раньше, чем пришла живая запись.
+  /// Нужно, чтобы старый экспорт/устройство не воскресили удалённую запись.
+  bool _isPurgedNewer(String storageKey, String id, DateTime? remoteTs) {
+    final markers = _loadPurgeMarkers();
+    final marker = parseUtcDate(markers['$storageKey:$id']);
+    if (marker == null) return false;
+    if (remoteTs == null) return true;
+    return !remoteTs.isAfter(marker);
+  }
+
+  /// LWW-правило: более новая метка побеждает; при равенстве tombstone
+  /// приоритетнее живой записи, иначе сохраняется локальная версия.
+  static bool _shouldApplyRemote({
+    required DateTime? localTs,
+    required bool localDeleted,
+    required DateTime? remoteTs,
+    required bool remoteDeleted,
+  }) {
+    if (remoteTs != null) {
+      if (localTs == null) return true;
+      if (remoteTs.isAfter(localTs)) return true;
+      if (remoteTs.isBefore(localTs)) return false;
+      return remoteDeleted && !localDeleted;
+    }
+    if (localTs != null) return false;
+    if (remoteDeleted != localDeleted) return remoteDeleted;
+    return false;
+  }
+
+  Map<String, dynamic>? _exportSingleRecord<T extends Object>(
+    Object? key,
+    Object? rawValue,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    final raw = _toStringMap(rawValue);
+    if (raw == null) {
+      debugPrint('DatabaseService: повреждённая запись "$key" не экспортирована');
+      return null;
+    }
+    final id = raw['id'] is String && (raw['id'] as String).isNotEmpty
+        ? raw['id'] as String
+        : key.toString();
+    if (_isDeletedJson(raw)) {
+      final ts = _recordTimestamp(raw);
+      final tombstone = Map<String, dynamic>.from(raw);
+      tombstone['id'] = id;
+      final deletedAt = parseUtcDate(raw['deletedAt']);
+      tombstone['deletedAt'] =
+          (deletedAt ?? ts)?.toIso8601String() ?? raw['deletedAt'];
+      final updatedAt = parseUtcDate(raw['updatedAt']) ?? ts;
+      if (updatedAt != null) {
+        tombstone['updatedAt'] = updatedAt.toIso8601String();
+      }
+      return tombstone;
+    }
+    try {
+      final parsed = fromJson(raw);
+      final rawJson = (parsed as dynamic).toJson();
+      final json = Map<String, dynamic>.from(rawJson as Map);
+      json['id'] = id;
+      final updatedAt = parseUtcDate(raw['updatedAt']);
+      if (updatedAt != null) {
+        json['updatedAt'] = updatedAt.toIso8601String();
+      }
+      return json;
+    } catch (e) {
+      debugPrint('DatabaseService: повреждённая запись "$key" пропущена: $e');
+      return null;
+    }
+  }
+
+  List<Map<String, dynamic>> _exportBoxRecords<T extends Object>(
+    Box<Map> box,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    final result = <Map<String, dynamic>>[];
+    for (final key in box.keys) {
+      final exported = _exportSingleRecord(
+        key,
+        box.get(key),
+        fromJson,
+      );
+      if (exported != null) result.add(exported);
+    }
+    return result;
+  }
+
+  List<Map<String, dynamic>> _exportBoxDelta<T extends Object>(
+    Box<Map> box,
+    T Function(Map<String, dynamic>) fromJson,
+    DateTime? cutoff,
+  ) {
+    if (cutoff == null) return _exportBoxRecords(box, fromJson);
+    final result = <Map<String, dynamic>>[];
+    for (final key in box.keys) {
+      final raw = _toStringMap(box.get(key));
+      if (raw == null) continue;
+      if (!_includedInDelta(cutoff, _recordTimestamp(raw))) continue;
+      final exported = _exportSingleRecord(key, raw, fromJson);
+      if (exported != null) result.add(exported);
+    }
+    return result;
+  }
+
+  List<Map<String, dynamic>> _exportAliasRecords() {
+    final result = <Map<String, dynamic>>[];
+    for (final key in _ingredientAliasesBox.keys) {
+      final entry = _parseAliasEntry(
+        key.toString(),
+        _ingredientAliasesBox.get(key),
+      );
+      result.add(entry);
+    }
+    return result;
+  }
+
+  List<Map<String, dynamic>> _exportAliasDelta(DateTime? cutoff) {
+    final all = _exportAliasRecords();
+    if (cutoff == null) return all;
+    return all
+        .where((entry) =>
+            _includedInDelta(cutoff, _aliasTimestamp(entry)))
+        .toList();
+  }
+
+  DateTime? getSyncCursor() {
+    final raw = _toStringMap(_settingsBox.get(_syncCursorKey));
+    return parseUtcDate(raw?['at']);
+  }
+
+  /// Курсор синхронизации хранится локально и не участвует в экспорте.
+  Future<void> saveSyncCursor(DateTime cursor) => _synchronized(() async {
+        await _settingsBox.put(_syncCursorKey, {
+          'at': cursor.toUtc().toIso8601String(),
+        });
+      });
+
+  /// Есть ли локальные пользовательские данные (для первичной выгрузки).
+  bool hasLocalData() {
+    bool hasLive(Box<Map> box) =>
+        box.values.any((raw) => !_isDeletedRaw(raw));
+    if (hasLive(_productsBox) ||
+        hasLive(_recipesBox) ||
+        hasLive(_ordersBox) ||
+        hasLive(_menuTemplatesBox)) {
+      return true;
+    }
+    for (final key in _ingredientAliasesBox.keys) {
+      final entry = _parseAliasEntry(
+        key.toString(),
+        _ingredientAliasesBox.get(key),
+      );
+      if (!_isAliasDeleted(entry)) return true;
+    }
+    return getSettings().updatedAt != null;
+  }
+
+  /// Нормализует старые локальные `updatedAt`/`deletedAt` в UTC ISO-8601.
+  Future<void> _normalizeStoredTimestamps() async {
+    Future<void> normalizeBox(Box<Map> box) async {
+      final updates = <String, Map>{};
+      final nowIso = _nowUtcIso();
+      for (final key in box.keys) {
+        if (key is! String) continue;
+        final raw = box.get(key);
+        final map = _toStringMap(raw);
+        if (map == null) continue;
+        var changed = false;
+        for (final field in const ['updatedAt', 'deletedAt']) {
+          final value = map[field];
+          if (value == null || (value is String && value.trim().isEmpty)) {
+            continue;
+          }
+          final normalized = parseUtcDate(value)?.toIso8601String();
+          if (normalized == null) continue;
+          if (value != normalized) {
+            map[field] = normalized;
+            changed = true;
+          }
+        }
+        if (!_isDeletedJson(map) && parseUtcDate(map['updatedAt']) == null) {
+          map['updatedAt'] = nowIso;
+          changed = true;
+        }
+        if (changed) updates[key] = map;
+      }
+      if (updates.isNotEmpty) await box.putAll(updates);
+    }
+
+    await normalizeBox(_productsBox);
+    await normalizeBox(_recipesBox);
+    await normalizeBox(_ordersBox);
+    await normalizeBox(_menuTemplatesBox);
+    final settingsRaw = _toStringMap(_settingsBox.get(_settingsKey));
+    if (settingsRaw != null) {
+      final updated = parseUtcDate(settingsRaw['updatedAt']);
+      final lastSync = parseUtcDate(settingsRaw['lastSyncAt']);
+      if (updated != null &&
+          settingsRaw['updatedAt'] != updated.toIso8601String()) {
+        settingsRaw['updatedAt'] = updated.toIso8601String();
+      }
+      if (lastSync != null &&
+          settingsRaw['lastSyncAt'] != lastSync.toIso8601String()) {
+        settingsRaw['lastSyncAt'] = lastSync.toIso8601String();
+      }
+      await _settingsBox.put(_settingsKey, settingsRaw);
+    }
+  }
+
+  /// Нормализует метки времени в сохранённых alias-записях (B11).
+  Future<void> _normalizeStoredAliasTimestamps() async {
+    final updates = <String, String>{};
+    for (final key in _ingredientAliasesBox.keys) {
+      final raw = _ingredientAliasesBox.get(key);
+      if (raw == null) continue;
+      final entry = _parseAliasEntry(key.toString(), raw);
+      final hasTimestamp =
+          entry['updatedAt'] != null || entry['deletedAt'] != null;
+      if (!hasTimestamp) continue;
+      final encoded = _encodeAliasEntry(entry);
+      if (encoded != raw) updates[key.toString()] = encoded;
+    }
+    if (updates.isNotEmpty) await _ingredientAliasesBox.putAll(updates);
+  }
+
+  /// Удаляет старые tombstone-записи, которые уже не нужны для синхронизации.
+  /// Перед удалением сохраняет маркер очистки, чтобы старые устройства
+  /// не могли воскресить удалённую запись повторным merge.
+  Future<int> cleanupOldTombstones({
+    Duration retention = const Duration(days: 30),
+    DateTime? now,
+  }) =>
+      _synchronized(() async {
+        final cutoff =
+            (now ?? DateTime.now().toUtc()).toUtc().subtract(retention);
+        var removed = 0;
+        final markers = _loadPurgeMarkers();
+        var markersChanged = false;
+        Future<void> cleanBox(Box<Map> box, String storageKey) async {
+          final keys = <String>[];
+          for (final key in box.keys) {
+            if (key is! String) continue;
+            final raw = box.get(key);
+            final map = _toStringMap(raw);
+            if (map == null || !_isDeletedJson(map)) continue;
+            final deletedAt = _recordTimestamp(map);
+            if (deletedAt != null && deletedAt.isBefore(cutoff)) {
+              keys.add(key);
+            }
+          }
+          for (final key in keys) {
+            final map = _toStringMap(box.get(key));
+            final deletedAt =
+                _recordTimestamp(map ?? const <String, dynamic>{}) ?? cutoff;
+            final markerKey = '$storageKey:$key';
+            final existing = parseUtcDate(markers[markerKey]);
+            if (existing == null || deletedAt.isAfter(existing)) {
+              markers[markerKey] = deletedAt.toUtc().toIso8601String();
+              markersChanged = true;
+            }
+            await box.delete(key);
+            removed++;
+          }
+        }
+
+        await cleanBox(_productsBox, productsBox);
+        await cleanBox(_recipesBox, recipesBox);
+        await cleanBox(_ordersBox, ordersBox);
+        await cleanBox(_menuTemplatesBox, menuTemplatesBox);
+        final aliasKeys = <String>[];
+        for (final key in _ingredientAliasesBox.keys) {
+          final raw = _ingredientAliasesBox.get(key);
+          if (raw == null) continue;
+          final entry = _parseAliasEntry(key.toString(), raw);
+          final deletedAt = parseUtcDate(entry['deletedAt']);
+          if (deletedAt != null && deletedAt.isBefore(cutoff)) {
+            aliasKeys.add(key.toString());
+          }
+        }
+        for (final key in aliasKeys) {
+          final raw = _ingredientAliasesBox.get(key);
+          final entry = _parseAliasEntry(key, raw);
+          final deletedAt = parseUtcDate(entry['deletedAt']) ?? cutoff;
+          final markerKey = '$ingredientAliasesBox:$key';
+          final existing = parseUtcDate(markers[markerKey]);
+          if (existing == null || deletedAt.isAfter(existing)) {
+            markers[markerKey] = deletedAt.toUtc().toIso8601String();
+            markersChanged = true;
+          }
+          await _ingredientAliasesBox.delete(key);
+          removed++;
+        }
+        if (markersChanged) {
+          await _settingsBox.put(_purgedTombstonesKey, markers);
+        }
+        return removed;
+      });
+
+  Future<void> _cleanupOldTombstones() async {
+    try {
+      await cleanupOldTombstones();
+    } catch (e) {
+      debugPrint('DatabaseService: ошибка очистки старых tombstone: $e');
+    }
+  }
 
   /// Сид эталонного справочника продуктов: добавляет недостающие записи
   /// (по id или каноническому названию), не дублируя уже имеющиеся.
@@ -222,32 +682,176 @@ class DatabaseService extends ChangeNotifier {
     return raw == null ? null : _tryParse(raw, Product.fromJson);
   }
 
-  /// Проставляет актуальную метку изменения перед записью в Hive.
+  /// Проставляет актуальную UTC-метку изменения перед записью в Hive.
   static Map<String, dynamic> _touch(Map<String, dynamic> json) {
-    json['updatedAt'] = DateTime.now().toIso8601String();
+    json['updatedAt'] = _nowUtcIso();
     return json;
   }
 
-  Future<void> saveProduct(Product product) async {
-    await _productsBox.put(product.id, _touch(product.toJson()));
-    notifyListeners();
+  /// Tombstone-запись для синхронизации удаления между устройствами.
+  static Map<String, dynamic> _tombstone(String id) {
+    final now = _nowUtcIso();
+    return <String, dynamic>{
+      'id': id,
+      'updatedAt': now,
+      'deletedAt': now,
+    };
   }
+
+  Future<void> saveProduct(Product product) => _synchronized(() async {
+        final oldPrice = getProduct(product.id)?.pricePerKgGross;
+        await _productsBox.put(product.id, _touch(product.toJson()));
+        if (oldPrice != null) {
+          await _flagRecipesForPriceReview({product.id: oldPrice});
+        }
+        notifyListeners();
+      });
 
   /// Пакетное сохранение продуктов одним `putAll` (быстро для сотен позиций).
   Future<void> saveProducts(List<Product> products) async {
     if (products.isEmpty) return;
-    final toPut = <String, Map>{};
-    for (final product in products) {
-      toPut[product.id] = _touch(product.toJson());
-    }
-    await _productsBox.putAll(toPut);
-    notifyListeners();
+    await _synchronized(() async {
+      final oldPrices = <String, double>{};
+      final toPut = <String, Map>{};
+      for (final product in products) {
+        final old = getProduct(product.id);
+        if (old != null) oldPrices[product.id] = old.pricePerKgGross;
+        toPut[product.id] = _touch(product.toJson());
+      }
+      await _productsBox.putAll(toPut);
+      if (oldPrices.isNotEmpty) {
+        await _flagRecipesForPriceReview(oldPrices);
+      }
+      notifyListeners();
+    });
   }
 
-  Future<void> deleteProduct(String id) async {
-    await _productsBox.delete(id);
-    notifyListeners();
+  /// Помечает рецепты флагом пересмотра, если выросла цена входящего
+  /// продукта (с учётом вложенных полуфабрикатов) и нарушен порог фудкоста
+  /// либо чувствительности к скачку цены.
+  Future<int> _flagRecipesForPriceReview(
+    Map<String, double> oldEffectivePrices,
+  ) async {
+    final settings = getSettings();
+    if (!settings.foodCostAlertEnabled) return 0;
+    final products = {for (final p in getProducts()) p.id: p};
+    final priceJumps = <String, double>{};
+    for (final entry in oldEffectivePrices.entries) {
+      final product = products[entry.key];
+      if (product == null) continue;
+      final oldPrice = entry.value;
+      final newPrice = product.pricePerKgGross;
+      if (!newPrice.isFinite || !oldPrice.isFinite || newPrice <= oldPrice) {
+        continue;
+      }
+      if (oldPrice <= 0) {
+        if (newPrice > 0) priceJumps[entry.key] = double.infinity;
+      } else {
+        priceJumps[entry.key] = (newPrice - oldPrice) / oldPrice * 100;
+      }
+    }
+    if (priceJumps.isEmpty) return 0;
+
+    final allRecipes = getRecipes();
+    if (allRecipes.isEmpty) return 0;
+    final recipesMap = {for (final r in allRecipes) r.id: r};
+    final now = DateTime.now();
+    final sensitivity = settings.priceJumpSensitivityPercent.isFinite
+        ? settings.priceJumpSensitivityPercent
+        : 10.0;
+    final maxFoodCost = settings.maxFoodCostPercent.isFinite
+        ? settings.maxFoodCostPercent
+        : 35.0;
+    final toPut = <String, Map>{};
+    var flagged = 0;
+    for (final recipe in allRecipes) {
+      final affectedProductIds = <String>{};
+      for (final ing in recipe.ingredients) {
+        if (!ing.isSubRecipe) {
+          final productId = ing.productId;
+          if (productId != null && priceJumps.containsKey(productId)) {
+            affectedProductIds.add(productId);
+          }
+          continue;
+        }
+        // Подорожал полуфабрикат или продукт внутри него.
+        final sub = recipesMap[ing.subRecipeId];
+        if (sub == null) continue;
+        for (final item in resolveRecipeIngredients(sub, recipesMap)) {
+          if (priceJumps.containsKey(item.productId)) {
+            affectedProductIds.add(item.productId);
+          }
+        }
+      }
+      if (affectedProductIds.isEmpty) continue;
+      if (recipe.needsPriceReview) {
+        flagged++;
+        continue;
+      }
+      final criticalJump = affectedProductIds
+          .any((productId) => priceJumps[productId]! >= sensitivity);
+      final cost = recipeCostPerPortion(recipe, recipesMap, products, now);
+      final sale = recipe.salePrice;
+      final foodCost = sale.isFinite && sale > 0
+          ? cost / sale * 100
+          : (cost > 0 ? double.infinity : 0.0);
+      if (!criticalJump && !(foodCost > maxFoodCost)) continue;
+      final marked = recipe.copyWith(needsPriceReview: true);
+      toPut[marked.id] = _touch(marked.toJson());
+      flagged++;
+    }
+    if (toPut.isNotEmpty) {
+      await _recipesBox.putAll(toPut);
+    }
+    return flagged;
   }
+
+  /// Количество рецептов, требующих пересмотра продажной цены.
+  int countRecipesNeedingReview() =>
+      getRecipes().where((r) => r.needsPriceReview).length;
+
+  /// Пересчитывает продажные цены рецептов по текущей наценке и снимает
+  /// флаг пересмотра. [recipeIds] ограничивает список конкретными рецептами.
+  Future<int> recalcRecipesForPriceReview({Iterable<String>? recipeIds}) =>
+      _synchronized(() async {
+        final settings = getSettings();
+        final products = {for (final p in getProducts()) p.id: p};
+        final allRecipes = getRecipes();
+        final recipesMap = {for (final r in allRecipes) r.id: r};
+        final ids = recipeIds?.toSet();
+        final now = DateTime.now();
+        final toPut = <String, Map>{};
+        var updated = 0;
+        for (final recipe in allRecipes) {
+          if (!recipe.needsPriceReview) continue;
+          if (ids != null && !ids.contains(recipe.id)) continue;
+          final cost = recipeCostPerPortion(recipe, recipesMap, products, now);
+          final rawMarkup =
+              recipe.markupPercentOverride ?? settings.markupFor(recipe.category);
+          final markup = rawMarkup.isFinite ? rawMarkup : 0.0;
+          final sale = cost * (1 + markup / 100);
+          final rounded = sale.isFinite
+              ? (sale * 100).roundToDouble() / 100
+              : 0.0;
+          final updatedRecipe = recipe.copyWith(
+            salePrice: rounded,
+            needsPriceReview: false,
+          );
+          toPut[updatedRecipe.id] = _touch(updatedRecipe.toJson());
+          updated++;
+        }
+        if (toPut.isNotEmpty) {
+          await _recipesBox.putAll(toPut);
+          notifyListeners();
+        }
+        return updated;
+      });
+
+  Future<void> deleteProduct(String id) => _synchronized(() async {
+        if (!_productsBox.containsKey(id)) return;
+        await _productsBox.put(id, _tombstone(id));
+        notifyListeners();
+      });
 
   // ---------- Управление категориями ----------
 
@@ -346,15 +950,16 @@ class DatabaseService extends ChangeNotifier {
     return raw == null ? null : _tryParse(raw, Recipe.fromJson);
   }
 
-  Future<void> saveRecipe(Recipe recipe) async {
-    await _recipesBox.put(recipe.id, _touch(recipe.toJson()));
-    notifyListeners();
-  }
+  Future<void> saveRecipe(Recipe recipe) => _synchronized(() async {
+        await _recipesBox.put(recipe.id, _touch(recipe.toJson()));
+        notifyListeners();
+      });
 
-  Future<void> deleteRecipe(String id) async {
-    await _recipesBox.delete(id);
-    notifyListeners();
-  }
+  Future<void> deleteRecipe(String id) => _synchronized(() async {
+        if (!_recipesBox.containsKey(id)) return;
+        await _recipesBox.put(id, _tombstone(id));
+        notifyListeners();
+      });
 
   // ---------- Банкетные заказы ----------
 
@@ -372,15 +977,45 @@ class DatabaseService extends ChangeNotifier {
     return raw == null ? null : _tryParse(raw, BanquetOrder.fromJson);
   }
 
-  Future<void> saveOrder(BanquetOrder order) async {
-    await _ordersBox.put(order.id, _touch(order.toJson()));
-    notifyListeners();
+  Future<void> saveOrder(BanquetOrder order) => _synchronized(() async {
+        await _ordersBox.put(order.id, _touch(order.toJson()));
+        notifyListeners();
+      });
+
+  Future<void> deleteOrder(String id) => _synchronized(() async {
+        if (!_ordersBox.containsKey(id)) return;
+        await _ordersBox.put(id, _tombstone(id));
+        notifyListeners();
+      });
+
+  // ---------- Шаблоны меню ----------
+
+  List<MenuTemplate> getMenuTemplates() {
+    final result = <MenuTemplate>[];
+    for (final raw in _menuTemplatesBox.values) {
+      final template = _tryParse(raw, MenuTemplate.fromJson);
+      if (template != null) result.add(template);
+    }
+    return result
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
-  Future<void> deleteOrder(String id) async {
-    await _ordersBox.delete(id);
-    notifyListeners();
+  MenuTemplate? getMenuTemplate(String id) {
+    final raw = _menuTemplatesBox.get(id);
+    return raw == null ? null : _tryParse(raw, MenuTemplate.fromJson);
   }
+
+  Future<void> saveMenuTemplate(MenuTemplate template) =>
+      _synchronized(() async {
+        await _menuTemplatesBox.put(template.id, _touch(template.toJson()));
+        notifyListeners();
+      });
+
+  Future<void> deleteMenuTemplate(String id) => _synchronized(() async {
+        if (!_menuTemplatesBox.containsKey(id)) return;
+        await _menuTemplatesBox.put(id, _tombstone(id));
+        notifyListeners();
+      });
 
   // ---------- Настройки ----------
 
@@ -392,21 +1027,52 @@ class DatabaseService extends ChangeNotifier {
 
   /// Сохраняет настройки. [touch] = false используется для служебных
   /// обновлений (например, `lastSyncAt`), не меняющих пользовательский `updatedAt`.
-  Future<void> saveSettings(AppSettings settings, {bool touch = true}) async {
-    if (touch) {
-      settings.updatedAt = DateTime.now();
-    }
-    await _settingsBox.put(_settingsKey, settings.toJson());
-    notifyListeners();
-  }
+  Future<void> saveSettings(AppSettings settings, {bool touch = true}) =>
+      _synchronized(() async {
+        if (touch) {
+          settings.updatedAt = DateTime.now().toUtc();
+        }
+        await _settingsBox.put(_settingsKey, settings.toJson());
+        notifyListeners();
+      });
 
-  /// Полный экспорт данных для резервной копии в JSON и облачной синхронизации.
-  Map<String, dynamic> exportAll() => {
-        'products': getProducts().map((e) => e.toJson()).toList(),
-        'recipes': getRecipes().map((e) => e.toJson()).toList(),
-        'orders': getOrders().map((e) => e.toJson()).toList(),
-        'settings': getSettings().toJson(),
+  /// Полный экспорт данных (бэкап/облако). Tombstone-и и алиасы входят.
+  /// [includeLocalOnly] = false (по умолчанию) исключает локальные настройки
+  /// устройства (`syncEnabled`), чтобы они не разъезжались между устройствами.
+  Map<String, dynamic> exportAll({bool includeLocalOnly = false}) => {
+        'products':
+            _exportBoxRecords(_productsBox, Product.fromJson),
+        'recipes': _exportBoxRecords(_recipesBox, Recipe.fromJson),
+        'orders': _exportBoxRecords(_ordersBox, BanquetOrder.fromJson),
+        'menu_templates':
+            _exportBoxRecords(_menuTemplatesBox, MenuTemplate.fromJson),
+        'ingredient_aliases': _exportAliasRecords(),
+        'settings': getSettings().toJson(includeLocalOnly: includeLocalOnly),
       };
+
+  /// Дельта для облачной синхронизации: изменённые с [since] записи
+  /// (включая tombstone-и и алиасы). При `since == null` — все данные.
+  Map<String, dynamic> exportDelta({
+    DateTime? since,
+    bool includeLocalOnly = false,
+  }) {
+    final cutoff = since?.toUtc();
+    final settings = getSettings();
+    final settingsChanged = _includedInDelta(cutoff, settings.updatedAt);
+    return <String, dynamic>{
+      'products': _exportBoxDelta(_productsBox, Product.fromJson, cutoff),
+      'recipes': _exportBoxDelta(_recipesBox, Recipe.fromJson, cutoff),
+      'orders': _exportBoxDelta(_ordersBox, BanquetOrder.fromJson, cutoff),
+      'menu_templates': _exportBoxDelta(
+        _menuTemplatesBox,
+        MenuTemplate.fromJson,
+        cutoff,
+      ),
+      'ingredient_aliases': _exportAliasDelta(cutoff),
+      if (settingsChanged)
+        'settings': settings.toJson(includeLocalOnly: includeLocalOnly),
+    };
+  }
 
   /// Нормализация названия для сопоставления продуктов (регистр, ё/е, пробелы).
   static String normalizeName(String name) => name
@@ -471,51 +1137,89 @@ class DatabaseService extends ChangeNotifier {
 
   /// Глобальный кэш однозначных синонимов: `normalized_raw_name -> product_id`.
   /// Омонимы сюда НЕ записываются (их привязка живёт только в рецепте).
-  String? getIngredientAlias(String normalizedRawName) =>
-      _ingredientAliasesBox.get(normalizedRawName);
-
-  Future<void> saveIngredientAlias(String normalizedRawName, String productId) async {
-    await _ingredientAliasesBox.put(normalizedRawName, productId);
+  /// Tombstone-алиасы (удалённые) не возвращаются.
+  String? getIngredientAlias(String normalizedRawName) {
+    final raw = _ingredientAliasesBox.get(normalizedRawName);
+    if (raw == null) return null;
+    final entry = _parseAliasEntry(normalizedRawName, raw);
+    if (_isAliasDeleted(entry)) return null;
+    final productId = entry['productId'];
+    return productId is String && productId.isNotEmpty ? productId : null;
   }
 
-  /// Хвост очереди слияний: гарантирует, что снимки и записи разных
-  /// вызовов [mergeAll] не перемежаются.
-  Future<void> _mergeTail = Future<void>.value();
+  Future<void> saveIngredientAlias(
+    String normalizedRawName,
+    String productId,
+  ) =>
+      _synchronized(() async {
+        final entry = <String, dynamic>{
+          'productId': productId,
+          'updatedAt': _nowUtcIso(),
+        };
+        await _ingredientAliasesBox.put(
+          normalizedRawName,
+          _encodeAliasEntry(entry),
+        );
+        notifyListeners();
+      });
+
+  /// Мягкое удаление алиаса (tombstone для синхронизации).
+  Future<void> deleteIngredientAlias(String normalizedRawName) =>
+      _synchronized(() async {
+        if (!_ingredientAliasesBox.containsKey(normalizedRawName)) return;
+        final now = _nowUtcIso();
+        await _ingredientAliasesBox.put(
+          normalizedRawName,
+          _encodeAliasEntry({'updatedAt': now, 'deletedAt': now}),
+        );
+        notifyListeners();
+      });
 
   /// Слияние данных из облака/резервной копии: запись применяется,
   /// если ее нет локально или удаленная версия новее (по updatedAt).
   /// Возвращает количество примененных записей.
-  Future<int> mergeAll(Map<String, dynamic> data) {
-    final previous = _mergeTail;
-    final release = Completer<void>();
-    _mergeTail = release.future;
-    return _runMerge(previous, release, data);
-  }
-
-  Future<int> _runMerge(
-    Future<void> previous,
-    Completer<void> release,
-    Map<String, dynamic> data,
-  ) async {
-    try {
-      await previous;
-      return await _mergeAllLocked(data);
-    } finally {
-      release.complete();
-    }
-  }
+  Future<int> mergeAll(Map<String, dynamic> data) =>
+      _synchronized(() => _mergeAllLocked(data));
 
   Future<int> _mergeAllLocked(Map<String, dynamic> data) async {
     final productsBox = _productsBox;
     final recipesBox = _recipesBox;
     final ordersBox = _ordersBox;
+    final menuTemplatesBox = _menuTemplatesBox;
     final settingsBox = _settingsBox;
-    final productPuts =
-        _collectMerges(productsBox, data['products'], Product.fromJson);
-    final recipePuts =
-        _collectMerges(recipesBox, data['recipes'], Recipe.fromJson);
-    final orderPuts =
-        _collectMerges(ordersBox, data['orders'], BanquetOrder.fromJson);
+    final aliasesBox = _ingredientAliasesBox;
+    final productPuts = _collectMerges<Product>(
+      productsBox,
+      productsBox.name,
+      data['products'],
+      Product.fromJson,
+      (product) => product.toJson(),
+    );
+    final recipePuts = _collectMerges<Recipe>(
+      recipesBox,
+      recipesBox.name,
+      data['recipes'],
+      Recipe.fromJson,
+      (recipe) => recipe.toJson(),
+    );
+    final orderPuts = _collectMerges<BanquetOrder>(
+      ordersBox,
+      ordersBox.name,
+      data['orders'],
+      BanquetOrder.fromJson,
+      (order) => order.toJson(),
+    );
+    final menuTemplatePuts = _collectMerges<MenuTemplate>(
+      menuTemplatesBox,
+      menuTemplatesBox.name,
+      data['menu_templates'],
+      MenuTemplate.fromJson,
+      (template) => template.toJson(),
+    );
+    final aliasPuts = _collectAliasMerges(
+      aliasesBox,
+      data['ingredient_aliases'],
+    );
 
     Map<String, dynamic>? settingsPut;
     final remoteSettings = data['settings'];
@@ -544,7 +1248,12 @@ class DatabaseService extends ChangeNotifier {
               ..baseMarkupPercent = remote.baseMarkupPercent
               ..categoryMarkups = Map.of(remote.categoryMarkups)
               ..autoRecalcPrices = remote.autoRecalcPrices
-              ..syncEnabled = remote.syncEnabled
+              ..foodCostAlertEnabled = remote.foodCostAlertEnabled
+              ..maxFoodCostPercent = remote.maxFoodCostPercent
+              ..priceJumpSensitivityPercent =
+                  remote.priceJumpSensitivityPercent
+              ..foodCostAlertMode = remote.foodCostAlertMode
+              // syncEnabled — локальная настройка устройства, не из облака.
               ..updatedAt = remoteUpdated;
             // Списки категорий из старого облачного payload не затирают локальные.
             if (remoteJson['recipeCategories'] is List) {
@@ -564,12 +1273,17 @@ class DatabaseService extends ChangeNotifier {
     final applied = productPuts.length +
         recipePuts.length +
         orderPuts.length +
+        menuTemplatePuts.length +
+        aliasPuts.length +
         (settingsPut != null ? 1 : 0);
     if (applied == 0) return 0;
 
     final productSnapshots = _snapshot(productsBox, productPuts.keys);
     final recipeSnapshots = _snapshot(recipesBox, recipePuts.keys);
     final orderSnapshots = _snapshot(ordersBox, orderPuts.keys);
+    final menuTemplateSnapshots =
+        _snapshot(menuTemplatesBox, menuTemplatePuts.keys);
+    final aliasSnapshots = _snapshotAliases(aliasesBox, aliasPuts.keys);
     final settingsSnapshots = settingsPut == null
         ? const <String, Map?>{}
         : _snapshot(settingsBox, const [_settingsKey]);
@@ -577,6 +1291,10 @@ class DatabaseService extends ChangeNotifier {
       if (productPuts.isNotEmpty) await productsBox.putAll(productPuts);
       if (recipePuts.isNotEmpty) await recipesBox.putAll(recipePuts);
       if (orderPuts.isNotEmpty) await ordersBox.putAll(orderPuts);
+      if (menuTemplatePuts.isNotEmpty) {
+        await menuTemplatesBox.putAll(menuTemplatePuts);
+      }
+      if (aliasPuts.isNotEmpty) await aliasesBox.putAll(aliasPuts);
       if (settingsPut != null) {
         await settingsBox.put(_settingsKey, settingsPut);
       }
@@ -587,6 +1305,10 @@ class DatabaseService extends ChangeNotifier {
       rollbackErrors.addAll(await _restore(productsBox, productSnapshots));
       rollbackErrors.addAll(await _restore(recipesBox, recipeSnapshots));
       rollbackErrors.addAll(await _restore(ordersBox, orderSnapshots));
+      rollbackErrors.addAll(
+        await _restore(menuTemplatesBox, menuTemplateSnapshots),
+      );
+      rollbackErrors.addAll(await _restoreAliases(aliasesBox, aliasSnapshots));
       rollbackErrors.addAll(await _restore(settingsBox, settingsSnapshots));
       if (rollbackErrors.isEmpty) {
         Error.throwWithStackTrace(writeError, stackTrace);
@@ -607,34 +1329,114 @@ class DatabaseService extends ChangeNotifier {
     return applied;
   }
 
-  Map<String, Map> _collectMerges<T>(
+  Map<String, Map> _collectMerges<T extends Object>(
     Box<Map> box,
+    String storageKey,
     Object? records,
     T Function(Map<String, dynamic>) fromJson,
+    Map<String, dynamic> Function(T) toJson,
   ) {
     final toPut = <String, Map>{};
     if (records is! List) return toPut;
     for (final raw in records) {
-      final json = _toStringMap(raw);
-      if (json == null) continue;
-      try {
-        // Проверяем, что запись корректно разбирается моделью.
-        fromJson(json);
-      } catch (_) {
-        continue;
-      }
-      final idRaw = json['id'];
+      final source = _toStringMap(raw);
+      if (source == null) continue;
+      final idRaw = source['id'];
       if (idRaw is! String || idRaw.trim().isEmpty) continue;
-      final remoteUpdated = _parseDate(json['updatedAt']);
-      final localRaw = box.get(idRaw);
-      if (localRaw != null) {
-        final localUpdated = _parseDate(localRaw['updatedAt']);
-        if (remoteUpdated == null ||
-            (localUpdated != null && !remoteUpdated.isAfter(localUpdated))) {
+      final id = idRaw;
+      final remoteDeleted = _isDeletedJson(source);
+      final Map<String, dynamic> record;
+      if (remoteDeleted) {
+        // Tombstone применяем без разбора моделью: важны id и метки времени.
+        final deletedAt = parseUtcDate(source['deletedAt']) ??
+            parseUtcDate(source['updatedAt']);
+        final updatedAt =
+            parseUtcDate(source['updatedAt']) ?? deletedAt;
+        if (deletedAt == null && updatedAt == null) continue;
+        record = <String, dynamic>{
+          'id': id,
+          'updatedAt': (updatedAt ?? deletedAt)!.toUtc().toIso8601String(),
+          'deletedAt': (deletedAt ?? updatedAt)!.toUtc().toIso8601String(),
+        };
+      } else {
+        final T parsed;
+        try {
+          // Валидируем и нормализуем запись моделью до сохранения,
+          // сырой JSON (включая NaN/Infinity) в БД не пишем.
+          parsed = fromJson(source);
+        } catch (e) {
+          debugPrint('DatabaseService: повреждённая запись "$id": $e');
           continue;
         }
+        record = toJson(parsed);
+        final updatedAt = parseUtcDate(source['updatedAt']);
+        if (updatedAt != null) {
+          record['updatedAt'] = updatedAt.toUtc().toIso8601String();
+        } else {
+          record.remove('updatedAt');
+        }
       }
-      toPut[idRaw] = json;
+
+      final remoteTs = _recordTimestamp(record);
+      final localRaw = box.get(id);
+      final localMap = localRaw == null ? null : _toStringMap(localRaw);
+      if (localMap != null) {
+        final shouldApply = _shouldApplyRemote(
+          localTs: _recordTimestamp(localMap),
+          localDeleted: _isDeletedJson(localMap),
+          remoteTs: remoteTs,
+          remoteDeleted: remoteDeleted,
+        );
+        if (!shouldApply) continue;
+      } else if (_isPurgedNewer(storageKey, id, remoteTs)) {
+        // Tombstone уже очищен — старые данные не должны воскрешать запись.
+        continue;
+      }
+      toPut[id] = record;
+    }
+    return toPut;
+  }
+
+  Map<String, String> _collectAliasMerges(
+    Box<String> box,
+    Object? records,
+  ) {
+    final toPut = <String, String>{};
+    if (records is! List) return toPut;
+    for (final raw in records) {
+      final source = _toStringMap(raw);
+      if (source == null) continue;
+      final keyRaw = source['id'];
+      if (keyRaw is! String || keyRaw.trim().isEmpty) continue;
+      final key = keyRaw;
+      final deleted = _isAliasDeleted(source);
+      final productId = source['productId'];
+      if (!deleted && (productId is! String || productId.isEmpty)) continue;
+      final ts = _aliasTimestamp(source);
+      final deletedAt =
+          parseUtcDate(source['deletedAt']) ?? (deleted ? ts : null);
+      if (deleted && deletedAt == null) continue;
+
+      final localRaw = box.get(key);
+      if (localRaw != null) {
+        final localEntry = _parseAliasEntry(key, localRaw);
+        final shouldApply = _shouldApplyRemote(
+          localTs: _aliasTimestamp(localEntry),
+          localDeleted: _isAliasDeleted(localEntry),
+          remoteTs: ts,
+          remoteDeleted: deleted,
+        );
+        if (!shouldApply) continue;
+      } else if (_isPurgedNewer(ingredientAliasesBox, key, ts)) {
+        continue;
+      }
+
+      final normalized = <String, dynamic>{
+        if (!deleted) 'productId': productId,
+        if (ts != null) 'updatedAt': ts.toUtc().toIso8601String(),
+        if (deleted) 'deletedAt': deletedAt!.toUtc().toIso8601String(),
+      };
+      toPut[key] = _encodeAliasEntry(normalized);
     }
     return toPut;
   }
@@ -643,6 +1445,31 @@ class DatabaseService extends ChangeNotifier {
     return <String, Map?>{
       for (final key in keys) key: box.get(key),
     };
+  }
+
+  Map<String, String?> _snapshotAliases(Box<String> box, Iterable<String> keys) {
+    return <String, String?>{
+      for (final key in keys) key: box.get(key),
+    };
+  }
+
+  Future<List<String>> _restoreAliases(
+    Box<String> box,
+    Map<String, String?> snapshot,
+  ) async {
+    final errors = <String>[];
+    for (final entry in snapshot.entries) {
+      try {
+        if (entry.value == null) {
+          await box.delete(entry.key);
+        } else {
+          await box.put(entry.key, entry.value!);
+        }
+      } catch (error) {
+        errors.add('${entry.key}: $error');
+      }
+    }
+    return errors;
   }
 
   Future<List<String>> _restore(Box<Map> box, Map<String, Map?> snapshot) async {

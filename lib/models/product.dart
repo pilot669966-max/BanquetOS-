@@ -15,7 +15,7 @@ String _stringOr(Map<String, dynamic> json, String field, [String fallback = '']
 
 double _doubleOr(Map<String, dynamic> json, String field, double fallback) {
   final value = json[field];
-  return value is num ? value.toDouble() : fallback;
+  return value is num && value.isFinite ? value.toDouble() : fallback;
 }
 
 DateTime? _dateOr(Map<String, dynamic> json, String field) {

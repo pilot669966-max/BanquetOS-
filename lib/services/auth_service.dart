@@ -18,6 +18,10 @@ import 'keys_service.dart';
 ///
 /// Для тестов конструктор принимает мок хранилища ([FlutterSecureStorage]
 /// через `setMockInitialValues` или подмену платформы) и HTTP-клиент.
+/// Итог продления access-токена: позволяет отличить временный сетевой сбой
+/// от подтверждённого 401/400 (недействительный refresh-токен).
+enum TokenRefreshStatus { fresh, networkError, expired }
+
 class AuthService {
   AuthService({
     FlutterSecureStorage? storage,
@@ -85,7 +89,7 @@ class AuthService {
   String? _refreshToken;
   String? _userId;
   DateTime? _tokenExpiresAt;
-  Future<bool>? _refreshInFlight;
+  Future<TokenRefreshStatus>? _refreshInFlight;
   int _sessionEpoch = 0;
   DateTime? _trialStartedAt;
   DateTime? _lastSeenAt;
@@ -113,26 +117,20 @@ class AuthService {
   /// стартует 14-дневный триал (записывает `auth_trial_started_at`).
   Future<void> init() async {
     if (_ready) return;
+    var storageFailed = false;
     try {
-      _sessionToken = await _readSecure(kSessionTokenKey);
-      _userEmail = await _readSecure(kUserEmailKey);
-      final refreshRaw = await _readSecure(kRefreshTokenKey);
-      _refreshToken = (refreshRaw != null && refreshRaw.isNotEmpty) ? refreshRaw : null;
-      final userIdRaw = await _readSecure(kUserIdKey);
-      _userId = (userIdRaw != null && userIdRaw.isNotEmpty) ? userIdRaw : null;
-      final expiresRaw = await _readSecure(kTokenExpiresAtKey);
-      _tokenExpiresAt = (expiresRaw != null && expiresRaw.isNotEmpty)
-          ? DateTime.tryParse(expiresRaw)?.toUtc()
-          : null;
-      final trialRaw = await _readSecure(kTrialStartedAtKey);
-      _trialStartedAt =
-          (trialRaw != null && trialRaw.isNotEmpty) ? DateTime.tryParse(trialRaw) : null;
-      final lastSeenRaw = await _readSecure(kLastSeenAtKey);
-      _lastSeenAt = (lastSeenRaw != null && lastSeenRaw.isNotEmpty)
-          ? DateTime.tryParse(lastSeenRaw)
-          : null;
-    } catch (_) {
-      // Хранилище недоступно (тесты/эмулятор) — работаем только в памяти.
+      await _loadFromStorage();
+    } catch (e) {
+      // Ошибка чтения — не «пустое хранилище»: одна повторная попытка,
+      // затем безопасный fallback без перезаписи метаданных триала.
+      debugPrint('[AuthService] init: ошибка чтения secure storage: $e');
+      try {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await _loadFromStorage();
+      } catch (e2) {
+        storageFailed = true;
+        debugPrint('[AuthService] init: secure storage недоступен: $e2');
+      }
     }
     // Сессия из хранилища ещё не подтверждена онлайн — офлайн-режим.
     // Старые сессии без user_id/срока: восстанавливаем из payload JWT.
@@ -146,6 +144,14 @@ class AuthService {
         }
         _tokenExpiresAt ??= _jwtExpiry(jwt);
       }
+    }
+    if (storageFailed) {
+      // Не сбрасываем и не перезаписываем сохранённые триал/lastSeen/сессию:
+      // работаем в памяти, чтение повторится при следующем запуске.
+      if (isLoggedIn) _offline = true;
+      _ready = true;
+      _emit();
+      return;
     }
     // Анти-чит: перевод системных часов назад более чем на 10 минут.
     final now = _now().toUtc();
@@ -176,6 +182,32 @@ class AuthService {
     }
     _ready = true;
     _emit();
+  }
+
+  /// Читает все ключи во временные переменные и применяет только после
+  /// успешного чтения всех (частично прочитанное не затирает состояние).
+  Future<void> _loadFromStorage() async {
+    final token = await _readSecure(kSessionTokenKey);
+    final email = await _readSecure(kUserEmailKey);
+    final refreshRaw = await _readSecure(kRefreshTokenKey);
+    final userIdRaw = await _readSecure(kUserIdKey);
+    final expiresRaw = await _readSecure(kTokenExpiresAtKey);
+    final trialRaw = await _readSecure(kTrialStartedAtKey);
+    final lastSeenRaw = await _readSecure(kLastSeenAtKey);
+    _sessionToken = token;
+    _userEmail = email;
+    _refreshToken =
+        (refreshRaw != null && refreshRaw.isNotEmpty) ? refreshRaw : null;
+    _userId = (userIdRaw != null && userIdRaw.isNotEmpty) ? userIdRaw : null;
+    _tokenExpiresAt = (expiresRaw != null && expiresRaw.isNotEmpty)
+        ? DateTime.tryParse(expiresRaw)?.toUtc()
+        : null;
+    _trialStartedAt = (trialRaw != null && trialRaw.isNotEmpty)
+        ? DateTime.tryParse(trialRaw)
+        : null;
+    _lastSeenAt = (lastSeenRaw != null && lastSeenRaw.isNotEmpty)
+        ? DateTime.tryParse(lastSeenRaw)
+        : null;
   }
 
   // ---------- Онлайн: Supabase Auth REST ----------
@@ -316,12 +348,21 @@ class AuthService {
 
   /// Продлевает сессию по refresh_token, если access-токен истёк
   /// (порог [tokenRefreshLeeway]) или передан [force].
-  Future<bool> ensureFreshAccessToken({bool force = false}) {
-    if (accessToken == null) return Future.value(false);
-    if (!force && !_isAccessTokenExpired()) return Future.value(true);
+  Future<bool> ensureFreshAccessToken({bool force = false}) async =>
+      await ensureTokenStatus(force: force) == TokenRefreshStatus.fresh;
+
+  /// Как [ensureFreshAccessToken], но возвращает типизированный итог:
+  /// [TokenRefreshStatus.networkError] — временный сбой, сессия сохранена;
+  /// [TokenRefreshStatus.expired] — refresh отклонён (401/400) и сессия сброшена.
+  Future<TokenRefreshStatus> ensureTokenStatus({bool force = false}) {
+    if (accessToken == null) return Future.value(TokenRefreshStatus.expired);
+    if (!force && !_isAccessTokenExpired()) {
+      return Future.value(TokenRefreshStatus.fresh);
+    }
     final refreshToken = _refreshToken;
     if (refreshToken == null || refreshToken.isEmpty) {
-      return Future.value(_markOffline(_sessionEpoch));
+      _markOffline(_sessionEpoch);
+      return Future.value(TokenRefreshStatus.expired);
     }
     final inFlight = _refreshInFlight;
     if (inFlight != null) return inFlight;
@@ -331,6 +372,14 @@ class AuthService {
     return future.whenComplete(() {
       if (identical(_refreshInFlight, future)) _refreshInFlight = null;
     });
+  }
+
+  /// Сбрасывает офлайн-флаг после любого успешного валидного ответа сервера
+  /// (refresh, синхронизация и т.п.) и уведомляет слушателей.
+  void reportOnline() {
+    if (!_offline) return;
+    _offline = false;
+    _emit();
   }
 
   /// Помечает сессию офлайн, если она ещё актуальна, и уведомляет UI
@@ -346,8 +395,10 @@ class AuthService {
 
   /// Недействительная сессия (400/401/битый ответ refresh): очищает
   /// локальную сессию и токены, переводит статус в unauthenticated.
-  Future<bool> _invalidateSession(int epoch) async {
-    if (epoch != _sessionEpoch || !isLoggedIn) return false;
+  Future<TokenRefreshStatus> _invalidateSession(int epoch) async {
+    if (epoch != _sessionEpoch || !isLoggedIn) {
+      return TokenRefreshStatus.expired;
+    }
     _sessionEpoch++;
     _refreshInFlight = null;
     _sessionToken = null;
@@ -364,7 +415,7 @@ class AuthService {
       await _deleteSecure(kTokenExpiresAtKey);
     } catch (_) {}
     _emit();
-    return false;
+    return TokenRefreshStatus.expired;
   }
 
   /// Выход: best-effort POST /auth/v1/logout, очистка сессии.
@@ -454,23 +505,33 @@ class AuthService {
     return !_now().toUtc().isBefore(threshold);
   }
 
-  Future<bool> _refreshAccessToken(String refreshToken, int epoch) async {
+  Future<TokenRefreshStatus> _refreshAccessToken(
+    String refreshToken,
+    int epoch,
+  ) async {
     final url = _supabaseUrl ?? KeysService.instance.supabaseUrl;
     final key = _supabaseKey ?? KeysService.instance.supabaseKey;
-    if (url == null || key == null) return false;
+    if (url == null || key == null) return TokenRefreshStatus.networkError;
     try {
       final response = await _post(
         Uri.parse('$url/auth/v1/token?grant_type=refresh_token'),
         headers: _headers(key),
         body: jsonEncode({'refresh_token': refreshToken}),
+        notifyOnline: false,
       );
-      if (epoch != _sessionEpoch) return false;
+      // Результат устарел (signOut/смена сессии), пока шёл запрос.
+      if (epoch != _sessionEpoch || !isLoggedIn) {
+        return TokenRefreshStatus.expired;
+      }
       final status = response.statusCode;
       if (status < 200 || status >= 300) {
-        // 5xx и таймаут — временная недоступность, остаёмся офлайн.
-        if (status >= 500 || status == 408) return _markOffline(epoch);
+        // 5xx/408 — временная недоступность: сессию не сбрасываем.
+        if (status >= 500 || status == 408) {
+          _markOffline(epoch);
+          return TokenRefreshStatus.networkError;
+        }
         // 429 — временное ограничение, сессию не сбрасываем.
-        if (status == 429) return false;
+        if (status == 429) return TokenRefreshStatus.networkError;
         // Прочие 4xx (400/401/403/422 и т.п.) — refresh-токен недействителен.
         return await _invalidateSession(epoch);
       }
@@ -484,14 +545,17 @@ class AuthService {
       );
       if (session == null) return await _invalidateSession(epoch);
       // Защита от signOut/смены аккаунта, пока шёл запрос.
-      if (epoch != _sessionEpoch || !isLoggedIn) return false;
+      if (epoch != _sessionEpoch || !isLoggedIn) {
+        return TokenRefreshStatus.expired;
+      }
       await _applySession(session);
-      if (epoch != _sessionEpoch) return false;
+      if (epoch != _sessionEpoch) return TokenRefreshStatus.expired;
       _offline = false;
       _emit();
-      return true;
+      return TokenRefreshStatus.fresh;
     } catch (_) {
-      return _markOffline(epoch);
+      _markOffline(epoch);
+      return TokenRefreshStatus.networkError;
     }
   }
 
@@ -604,26 +668,29 @@ class AuthService {
 
   // ---------- HTTP ----------
 
-  // Без повторов: один запрос ограничен 6 секундами, чтобы UI не «висел».
-  Future<http.Response> _post(Uri uri,
-      {Map<String, String>? headers, Object? body}) {
+  // Один запрос ограничен 6 секундами, чтобы UI не «висел»; без повторов.
+  Future<http.Response> _post(
+    Uri uri, {
+    Map<String, String>? headers,
+    Object? body,
+    bool notifyOnline = true,
+  }) async {
     final client = _client;
-    if (client != null) {
-      return HttpRetry.send(
-        () => client
-            .post(uri, headers: headers, body: body)
-            .timeout(networkTimeout),
-        label: 'Supabase auth',
-        retries: 0,
-      );
-    }
-    return HttpRetry.send(
-      () => http
-          .post(uri, headers: headers, body: body)
+    final response = await HttpRetry.send(
+      () => (client != null
+              ? client.post(uri, headers: headers, body: body)
+              : http.post(uri, headers: headers, body: body))
           .timeout(networkTimeout),
       label: 'Supabase auth',
       retries: 0,
     );
+    if (notifyOnline &&
+        response.statusCode >= 200 &&
+        response.statusCode < 300) {
+      // Любой успешный ответ Supabase снимает офлайн-режим сессии.
+      reportOnline();
+    }
+    return response;
   }
 
   Map<String, String> _headers(String key) => {

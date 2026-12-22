@@ -13,7 +13,7 @@ String _stringOr(Map<String, dynamic> json, String field, [String fallback = '']
 
 double _doubleOr(Map<String, dynamic> json, String field, double fallback) {
   final value = json[field];
-  return value is num ? value.toDouble() : fallback;
+  return value is num && value.isFinite ? value.toDouble() : fallback;
 }
 
 DateTime? _dateOr(Map<String, dynamic> json, String field) {
@@ -192,12 +192,14 @@ class BanquetOrder {
     this.prepaymentAmount = 0,
     List<OrderDish>? dishes,
     List<OrderExtraExpense>? extraExpenses,
+    List<String>? completedPrepItemIds,
     this.comment = '',
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : eventDate = eventDate ?? DateTime.now(),
         dishes = dishes ?? [],
         extraExpenses = extraExpenses ?? [],
+        completedPrepItemIds = completedPrepItemIds ?? [],
         createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now();
 
@@ -225,6 +227,9 @@ class BanquetOrder {
 
   /// Непищевые расходы и логистика заказа.
   List<OrderExtraExpense> extraExpenses;
+
+  /// ID выполненных пунктов чек-листа заготовок (prep-листа).
+  List<String> completedPrepItemIds;
 
   /// Произвольный комментарий к заказу.
   String comment;
@@ -312,6 +317,7 @@ class BanquetOrder {
     double? prepaymentAmount,
     List<OrderDish>? dishes,
     List<OrderExtraExpense>? extraExpenses,
+    List<String>? completedPrepItemIds,
     String? comment,
   }) {
     return BanquetOrder(
@@ -324,6 +330,8 @@ class BanquetOrder {
       prepaymentAmount: prepaymentAmount ?? this.prepaymentAmount,
       dishes: dishes ?? this.dishes,
       extraExpenses: extraExpenses ?? this.extraExpenses,
+      completedPrepItemIds:
+          completedPrepItemIds ?? this.completedPrepItemIds,
       comment: comment ?? this.comment,
       createdAt: createdAt,
       updatedAt: DateTime.now(),
@@ -340,6 +348,7 @@ class BanquetOrder {
         'prepaymentAmount': prepaymentAmount,
         'dishes': dishes.map((e) => e.toJson()).toList(),
         'extraExpenses': extraExpenses.map((e) => e.toJson()).toList(),
+        'completedPrepItemIds': completedPrepItemIds,
         'comment': comment,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
@@ -372,18 +381,31 @@ class BanquetOrder {
         }
       }
     }
+    final completedPrepItemIds = <String>[];
+    final rawCompleted = json['completedPrepItemIds'];
+    if (rawCompleted is List) {
+      for (final item in rawCompleted) {
+        if (item is String && item.trim().isNotEmpty &&
+            !completedPrepItemIds.contains(item)) {
+          completedPrepItemIds.add(item);
+        }
+      }
+    }
     final rawGuestCount = json['guestCount'];
     final rawStatus = json['status'];
     return BanquetOrder(
       id: _requiredId(json, 'id'),
       customer: _stringOr(json, 'customer'),
-      guestCount: rawGuestCount is num ? rawGuestCount.toInt() : 0,
+      guestCount: rawGuestCount is num && rawGuestCount.isFinite
+          ? rawGuestCount.toInt()
+          : 0,
       eventDate: _dateOr(json, 'eventDate'),
       status: OrderStatus.fromName(rawStatus is String ? rawStatus : null),
       prepaymentPercent: _doubleOr(json, 'prepaymentPercent', 0),
       prepaymentAmount: _doubleOr(json, 'prepaymentAmount', 0),
       dishes: dishes,
       extraExpenses: extraExpenses,
+      completedPrepItemIds: completedPrepItemIds,
       comment: _stringOr(json, 'comment'),
       createdAt: _dateOr(json, 'createdAt'),
       updatedAt: _dateOr(json, 'updatedAt'),

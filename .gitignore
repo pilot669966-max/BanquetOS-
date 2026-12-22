@@ -1,6 +1,8 @@
 # Секретные ключи и локальные настройки
 .env
 .env.*
+!.env.example
+!.env.sample
 *.jks
 *.keystore
 
@@ -11,6 +13,7 @@ build/
 symbols/
 .flutter-plugins
 .flutter-plugins-dependencies
+.wrangler/
 
 # Сгенерированные файлы баз данных и кэш
 *.g.dart

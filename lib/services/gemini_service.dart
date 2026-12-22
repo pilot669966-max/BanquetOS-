@@ -10,7 +10,6 @@ import '../models/app_settings.dart';
 import '../models/scan_results.dart';
 import 'auth_service.dart';
 import 'http_retry.dart';
-import 'keys_service.dart';
 
 /// Ошибка ИИ-распознавания с сообщением для пользователя.
 class GeminiException implements Exception {
@@ -71,18 +70,21 @@ class TableColumns {
   }
 }
 
-/// Клиент Gemini API (мультимодальные запросы фото/текст/PDF, Этап 5).
-/// Ключ берется из flutter_secure_storage или .env через KeysService.
+/// Клиент защищённого Cloudflare Worker `banquetos` (мультимодальные запросы
+/// фото/текст/PDF, Этап 5). Воркер сам подставляет серверный ключ Gemini,
+/// клиент передаёт только Supabase JWT в заголовке Authorization.
 class GeminiService {
   GeminiService._();
 
   static final GeminiService instance = GeminiService._();
 
-  static const _proxyBase = 'https://gemini-proxy.pilot669966.workers.dev/v1beta/models';
+  /// Единый базовый URL воркера для всех ИИ-запросов приложения.
+  static const _workerBase = 'https://banquetos.pilot669966.workers.dev/v1beta';
+  static const _proxyBase = '$_workerBase/models';
   /// База эндпоинта LLM-нормализации ингредиентов на Cloudflare Worker.
   /// Воркер сам выполняет нормализацию (system prompt + Structured Outputs)
   /// и возвращает строгий JSON по контракту NormalizationResult.
-  static const _normalizeBase = 'https://gemini-proxy.pilot669966.workers.dev/v1beta';
+  static const _normalizeBase = _workerBase;
   static const _fallbackModels = ['gemini-3.5-flash-lite'];
   /// Таймаут для фото и лёгких текстовых запросов.
   static const _timeout = Duration(seconds: 25);
@@ -100,21 +102,70 @@ class GeminiService {
   Future<String> _authorizationHeader() async {
     final auth = AuthService.instance;
     if (auth.accessToken == null) {
-      throw GeminiException('Требуется авторизация для использования ИИ-функций');
+      throw GeminiException('Для работы ИИ-функций необходимо войти в аккаунт');
     }
-    await auth.ensureFreshAccessToken();
+    final refreshed = await auth.ensureFreshAccessToken();
+    if (!refreshed) {
+      if (auth.accessToken == null) {
+        throw GeminiException('Для работы ИИ-функций необходимо войти в аккаунт');
+      }
+      throw GeminiException(
+        'Не удалось продлить сессию (нет сети или сессия истекла). '
+        'Проверьте подключение и попробуйте снова.',
+      );
+    }
     final token = auth.accessToken;
     if (token == null || token.isEmpty) {
-      throw GeminiException('Требуется авторизация для использования ИИ-функций');
+      throw GeminiException('Для работы ИИ-функций необходимо войти в аккаунт');
     }
     return 'Bearer $token';
+  }
+
+  /// Выполняет запрос с актуальным токеном. При 401 один раз выполняет
+  /// принудительный refresh и повторяет исходный запрос; при неудаче
+  /// возвращает ответ 401 без бесконечного цикла.
+  Future<http.Response> _authorizedSend(
+    Future<http.Response> Function(String authHeader) request, {
+    String? label,
+    String? Function(http.Response response)? retryReason,
+    bool retryable = false,
+  }) async {
+    final auth = AuthService.instance;
+    final authHeader = await _authorizationHeader();
+    final response = await HttpRetry.send(
+      () => request(authHeader),
+      label: label,
+      retryReason: retryReason,
+      retryable: retryable,
+    );
+    if (response.statusCode != 401) return response;
+
+    // Токен мог протухнуть между проверкой и запросом — один force-refresh.
+    final refreshed = await auth.ensureTokenStatus(force: true);
+    if (refreshed == TokenRefreshStatus.networkError) {
+      throw GeminiException(
+        'Не удалось обновить сессию: нет подключения к интернету. Повторите позже.',
+      );
+    }
+    final token = auth.accessToken;
+    if (refreshed != TokenRefreshStatus.fresh ||
+        token == null ||
+        token.isEmpty) {
+      return response;
+    }
+    return HttpRetry.send(
+      () => request('Bearer $token'),
+      label: label == null ? 'retry 401' : '$label (retry 401)',
+      retryReason: retryReason,
+      retryable: retryable,
+    );
   }
 
   /// Получает список моделей с поддержкой generateContent и `flash` в названии.
   /// Исключает pro/ultra/exp/preview, служебные и устаревшие модели 2.0/2.5;
   /// в приоритете `gemini-3.5-flash-lite`, затем актуальные flash-модели
   /// линеек gemini-3 / gemini-4 (новее — раньше).
-  Future<List<String>> _resolveModels(String key, String authHeader) async {
+  Future<List<String>> _resolveModels() async {
     if (_cachedModels != null) return _cachedModels!;
 
     const excluded = [
@@ -123,13 +174,14 @@ class GeminiService {
     ];
     final found = <String>[];
     try {
-      final uri = Uri.parse('$_proxyBase?key=$key');
-      final response = await HttpRetry.send(
-        () => http.get(
+      final uri = Uri.parse(_proxyBase);
+      final response = await _authorizedSend(
+        (authHeader) => http.get(
           uri,
           headers: {'Authorization': authHeader},
         ).timeout(_modelsTimeout),
         label: 'Gemini models',
+        retryable: true,
       );
       if (response.statusCode == 200) {
         final body = _toMap(jsonDecode(utf8.decode(response.bodyBytes)));
@@ -429,12 +481,10 @@ class GeminiService {
       if (steps != null && steps.trim().isNotEmpty) 'steps': steps.trim(),
     });
 
-    final authHeader = await _authorizationHeader();
-
     http.Response response;
     try {
-      response = await HttpRetry.send(
-        () => http
+      response = await _authorizedSend(
+        (authHeader) => http
             .post(
               Uri.parse('$_normalizeBase/normalize-ingredients'),
               headers: {
@@ -623,16 +673,7 @@ class GeminiService {
     String? label,
     Duration timeout = _timeout,
   }) async {
-    final key = KeysService.instance.geminiKey;
-    if (key == null) {
-      throw GeminiException(
-        'Ключ Gemini не задан. Добавьте GEMINI_API_KEY в .env '
-        'или укажите ключ в «Настройки → Синхронизация и ключи».',
-      );
-    }
-
-    final authHeader = await _authorizationHeader();
-    final models = await _resolveModels(key, authHeader);
+    final models = await _resolveModels();
     final payload = jsonEncode({
       'contents': [
         {'role': 'user', 'parts': parts},
@@ -647,13 +688,12 @@ class GeminiService {
     for (final model in models) {
       final http.Response current;
       try {
-        current = await HttpRetry.send(
-          () => http
+        current = await _authorizedSend(
+          (authHeader) => http
               .post(
                 Uri.parse('$_proxyBase/$model:generateContent'),
                 headers: {
                   'Content-Type': 'application/json',
-                  'x-goog-api-key': key,
                   'Authorization': authHeader,
                 },
                 body: payload,
@@ -760,25 +800,32 @@ class GeminiService {
       case 400:
         return 'Ошибка запроса к Gemini $reason';
       case 401:
-        return 'Требуется авторизация для использования ИИ-функций (сессия истекла). Войдите заново $reason';
+        return 'Сессия истекла. Для работы ИИ-функций необходимо войти в аккаунт заново $reason';
       case 403:
-        return 'Ключ Gemini отклонен (проверьте ключ в .env или настройках) $reason';
+        return 'Доступ к ИИ-функциям запрещён $reason';
       case 402:
       case 429:
         return 'Превышен лимит запросов Gemini (нет квоты). Повторите позже $reason';
       case 404:
-        return 'Модель Gemini недоступна для этого ключа $reason';
+        return 'Модель Gemini недоступна $reason';
       default:
         return 'Gemini API вернул ошибку $reason';
     }
   }
 
-  /// JSON из ответа: снимает markdown-ограждения и лишний текст.
-  Map<String, dynamic> _decodeJson(String text) {
+  /// Снимает markdown-ограждения ```json ... ``` с ответа модели.
+  String _stripJsonFence(String text) {
     var cleaned = text.trim();
     if (cleaned.startsWith('```')) {
-      cleaned = cleaned.replaceAll(RegExp(r'^```[a-zA-Z]*\s*'), '').replaceAll(RegExp(r'\s*```$'), '');
+      cleaned =
+          cleaned.replaceAll(RegExp(r'^```[a-zA-Z]*\s*'), '').replaceAll(RegExp(r'\s*```$'), '');
     }
+    return cleaned;
+  }
+
+  /// JSON из ответа: снимает markdown-ограждения и лишний текст.
+  Map<String, dynamic> _decodeJson(String text) {
+    var cleaned = _stripJsonFence(text);
     final start = cleaned.indexOf('{');
     final end = cleaned.lastIndexOf('}');
     if (start >= 0 && end > start) cleaned = cleaned.substring(start, end + 1);
@@ -806,10 +853,32 @@ class GeminiService {
   }
 
   List<ScannedItem> _parseItems(String text) {
-    final json = _decodeJson(text);
-    final rawItems = json['items'];
-    if (rawItems != null && rawItems is! List) {
-      throw GeminiException('В документе не найдено позиций с ценами.');
+    final List<dynamic> rawItems;
+    // Модель может вернуть как {"items":[...]}, так и голый массив [...] —
+    // поддерживаем оба формата, иначе валидный ответ отбрасывается как ошибка разбора.
+    final cleaned = _stripJsonFence(text);
+    if (cleaned.startsWith('[')) {
+      final start = cleaned.indexOf('[');
+      final end = cleaned.lastIndexOf(']');
+      final dynamic decoded;
+      try {
+        decoded = jsonDecode(
+          start >= 0 && end > start ? cleaned.substring(start, end + 1) : cleaned,
+        );
+      } catch (_) {
+        throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
+      }
+      if (decoded is! List) {
+        throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
+      }
+      rawItems = decoded;
+    } else {
+      final json = _decodeJson(text);
+      final raw = json['items'];
+      if (raw != null && raw is! List) {
+        throw GeminiException('В документе не найдено позиций с ценами.');
+      }
+      rawItems = _toList(raw);
     }
     final items = <ScannedItem>[];
     for (final raw in _toList(rawItems)) {

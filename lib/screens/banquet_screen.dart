@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
 import '../models/banquet_order.dart';
+import '../models/menu_template.dart';
 import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../theme/app_text_styles.dart';
@@ -12,6 +13,7 @@ import '../widgets/order_extra_expenses_section.dart';
 import 'banquet_estimate_preview_screen.dart';
 import 'kitchen_task_preview_screen.dart';
 import 'order_form_sheet.dart';
+import 'prep_list_screen.dart';
 import 'purchase_list_screen.dart';
 
 /// Экран 1.1: «Меню банкета (Смета)» — блюда заказа с ручной правкой
@@ -117,6 +119,49 @@ class _BanquetScreenState extends State<BanquetScreen> {
     if (confirmed != true || !mounted) return;
     await DatabaseService.instance.deleteOrder(widget.orderId);
     if (mounted) Navigator.of(context).pop();
+  }
+
+  /// Сохранение текущего меню заказа как шаблона (без данных клиента
+  /// и допрасходов).
+  Future<void> _saveAsTemplate() async {
+    final order = _order;
+    if (order == null) return;
+    final result = await showDialog<({String name, String tag})>(
+      context: context,
+      // Имя заказчика не подставляем, чтобы данные клиента не попадали в шаблон.
+      builder: (_) => const _SaveTemplateDialog(
+        initialName: 'Шаблон банкета',
+      ),
+    );
+    if (result == null || !mounted) return;
+    final templateId = newId();
+    final template = MenuTemplate(
+      id: templateId,
+      name: result.name,
+      tag: result.tag,
+      baseGuestsCount: order.guestCount,
+      items: [
+        for (final dish in order.dishes)
+          MenuTemplateItem(
+            id: newId(),
+            templateId: templateId,
+            recipeId: dish.recipeId,
+            basePortions: dish.portions,
+          ),
+      ],
+    );
+    try {
+      await DatabaseService.instance.saveMenuTemplate(template);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Шаблон «${result.name}» сохранён')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить шаблон')),
+      );
+    }
   }
 
   void _addDish(Recipe recipe, double portions) {
@@ -234,6 +279,8 @@ class _BanquetScreenState extends State<BanquetScreen> {
             onSelected: (value) {
               if (value == 'edit') {
                 _editOrder();
+              } else if (value == 'template') {
+                _saveAsTemplate();
               } else if (value == 'delete') {
                 _deleteOrder();
               }
@@ -242,6 +289,10 @@ class _BanquetScreenState extends State<BanquetScreen> {
               const PopupMenuItem(
                 value: 'edit',
                 child: Text('Параметры заказа'),
+              ),
+              const PopupMenuItem(
+                value: 'template',
+                child: Text('Сохранить как шаблон'),
               ),
               const PopupMenuItem(
                 value: 'delete',
@@ -335,6 +386,23 @@ class _BanquetScreenState extends State<BanquetScreen> {
                         const SizedBox(height: 8),
                         SizedBox(
                           width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    PrepListScreen(orderId: order.id),
+                              ),
+                            ),
+                            icon: const Icon(
+                              LucideIcons.clipboardList,
+                              size: 18,
+                            ),
+                            label: const Text('Чек-лист заготовок'),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
                           child: ElevatedButton.icon(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
@@ -351,6 +419,95 @@ class _BanquetScreenState extends State<BanquetScreen> {
                 ),
               ),
       ),
+    );
+  }
+}
+
+/// Диалог сохранения меню как шаблона: название и тег.
+class _SaveTemplateDialog extends StatefulWidget {
+  const _SaveTemplateDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_SaveTemplateDialog> createState() => _SaveTemplateDialogState();
+}
+
+class _SaveTemplateDialogState extends State<_SaveTemplateDialog> {
+  late final TextEditingController _nameCtrl;
+  String _tag = kMenuTemplateTags.first;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Укажите название шаблона');
+      return;
+    }
+    Navigator.of(context).pop((name: name, tag: _tag));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Сохранить как шаблон'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            autofocus: true,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'Название',
+              errorText: _error,
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          const SizedBox(height: 12),
+          Text('Тег', style: theme.textTheme.bodySmall),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final tag in kMenuTemplateTags)
+                ChoiceChip(
+                  label: Text(tag),
+                  selected: _tag == tag,
+                  showCheckmark: false,
+                  onSelected: (_) => setState(() => _tag = tag),
+                ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Отмена'),
+        ),
+        TextButton(
+          onPressed: _submit,
+          child: const Text('Сохранить'),
+        ),
+      ],
     );
   }
 }

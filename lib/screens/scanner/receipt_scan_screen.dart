@@ -63,8 +63,13 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
     try {
       final (updated, added) = await saveScannedItems(rows);
       if (!mounted) return;
+      final recalculated = await offerFoodCostRecalcAfterPriceUpdate(context);
+      if (!mounted) return;
       FocusManager.instance.primaryFocus?.unfocus();
-      Navigator.of(context).pop('Обновлено цен: $updated · добавлено продуктов: $added');
+      Navigator.of(context).pop(
+        'Обновлено цен: $updated · добавлено продуктов: $added'
+        '${recalculated > 0 ? ' · пересчитано блюд: $recalculated' : ''}',
+      );
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);

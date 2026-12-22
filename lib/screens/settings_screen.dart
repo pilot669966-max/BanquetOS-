@@ -26,8 +26,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final Map<String, TextEditingController> _categoryCtrls = {};
   List<String> _recipeCategories = [];
   final TextEditingController _costCtrl = TextEditingController();
+  late final TextEditingController _maxFoodCostCtrl;
   String? _calcCategory;
   bool _autoRecalc = true;
+  bool _foodCostAlertEnabled = true;
+  double _priceJumpSensitivity = 10.0;
+  String _foodCostAlertMode = kFoodCostAlertModeHighlight;
   bool _saving = false;
   bool _categorizing = false;
 
@@ -38,8 +42,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _baseCtrl = TextEditingController(text: _formatMarkup(settings.baseMarkupPercent));
     _syncCategoryControllers(settings);
     _autoRecalc = settings.autoRecalcPrices;
+    _foodCostAlertEnabled = settings.foodCostAlertEnabled;
+    _priceJumpSensitivity = settings.priceJumpSensitivityPercent;
+    _foodCostAlertMode = settings.foodCostAlertMode;
+    _maxFoodCostCtrl = TextEditingController(
+      text: _formatMarkup(settings.maxFoodCostPercent),
+    );
     _baseCtrl.addListener(_onFieldChanged);
     _costCtrl.addListener(_onFieldChanged);
+    _maxFoodCostCtrl.addListener(_onFieldChanged);
     DatabaseService.instance.addListener(_onDatabaseChanged);
   }
 
@@ -96,6 +107,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     _costCtrl.removeListener(_onFieldChanged);
     _costCtrl.dispose();
+    _maxFoodCostCtrl.removeListener(_onFieldChanged);
+    _maxFoodCostCtrl.dispose();
     super.dispose();
   }
 
@@ -146,10 +159,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       categoryMarkups[entry.key] = parseDecimal(text)!;
     }
 
+    final maxFoodCost = parseDecimal(_maxFoodCostCtrl.text) ??
+        db.getSettings().maxFoodCostPercent;
     final settings = db.getSettings()
       ..baseMarkupPercent = base
       ..categoryMarkups = categoryMarkups
-      ..autoRecalcPrices = _autoRecalc;
+      ..autoRecalcPrices = _autoRecalc
+      ..foodCostAlertEnabled = _foodCostAlertEnabled
+      ..maxFoodCostPercent =
+          maxFoodCost.isFinite && maxFoodCost > 0 ? maxFoodCost : 35.0
+      ..priceJumpSensitivityPercent = _priceJumpSensitivity
+      ..foodCostAlertMode = _foodCostAlertMode;
     await db.saveSettings(settings);
 
     var recalculated = 0;
@@ -187,8 +207,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final sale = _safeSalePrice(cost, markup) * 100;
       final roundedSale = sale.isFinite ? sale.roundToDouble() / 100 : 0.0;
       if (!recipe.salePrice.isFinite ||
-          (roundedSale - recipe.salePrice).abs() > 0.00001) {
-        await db.saveRecipe(recipe.copyWith(salePrice: roundedSale));
+          (roundedSale - recipe.salePrice).abs() > 0.00001 ||
+          recipe.needsPriceReview) {
+        await db.saveRecipe(
+          recipe.copyWith(
+            salePrice: roundedSale,
+            needsPriceReview: false,
+          ),
+        );
         changed++;
       }
     }
@@ -328,12 +354,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const AuthStatusCard(),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _SettingsCard(
                 title: 'Наценки',
                 children: [
@@ -346,56 +372,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     validator: _validateBase,
                   ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Наценка по категориям блюд',
-                          style: theme.textTheme.titleSmall,
-                        ),
-                      ),
-                      Text(
-                        'пусто = база',
-                        style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  for (final category in _recipeCategories)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 8),
+                  Theme(
+                    data: theme.copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      initiallyExpanded: false,
+                      maintainState: true,
+                      shape: const Border(),
+                      collapsedShape: const Border(),
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(top: 8),
+                      title: Row(
                         children: [
                           Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 13),
-                              child: Text(
-                                category,
-                                style: theme.textTheme.bodyMedium!.copyWith(fontSize: 13.5),
-                              ),
+                            child: Text(
+                              'Наценка по категориям блюд',
+                              style: theme.textTheme.titleSmall,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 120,
-                            child: TextFormField(
-                              controller: _categoryCtrls[category],
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(decimal: true),
-                              textAlign: TextAlign.right,
-                              decoration: InputDecoration(
-                                hintText: baseLabel,
-                                suffixText: '%',
-                              ),
-                              validator: _validateCategory,
-                            ),
+                          Text(
+                            'пусто = база',
+                            style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
                           ),
                         ],
                       ),
+                      children: [
+                        for (final category in _recipeCategories)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 16),
+                                    child: Text(
+                                      category,
+                                      style: theme.textTheme.bodyMedium!
+                                          .copyWith(fontSize: 13.5),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 120,
+                                  child: TextFormField(
+                                    controller: _categoryCtrls[category],
+                                    keyboardType: const TextInputType
+                                        .numberWithOptions(decimal: true),
+                                    textAlign: TextAlign.right,
+                                    decoration: InputDecoration(
+                                      hintText: baseLabel,
+                                      suffixText: '%',
+                                    ),
+                                    validator: _validateCategory,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
-                  const SizedBox(height: 4),
+                  ),
+                  const SizedBox(height: 8),
                   // Material-обёртка: карточка красит фон через BoxDecoration,
                   // иначе ink-эффект ListTile не виден (assert в debug).
                   Material(
@@ -418,7 +457,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   ElevatedButton.icon(
                     onPressed: _saving ? null : _onSavePressed,
                     icon: const Icon(LucideIcons.save, size: 18),
@@ -426,7 +465,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
+              _SettingsCard(
+                title: 'Контроль фудкоста',
+                children: [
+                  Material(
+                    type: MaterialType.transparency,
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: _foodCostAlertEnabled,
+                      onChanged: (value) =>
+                          setState(() => _foodCostAlertEnabled = value),
+                      title: Text(
+                        'Отслеживать рост закупочных цен',
+                        style: theme.textTheme.bodyMedium!.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'помечать блюда, которые требуют пересмотра цены',
+                        style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                  TextFormField(
+                    controller: _maxFoodCostCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Критический порог фудкоста',
+                      suffixText: '%',
+                    ),
+                    validator: (value) {
+                      if (!_foodCostAlertEnabled) return null;
+                      final parsed = parseDecimal(value ?? '');
+                      if (parsed == null || parsed <= 0) {
+                        return 'Укажите порог больше 0';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Чувствительность к скачку цены продукта',
+                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final percent in const [5.0, 10.0, 15.0])
+                        ChoiceChip(
+                          label: Text('+${percent.toStringAsFixed(0)}%'),
+                          selected: _priceJumpSensitivity == percent,
+                          showCheckmark: false,
+                          onSelected: (_) =>
+                              setState(() => _priceJumpSensitivity = percent),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(_foodCostAlertMode),
+                    initialValue: _foodCostAlertMode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Реакция на рост цен',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: kFoodCostAlertModeHighlight,
+                        child: Text(
+                          'Только подсвечивать в Кулинарной книге',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: kFoodCostAlertModePromptOnScan,
+                        child: Text(
+                          'Спрашивать пересчёт после сохранения чека',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _foodCostAlertMode = value);
+                      }
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               _SettingsCard(
                 title: 'Калькулятор маржи',
                 children: [
@@ -451,8 +583,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           decoration: const InputDecoration(
                             labelText: 'Категория',
                             contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10.0,
-                              vertical: 12.0,
+                              horizontal: 8.0,
+                              vertical: 16.0,
                             ),
                           ),
                           items: [
@@ -476,25 +608,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const SizedBox(height: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                     decoration: cardDecoration(),
                     child: Column(
                       children: [
                         _CalcRow(label: 'Наценка', value: AppFormats.percent(markup)),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 8),
                         _CalcRow(
                           label: 'Продажная цена',
                           value: AppFormats.money(salePrice),
                           bold: true,
                           accent: true,
                         ),
-                        const Divider(height: 12),
+                        const Divider(height: 16),
                         _CalcRow(
                           label: 'Чистая маржа',
                           value: AppFormats.money(margin),
                           bold: true,
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 8),
                         _CalcRow(
                           label: 'Food-cost',
                           value: AppFormats.percent(foodCost, decimals: 2),
@@ -502,14 +634,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Text(
                     'Расчёт по текущим значениям наценок выше (до сохранения).',
                     style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _SettingsCard(
                 title: 'База данных',
                 children: [
@@ -537,7 +669,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               const SyncSection(),
             ],
           ),
@@ -559,7 +691,7 @@ class _SettingsCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       decoration: cardDecoration(),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

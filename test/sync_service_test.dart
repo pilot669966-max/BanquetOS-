@@ -107,12 +107,30 @@ void main() {
   Map<String, dynamic> decodeBody(http.Request request) =>
       jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, dynamic>;
 
+  /// Тесты старого контракта: Worker отвечает SYNC_RPC_MISSING, и SyncService
+  /// уходит в fallback на /rest/v1/chef_sync_data. Запрос к Worker не попадает
+  /// в список запросов конкретного теста, поэтому ожидания GET/POST сохраняются.
+  MockClient legacyMockClient(
+    Future<http.Response> Function(http.Request request) handler,
+  ) {
+    return MockClient((request) async {
+      if (request.url.path == '/v1/sync') {
+        return http.Response(
+          jsonEncode({'code': 'SYNC_RPC_MISSING'}),
+          404,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return handler(request);
+    });
+  }
+
   group('SyncService — аккаунт и запросы', () {
     test('без входа — ошибка «привязана к аккаунту» без сетевых запросов',
         () async {
       FlutterSecureStorage.setMockInitialValues({});
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         return http.Response('[]', 200);
       });
@@ -137,8 +155,9 @@ void main() {
         () async {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
+        if (request.method == 'GET') return http.Response('[]', 200);
         return http.Response('', 201);
       });
       final auth = makeAuth(client);
@@ -153,8 +172,8 @@ void main() {
       expect(result.ok, isTrue);
       expect(result.message, 'Данные загружены в облако');
       expect(sync.lastError, isNull);
-      expect(requests, hasLength(1));
-      final request = requests.single;
+      expect(requests.map((r) => r.method).toList(), ['GET', 'POST']);
+      final request = requests.last;
       expect(request.method, 'POST');
       expect(request.url.path, '/rest/v1/chef_sync_data');
       expect(request.url.queryParameters['on_conflict'], 'user_id');
@@ -188,7 +207,7 @@ void main() {
         'products': [remoteProduct.toJson()],
       };
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         return http.Response(
           jsonEncode([
@@ -227,7 +246,7 @@ void main() {
         () async {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         if (request.method == 'GET') return http.Response('[]', 200);
         if (request.method == 'POST') return http.Response('', 201);
@@ -254,7 +273,7 @@ void main() {
       );
       final authRequests = <http.Request>[];
       final restRequests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         if (request.url.path == '/auth/v1/token' &&
             request.url.queryParameters['grant_type'] == 'refresh_token') {
           authRequests.add(request);
@@ -269,6 +288,7 @@ void main() {
             return http.Response(jsonEncode({'message': 'JWT expired'}), 401);
           }
           if (header(request, 'Authorization') == 'Bearer new-token') {
+            if (request.method == 'GET') return http.Response('[]', 200);
             return http.Response('', 201);
           }
           return http.Response(jsonEncode({'message': 'unexpected token'}), 401);
@@ -288,10 +308,12 @@ void main() {
       expect(result.message, 'Данные загружены в облако');
       expect(authRequests, hasLength(1));
       expect(decodeBody(authRequests.single)['refresh_token'], 'refresh-token');
-      expect(restRequests, hasLength(2));
+      expect(restRequests, hasLength(3));
       expect(header(restRequests[0], 'Authorization'), 'Bearer old-token');
       expect(header(restRequests[1], 'Authorization'), 'Bearer new-token');
-      expect(header(restRequests[1], 'apikey'), supabaseKey);
+      expect(header(restRequests[2], 'Authorization'), 'Bearer new-token');
+      expect(header(restRequests[2], 'apikey'), supabaseKey);
+      expect(restRequests[2].method, 'POST');
       expect(auth.accessToken, 'new-token');
     });
 
@@ -302,7 +324,7 @@ void main() {
       );
       final authRequests = <http.Request>[];
       final restRequests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         if (request.url.path == '/auth/v1/token' &&
             request.url.queryParameters['grant_type'] == 'refresh_token') {
           authRequests.add(request);
@@ -341,7 +363,7 @@ void main() {
       );
       final authRequests = <http.Request>[];
       final restRequests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         if (request.url.path == '/auth/v1/token') {
           authRequests.add(request);
           return tokenResponse();
@@ -370,7 +392,7 @@ void main() {
     test('пустой ответ download — успешный результат с сообщением про аккаунт',
         () async {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
-      final client = MockClient((request) async => http.Response('[]', 200));
+      final client = legacyMockClient((request) async => http.Response('[]', 200));
       final auth = makeAuth(client);
       await auth.init();
       final sync = makeSync(client, auth);
@@ -382,7 +404,7 @@ void main() {
       expect(
         result.message,
         'В облаке пока нет данных для аккаунта $userEmail. '
-        'Локальные данные будут загружены в облако.',
+        'Локальные данные загружены в облако.',
       );
       expect(sync.lastError, isNull);
     });
@@ -399,7 +421,7 @@ void main() {
         ]),
       ];
       var index = 0;
-      final client = MockClient(
+      final client = legacyMockClient(
         (request) async => http.Response(responses[index++], 200),
       );
       final auth = makeAuth(client);
@@ -421,7 +443,11 @@ void main() {
         () async {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final posts = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
+        if (request.url.path == '/rest/v1/chef_sync_data' &&
+            request.method == 'GET') {
+          return http.Response('[]', 200);
+        }
         if (request.url.path == '/rest/v1/chef_sync_data' &&
             request.method == 'POST') {
           posts.add(request);
@@ -465,7 +491,7 @@ void main() {
         touch: false,
       );
       final older = localTs.subtract(const Duration(hours: 2));
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         return http.Response(
           jsonEncode([
             {
@@ -511,7 +537,7 @@ void main() {
         () async {
       FlutterSecureStorage.setMockInitialValues({});
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         if (request.url.path == '/auth/v1/token') {
           return tokenResponse(accessToken: 'access-token-1');
@@ -562,7 +588,7 @@ void main() {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final syncRequests = <http.Request>[];
       final restRequests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         if (request.url.path.startsWith('/rest/v1/')) {
           restRequests.add(request);
         }
@@ -604,7 +630,7 @@ void main() {
         () async {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final syncRequests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         if (request.url.path == '/auth/v1/logout') {
           return http.Response('', 204);
         }
@@ -640,7 +666,7 @@ void main() {
         loggedInValues(token: 'token-1', uid: 'user-1'),
       );
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         if (request.url.path == '/auth/v1/token') {
           return tokenResponse(
@@ -699,7 +725,7 @@ void main() {
       await DatabaseService.instance
           .saveSettings(AppSettings(syncEnabled: true));
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         if (request.method == 'GET') return http.Response('[]', 200);
         if (request.method == 'POST') return http.Response('', 201);
@@ -720,7 +746,7 @@ void main() {
     test('dispose отменяет таймер и снимает слушатели БД и статуса', () async {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final syncRequests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         if (request.url.path == '/auth/v1/logout') {
           return http.Response('', 204);
         }
@@ -762,7 +788,7 @@ void main() {
         () async {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         if (request.method == 'GET') return http.Response('[]', 200);
         return http.Response('', 201);
@@ -792,7 +818,7 @@ void main() {
       FlutterSecureStorage.setMockInitialValues(loggedInValues());
       final gate = Completer<void>();
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         if (requests.length == 1) await gate.future;
         if (request.method == 'GET') return http.Response('[]', 200);
@@ -816,7 +842,10 @@ void main() {
           !sync.busy &&
           requests.where((r) => r.method == 'GET').length >= 2 &&
           requests.any((r) => r.method == 'POST'));
-      expect(requests.map((r) => r.method).toList(), ['GET', 'GET', 'POST']);
+      expect(
+        requests.map((r) => r.method).toList(),
+        ['GET', 'POST', 'GET', 'POST'],
+      );
     }, timeout: const Timeout(Duration(seconds: 10)));
 
     test('dispose во время запроса: _end не бросает и новые вызовы не идут',
@@ -826,9 +855,10 @@ void main() {
           .saveSettings(AppSettings(syncEnabled: true));
       final gate = Completer<void>();
       final requests = <http.Request>[];
-      final client = MockClient((request) async {
+      final client = legacyMockClient((request) async {
         requests.add(request);
         await gate.future;
+        if (request.method == 'GET') return http.Response('[]', 200);
         return http.Response('', 201);
       });
       final auth = makeAuth(client);
@@ -847,7 +877,7 @@ void main() {
       final afterSync = await sync.syncNow();
       expect(afterSync.ok, isFalse);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(requests, hasLength(1));
+      expect(requests.map((r) => r.method).toList(), ['GET', 'POST']);
     }, timeout: const Timeout(Duration(seconds: 10)));
   });
 }

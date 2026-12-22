@@ -11,6 +11,38 @@ const List<String> kDefaultRecipeCategories = [
   'Напитки',
 ];
 
+/// Код цеха/этапа приготовления по умолчанию (для старых записей).
+const String kDefaultKitchenStation = 'hot';
+
+/// Коды цехов/этапов приготовления блюда.
+const String kStationPrep24h = 'prep_24h';
+const String kStationCold = 'cold';
+const String kStationHot = 'hot';
+const String kStationPlating = 'plating';
+
+/// Порядок цехов/этапов для prep-листа и выбора в карточке рецепта.
+const List<String> kKitchenStations = [
+  kStationPrep24h,
+  kStationCold,
+  kStationHot,
+  kStationPlating,
+];
+
+/// Подписи цехов/этапов.
+const Map<String, String> kKitchenStationLabels = {
+  kStationPrep24h: 'Заготовки за 24 ч',
+  kStationCold: 'Холодный цех',
+  kStationHot: 'Горячий цех',
+  kStationPlating: 'Сборка на выезде',
+};
+
+/// Приводит сохранённое значение цеха к допустимому коду.
+String normalizeKitchenStation(String? raw, {bool isSemiFinished = false}) {
+  final text = (raw ?? '').trim();
+  if (kKitchenStations.contains(text)) return text;
+  return isSemiFinished ? kStationPrep24h : kDefaultKitchenStation;
+}
+
 /// Старые имена enum-категорий из ранее сохранённых JSON.
 const Map<String, String> _legacyRecipeCategoryNames = {
   'coldAppetizers': 'Холодные закуски',
@@ -36,7 +68,7 @@ String _stringOr(Map<String, dynamic> json, String field, [String fallback = '']
 
 double _doubleOr(Map<String, dynamic> json, String field, double fallback) {
   final value = json[field];
-  return value is num ? value.toDouble() : fallback;
+  return value is num && value.isFinite ? value.toDouble() : fallback;
 }
 
 DateTime? _dateOr(Map<String, dynamic> json, String field) {
@@ -151,8 +183,10 @@ class Recipe {
     this.yieldGrams = 0,
     this.cookingLossPercent = 0.0,
     this.isSemiFinished = false,
+    this.kitchenStation = kDefaultKitchenStation,
     this.salePrice = 0,
     this.markupPercentOverride,
+    this.needsPriceReview = false,
     this.description = '',
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -181,11 +215,17 @@ class Recipe {
   /// Полуфабрикат (соус, бульон, заготовка) — можно вкладывать в другие блюда.
   bool isSemiFinished;
 
+  /// Цех/этап приготовления: prep_24h | cold | hot | plating.
+  String kitchenStation;
+
   /// Продажная цена 1 порции (BYN): себестоимость + наценка.
   double salePrice;
 
   /// Индивидуальная наценка (%) для этого блюда; null — брать из настроек.
   double? markupPercentOverride;
+
+  /// Требует пересмотра продажной цены после роста закупочных цен.
+  bool needsPriceReview;
 
   /// Описание приготовления (многострочное).
   String description;
@@ -233,9 +273,11 @@ class Recipe {
     double? yieldGrams,
     double? cookingLossPercent,
     bool? isSemiFinished,
+    String? kitchenStation,
     double? salePrice,
     double? markupPercentOverride,
     bool clearMarkupOverride = false,
+    bool? needsPriceReview,
     String? description,
   }) {
     return Recipe(
@@ -246,9 +288,11 @@ class Recipe {
       yieldGrams: yieldGrams ?? this.yieldGrams,
       cookingLossPercent: cookingLossPercent ?? this.cookingLossPercent,
       isSemiFinished: isSemiFinished ?? this.isSemiFinished,
+      kitchenStation: kitchenStation ?? this.kitchenStation,
       salePrice: salePrice ?? this.salePrice,
       markupPercentOverride:
           clearMarkupOverride ? null : (markupPercentOverride ?? this.markupPercentOverride),
+      needsPriceReview: needsPriceReview ?? this.needsPriceReview,
       description: description ?? this.description,
       createdAt: createdAt,
       updatedAt: DateTime.now(),
@@ -263,8 +307,10 @@ class Recipe {
         'yieldGrams': yieldGrams,
         'cookingLossPercent': cookingLossPercent,
         'isSemiFinished': isSemiFinished,
+        'kitchenStation': kitchenStation,
         'salePrice': salePrice,
         'markupPercentOverride': markupPercentOverride,
+        'needsPriceReview': needsPriceReview,
         'description': description,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
@@ -285,7 +331,9 @@ class Recipe {
       }
     }
     final rawCategory = json['category'];
+    final rawStation = json['kitchenStation'];
     final rawMarkup = json['markupPercentOverride'];
+    final isSemiFinished = json['isSemiFinished'] == true;
     final rawCookingLoss = _doubleOr(json, 'cookingLossPercent', 0.0);
     return Recipe(
       id: _requiredId(json, 'id'),
@@ -298,9 +346,16 @@ class Recipe {
       cookingLossPercent: rawCookingLoss.isFinite
           ? rawCookingLoss.clamp(0.0, kMaxCookingLossPercent).toDouble()
           : 0.0,
-      isSemiFinished: json['isSemiFinished'] == true,
+      isSemiFinished: isSemiFinished,
+      kitchenStation: normalizeKitchenStation(
+        rawStation is String ? rawStation : null,
+        isSemiFinished: isSemiFinished,
+      ),
       salePrice: _doubleOr(json, 'salePrice', 0),
-      markupPercentOverride: rawMarkup is num ? rawMarkup.toDouble() : null,
+      markupPercentOverride: rawMarkup is num && rawMarkup.isFinite
+          ? rawMarkup.toDouble()
+          : null,
+      needsPriceReview: json['needsPriceReview'] == true,
       description: _stringOr(json, 'description'),
       createdAt: _dateOr(json, 'createdAt'),
       updatedAt: _dateOr(json, 'updatedAt'),

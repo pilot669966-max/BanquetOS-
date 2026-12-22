@@ -110,6 +110,63 @@ SUPABASE_ANON_KEY=<anon-key>
 **Authentication → Providers → Email** (подробнее — в
 [`docs/SUPABASE_AUTH_SETUP.md`](SUPABASE_AUTH_SETUP.md)).
 
+### Серверный merge (RPC `chef_sync_merge`)
+
+Начиная с ветви B2 слияние выполняется **на сервере**, чтобы при одновременной
+записи двух устройств ни одно изменение не терялось (закрывает окно гонки
+read → merge → upsert). Клиент больше не читает полный `payload` и не мержит его
+локально перед загрузкой — вместо этого он отправляет **дельту** изменений на
+Worker, который вызывает RPC.
+
+- **Файл миграции:** [`supabase_sync_merge.sql`](supabase_sync_merge.sql) —
+  создаёт чистые функции-помощники `_chef_sync_*` и RPC
+  `public.chef_sync_merge(p_user_id uuid, p_delta jsonb)` (`SECURITY DEFINER`,
+  `FOR UPDATE`). RPC атомарно сливает дельту в существующий `payload` по правилам
+  LWW (`updatedAt`/`deletedAt`), возвращает `{payload, cursor, applied}`.
+- **Порядок выполнения SQL:** сначала раздел 1 (таблица + RLS), затем
+  `supabase_sync_merge.sql` целиком (функции + в конце `revoke`/`grant` для
+  `service_role`). Повторный запуск идемпотентен (`create or replace function`).
+- **Права:** RPC исполнима только ролью `service_role` (Worker). Клиент напрямую
+  вызывать её не может; `service_role` обходит RLS и используется **только** на
+  сервере (Worker), в приложение не передаётся.
+- **Проверка прав:**
+  ```sql
+  select grantee, privilege_type
+  from information_schema.role_routine_grants
+  where routine_name = 'chef_sync_merge';
+  ```
+  Ожидаем только `service_role` (и владельца), не `public`/`anon`/`authenticated`.
+- **Обратная совместимость:** схема `chef_sync_data` и формат `payload` не
+  меняются — старые клиенты продолжают работать прежним путём (read → merge →
+  upsert в PostgREST) с тем же `payload`, а новые используют серверный merge с
+  fallback на старый путь при недоступности RPC.
+
+### Порядок раскатки
+
+1. Выполните `supabase_sync_merge.sql` в SQL Editor (функции + права `service_role`).
+2. Добавьте секрет Worker и задеплойте его:
+   `wrangler secret put SUPABASE_SERVICE_ROLE_KEY`, затем `wrangler deploy`.
+3. Выпустите клиент (ветвь C). Старые клиенты продолжают работать прежним путём,
+   новые — через `/v1/sync` с fallback.
+
+### Rollback и откат
+
+Откат возможен на каждом уровне, данные при этом не теряются:
+
+- **Клиент при недоступном серверном merge сам откатывается на старый путь.**
+  Новый клиент использует fallback (read → merge → upsert в PostgREST) только
+  когда `SYNC_WORKER_URL` не задан, либо Worker вернул `404` или `502` с
+  `code: "SYNC_RPC_MISSING"`. На сетевых ошибках/таймауте/`429` fallback **не**
+  выполняется — клиент сообщает об ошибке и повторяет позже (чтобы не открывать
+  заново окно гонки).
+- **Откат Worker:** передеплой предыдущей версии Worker (без `/v1/sync`). Клиент
+  получит `404` и автоматически вернётся на старый путь.
+- **Откат SQL:** `drop function if exists public.chef_sync_merge(uuid, jsonb);`
+  Клиент получит `502 SYNC_RPC_MISSING` и вернётся на старый путь.
+- **Совместимость данных:** `payload` и схема `chef_sync_data` не меняются, LWW
+  по `updatedAt` одинаков на сервере и в клиенте — старые и новые устройства
+  сходятся, независимо от того, какой путь использовался.
+
 ## 2. Как синхронизация привязана к аккаунту
 
 - Сервис `SyncService` считает себя настроенным (`isConfigured`), только когда

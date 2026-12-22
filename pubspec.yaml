@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.4+4
+version: 1.0.5+5
 
 environment:
   sdk: ^3.14.3
@@ -53,6 +53,7 @@ dependencies:
   excel: ^4.0.6
   spreadsheet_decoder: ^2.3.0
   flutter_dotenv: ^6.0.2
+  lucide_icons_flutter: ^4.0.5
 
 dependency_overrides:
   # Локальная копия патченного пакета (совместимость с Flutter 3.50+).
@@ -84,13 +85,14 @@ flutter:
 
   # Roboto (кириллица) используется генераторами PDF.
   # GolosText и JetBrainsMono — локальные офлайн-шрифты интерфейса.
-  # .env — ключи Gemini/Supabase для ИИ-сканеров и синхронизации (Этап 5).
+  # .env не включается в assets: секреты (Gemini) хранятся только
+  # в Cloudflare Worker Secret, публичные ключи Supabase задаются
+  # через --dart-define при сборке.
   assets:
     - assets/fonts/
     - assets/data/
     - assets/icon/
     - assets/images/
-    - .env
 
   fonts:
     - family: GolosText

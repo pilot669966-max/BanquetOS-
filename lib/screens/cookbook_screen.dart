@@ -25,6 +25,7 @@ class _CookbookScreenState extends State<CookbookScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   String? _category;
+  bool _needsReviewOnly = false;
 
   @override
   void dispose() {
@@ -118,17 +119,30 @@ class _CookbookScreenState extends State<CookbookScreen> {
                         children: [
                           _CategoryChip(
                             label: 'Все',
-                            selected: selected == null,
-                            onSelected: () => setState(() => _category = null),
+                            selected: selected == null && !_needsReviewOnly,
+                            onSelected: () => setState(() {
+                              _category = null;
+                              _needsReviewOnly = false;
+                            }),
+                          ),
+                          const SizedBox(width: 6),
+                          _CategoryChip(
+                            label: 'Требуют пересмотра',
+                            selected: _needsReviewOnly,
+                            onSelected: () => setState(
+                              () => _needsReviewOnly = !_needsReviewOnly,
+                            ),
                           ),
                           for (final category in categories) ...[
                             const SizedBox(width: 6),
                             _CategoryChip(
                               label: category,
                               selected: selected == category,
-                              onSelected: () => setState(
-                                () => _category = selected == category ? null : category,
-                              ),
+                              onSelected: () => setState(() {
+                                _category =
+                                    selected == category ? null : category;
+                                _needsReviewOnly = false;
+                              }),
                             ),
                           ],
                         ],
@@ -152,6 +166,7 @@ class _CookbookScreenState extends State<CookbookScreen> {
                 final allRecipes = db.getRecipes();
                 final recipeMap = {for (final r in allRecipes) r.id: r};
                 final recipes = allRecipes.where((r) {
+                  if (_needsReviewOnly && !r.needsPriceReview) return false;
                   if (filterCategory != null && r.category != filterCategory) {
                     return false;
                   }
@@ -160,7 +175,9 @@ class _CookbookScreenState extends State<CookbookScreen> {
                 }).toList();
                 if (recipes.isEmpty) {
                   return _EmptyCookbook(
-                    hasFilter: _query.isNotEmpty || filterCategory != null,
+                    hasFilter: _query.isNotEmpty ||
+                        filterCategory != null ||
+                        _needsReviewOnly,
                   );
                 }
                 return Column(
@@ -291,6 +308,14 @@ class _RecipeRow extends StatelessWidget {
         DateTime.now(),
       );
 
+  /// Текущий фудкост блюда, % от продажной цены.
+  double get _foodCostPercent {
+    final sale = recipe.salePrice;
+    if (!sale.isFinite || sale <= 0) return 0;
+    final value = _cost / sale * 100;
+    return value.isFinite ? value : 0;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -362,6 +387,41 @@ class _RecipeRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: AppTextStyles.weightAndMacros,
                     ),
+                    if (recipe.needsPriceReview) ...[
+                      const SizedBox(height: 3),
+                      Builder(
+                        builder: (_) {
+                          final threshold = DatabaseService
+                              .instance
+                              .getSettings()
+                              .maxFoodCostPercent;
+                          final critical = _foodCostPercent > threshold;
+                          final color = critical
+                              ? AppColors.danger
+                              : AppColors.accentWarm;
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Фудкост ${AppFormats.number(_foodCostPercent, decimals: 1)}% ↑',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: color,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),

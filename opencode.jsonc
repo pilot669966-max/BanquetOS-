@@ -14,8 +14,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "Google Gemini",
       "options": {
-        "baseURL": "https://gemini-proxy.pilot669966.workers.dev",
-        "apiKey": "{env:GEMINI_API_KEY}"
+        "baseURL": "https://banquetos.pilot669966.workers.dev"
       },
       "models": {
         "gemini-3.5-flash-lite": {

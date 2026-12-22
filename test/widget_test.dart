@@ -9,7 +9,9 @@ import 'package:chef_book/models/recipe.dart';
 import 'package:chef_book/screens/banquet_screen.dart';
 import 'package:chef_book/screens/product_edit_screen.dart';
 import 'package:chef_book/screens/recipe_edit_screen.dart';
+import 'package:chef_book/services/auth_service.dart';
 import 'package:chef_book/theme/app_theme.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,6 +22,10 @@ void main() {
     // Hive в тестах работает во временном каталоге (без path_provider).
     final dir = await Directory.systemTemp.createTemp('chefbook_test_db');
     await DatabaseService.instance.init(path: dir.path);
+    // AuthGate стартует после инициализации AuthService: в тестах отдаём
+    // пустое secure-хранилище, чтобы авто-стартовал активный триал.
+    FlutterSecureStorage.setMockInitialValues({});
+    await AuthService.instance.init();
   });
 
 
