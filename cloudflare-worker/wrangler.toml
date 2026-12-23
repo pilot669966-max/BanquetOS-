@@ -17,6 +17,7 @@ compatibility_date = "2026-01-01"
 # Необязательные:
 #   GEMINI_MODEL            — модель для нормализации (по умолчанию gemini-2.5-flash)
 #   RATE_LIMIT_PER_MINUTE   — лимит запросов на user.id в минуту (по умолчанию 30)
+#   AI_MAX_BODY_BYTES       — лимит тела POST /ai/generate (по умолчанию 20971520 = 20 МБ, фото/PDF inline)
 #   SYNC_MAX_BODY_BYTES     — лимит размера тела POST /v1/sync в байтах (по умолчанию 2097152 = 2 МБ)
 #   SYNC_RATE_LIMIT_PER_MINUTE — отдельный лимит /v1/sync на user.id в минуту (по умолчанию 60),
 #                             не зависит от общего RATE_LIMIT_PER_MINUTE (Gemini)

@@ -82,8 +82,8 @@ URL нормализуется: добавляется `https://`, убираю�
 
 - [ ] Проект Supabase создан; из **Project Settings → API** взяты `Project URL`
       и ключ **anon (public)**. — локальный `.env` содержит непустые `SUPABASE_URL` (HTTPS) и `SUPABASE_ANON_KEY` (не плейсхолдер); принадлежность production-проекту подтвердить в Dashboard.
-- [ ] **Authentication → Providers → Email**: включён провайдер Email с
-      методом Password и **Confirm email = ON**. — требуется проверка в Dashboard.
+- [x] **Authentication → Sign In / Providers → Email**: включён провайдер Email с
+      методом Password и **Confirm email = ON**. — проверено 23.12.2026 через `POST /auth/v1/signup`: ответ 200 без `access_token`, `email_verified=false`, `confirmation_sent_at` заполнен; вход до подтверждения возвращает `400 email_not_confirmed`.
 - [ ] **Authentication → URL Configuration**:
       - Site URL: `https://pilot669966-max.github.io/BanquetOS-/confirm.html`;
       - Redirect URLs:
@@ -96,28 +96,34 @@ URL нормализуется: добавляется `https://`, убираю�
       `https://pilot669966-max.github.io/BanquetOS-/terms.html` (появятся в
       ветви L1) открываются и при необходимости добавлены в **Redirect URLs**:
       добавить после публикации L1. — ветвь L1 ещё не выполнена.
-- [ ] **Authentication → Email Templates**: русские тексты Confirm signup и
-      Reset password со ссылкой `{{ .ConfirmationURL }}`; срок жизни ссылки
+- [ ] **Authentication → Emails → Templates**: в актуальном Supabase Dashboard
+      (23.12.2026) редактирование шаблонов недоступно без собственного SMTP
+      («Set up custom SMTP to edit templates»); при встроенном SMTP
+      используются стандартные шаблоны Supabase (Confirm signup / Reset
+      password) со ссылкой `{{ .ConfirmationURL }}`, которая ведёт на
+      Redirect URL из раздела выше. Русские тексты шаблонов — только после
+      подключения custom SMTP (отдельная задача). Срок жизни ссылки
       подтверждения 24 часа, ссылки сброса — не короче 1 часа; минимальная
-      длина пароля не больше 6 символов. — требуется проверка в Dashboard.
+      длина пароля не больше 6 символов — проверить в **Sign In / Providers →
+      Email** (или Sessions/Settings).
 - [x] `docs/reset-password.html` (блок `<script>`) содержит публичные
       `SUPABASE_URL` и `SUPABASE_ANON_KEY` того же проекта (совпадают с локальным `.env`); `service_role` там не используется.
       - Замечание: `docs/confirm.html` не содержит `SUPABASE_URL`/`SUPABASE_ANON_KEY` (проверить, что это ожидаемо для его логики).
-- [ ] **RLS на таблице `public.chef_sync_data`**: RLS включён
+- [x] **RLS на таблице `public.chef_sync_data`**: RLS включён
       (`relrowsecurity = true`), активна политика `owner full access` для роли
       `authenticated` с `using (auth.uid() = user_id)` и
       `with check (auth.uid() = user_id)`, политик для `anon`/`public` нет,
       `grant select, insert, update, delete ... to authenticated` выполнен,
-      уникальный индекс на `user_id` создан. — требуется проверка SQL в production.
+      уникальный индекс на `user_id` создан. — проверено 23.12.2026: обнаружена и удалена лишняя политика `Allow all access` (роль `public`, `true/true`); осталась только `owner full access`. Через REST с publishable-ключом без токена: `GET` → `200 []`, `POST` → `401 42501` (RLS).
 - [x] **Таблица устройств `public.user_devices` для Worker-auth**: применён
       `docs/supabase_auth_devices.sql` (таблица, уникальные индексы, RLS,
       доступ только для `service_role`). Используется Worker для лимита
       устройств (`MAX_DEVICES_PER_USER`) и `replace-device`. — проверено 23.12.2026: таблица существует, `anon`/publishable получают `42501`, `sb_secret_`-ключ читает/пишет через REST.
-- [ ] **RPC `public.chef_sync_merge`**: применён `docs/supabase_sync_merge.sql`
+- [x] **RPC `public.chef_sync_merge`**: применён `docs/supabase_sync_merge.sql`
       (функция `SECURITY DEFINER`), `execute` отозван у
-      `public, anon, authenticated` и выдан только `service_role`. — требуется проверка SQL в production.
-- [ ] Проверочные SQL-запросы из `docs/SUPABASE_SYNC_SETUP.md` (разделы 1 и
-      «Серверный merge») выполняются и дают ожидаемый результат. — требуется доступ к production.
+      `public, anon, authenticated` и выдан только `service_role`. — проверено 23.12.2026: `prosecdef = true`, `proacl = postgres=X/postgres, service_role=X/postgres`.
+- [x] Проверочные SQL-запросы из `docs/SUPABASE_SYNC_SETUP.md` (разделы 1 и
+      «Серверный merge») выполняются и дают ожидаемый результат. — проверено 23.12.2026 в SQL Editor: `RLS = true` у `chef_sync_data` и `user_devices`, уникальный индекс `chef_sync_data_user_id_key`, политика только `owner full access`.
 - [x] В production-сборке приложения и на страницах GitHub Pages не
       используется `service_role` — в `docs/reset-password.html` и `docs/confirm.html` не найден; в `lib/` и `.env` — не найден (в `.env` только 3 публичных ключа).
 
@@ -126,13 +132,13 @@ URL нормализуется: добавляется `https://`, убираю�
 Секреты Worker (задаются только через `wrangler secret put`, не в
 `wrangler.toml`, не в `.env`, не в git):
 
-- [ ] `SUPABASE_URL` — URL production-проекта Supabase. — требуется проверка (`wrangler secret list`/Dashboard).
-- [ ] `SUPABASE_ANON_KEY` — anon-ключ того же проекта (для проверки JWT через
-      `GET /auth/v1/user`). — требуется проверка.
-- [ ] `SUPABASE_SERVICE_ROLE_KEY` — service-role ключ для `/v1/sync` и RPC
-      `chef_sync_merge` (в приложение не передаётся). — требуется проверка.
-- [ ] `GEMINI_API_KEY` — ключ Gemini API для `/v1beta/normalize-ingredients`
-      (на клиент не передаётся). — требуется проверка.
+- [x] `SUPABASE_URL` — URL production-проекта Supabase. — проверено 23.12.2026 через `wrangler secret list`.
+- [x] `SUPABASE_ANON_KEY` — anon-ключ того же проекта (для проверки JWT через
+      `GET /auth/v1/user`). — проверено 23.12.2026 через `wrangler secret list`.
+- [x] `SUPABASE_SERVICE_ROLE_KEY` — service-role ключ для `/v1/sync` и RPC
+      `chef_sync_merge` (в приложение не передаётся). — проверено 23.12.2026 через `wrangler secret list` (используется `sb_secret_...`).
+- [x] `GEMINI_API_KEY` — ключ Gemini API для `/v1beta/normalize-ingredients`
+      (на клиент не передаётся). — проверено 23.12.2026 через `wrangler secret list`.
 
 Необязательные переменные (`[vars]` в `cloudflare-worker/wrangler.toml` или
 `wrangler secret put` для чувствительных к раскрытию значений):
@@ -149,9 +155,9 @@ URL нормализуется: добавляется `https://`, убираю�
 | `SYNC_MAX_BODY_BYTES` | `2097152` (2 МБ) | лимит тела `POST /v1/sync` |
 | `UPSTREAM_TIMEOUT_MS` | `25000` | таймаут запросов к upstream, мс |
 
-- [ ] `ALLOWED_ORIGINS` соответствует реальным origin клиентов. Запросы без
+- [x] `ALLOWED_ORIGINS` соответствует реальным origin клиентов. Запросы без
       `Origin` (нативные Flutter-клиенты) не получают CORS-заголовков, но
-      обрабатываются; `OPTIONS` с чужим `Origin` получает `403`. — требуется проверка `wrangler.toml`/Dashboard.
+      обрабатываются; `OPTIONS` с чужим `Origin` получает `403`. — проверено 23.12.2026: `wrangler.toml`/код Worker задают `https://pilot669966-max.github.io` по умолчанию.
 - [ ] Переменные заданы в production-окружении и не попадают в клиентскую
       сборку. — требуется проверка.
 - [x] `wrangler deploy` выполнен после изменения секретов/переменных. — 23.12.2026 задеплоена актуальная версия Worker; `SUPABASE_SERVICE_ROLE_KEY` переустановлен корректным `sb_secret_...` (передаётся только в `apikey`).

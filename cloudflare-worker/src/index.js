@@ -24,6 +24,8 @@ const UPSTREAM_BASE = 'https://generativelanguage.googleapis.com';
 const DEFAULT_ALLOWED_ORIGINS = ['https://pilot669966-max.github.io'];
 const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
 const DEFAULT_SYNC_MAX_BODY_BYTES = 2 * 1024 * 1024;
+// Фото/PDF передаются inline (base64), поэтому лимит заметно выше текстовых запросов.
+const DEFAULT_AI_MAX_BODY_BYTES = 20 * 1024 * 1024;
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 25_000;
 const SYNC_DELTA_COLLECTIONS = [
   'products',
@@ -71,6 +73,12 @@ function syncMaxBodyBytes(env) {
   return Number.isFinite(parsed) && parsed > 0
     ? parsed
     : DEFAULT_SYNC_MAX_BODY_BYTES;
+}
+
+/** Лимит тела для /ai/generate (по умолчанию 20 МБ: фото/PDF в base64). */
+function aiMaxBodyBytes(env) {
+  const parsed = Number.parseInt(env?.AI_MAX_BODY_BYTES || '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_AI_MAX_BODY_BYTES;
 }
 
 function upstreamTimeoutMs(env) {
@@ -320,6 +328,40 @@ async function handleNormalizeIngredients(request, env, cors) {
   }
   const normalized = Array.isArray(parsed?.ingredients) ? parsed.ingredients : [];
   return jsonResponse(200, { ingredients: normalized }, cors);
+}
+
+/**
+ * POST /ai/generate — единый генеративный маршрут для клиента приложения.
+ * Принимает `{ model, contents, generationConfig, ... }`, вызывает
+ * Gemini generateContent с серверным ключом и возвращает `{ text, candidates, model }`.
+ */
+async function handleAiGenerate(request, env, cors) {
+  if (request.method !== 'POST') return errorResponse(405, 'Method not allowed', cors);
+  const body = await readLimitedBody(request, env, cors, aiMaxBodyBytes(env));
+  if (body.response) return body.response;
+  let payload;
+  try {
+    payload = JSON.parse(body.text);
+  } catch (_) {
+    return errorResponse(400, 'Invalid JSON body', cors);
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return errorResponse(400, 'Invalid JSON body', cors);
+  }
+  const requested = typeof payload.model === 'string' ? payload.model.trim() : '';
+  const model = /^[a-zA-Z0-9._-]+$/.test(requested)
+    ? requested
+    : env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  const { model: _ignored, ...rest } = payload;
+  if (!Array.isArray(rest.contents) || rest.contents.length === 0) {
+    return errorResponse(400, 'contents is required', cors);
+  }
+  const result = await callGeminiGenerateContent(env, model, rest, cors);
+  if (result instanceof Response) return result;
+  const text = extractCandidateText(result);
+  const responseBody = { ...result, model };
+  if (text.trim()) responseBody.text = text;
+  return jsonResponse(200, responseBody, cors);
 }
 
 const SYNC_RPC_MISSING_CODES = new Set(['PGRST202', '42883']);
@@ -1067,6 +1109,9 @@ export default {
       return errorResponse(429, 'Too many requests', cors, { 'Retry-After': '60' });
     }
 
+    if (pathname === '/ai/generate') {
+      return handleAiGenerate(request, env, cors);
+    }
     if (pathname === '/v1beta/normalize-ingredients') {
       if (request.method !== 'POST') return errorResponse(405, 'Method not allowed', cors);
       return handleNormalizeIngredients(request, env, cors);

@@ -74,7 +74,7 @@ Worker вызывает RPC `POST /rest/v1/rpc/chef_sync_merge` с `{ p_user_id,
 | `SUPABASE_URL` | да | URL проекта Supabase, например `https://xxxx.supabase.co` |
 | `SUPABASE_ANON_KEY` | да | anon-ключ Supabase для `/auth/v1/user` и `/auth/*` (token grant) |
 | `SUPABASE_SERVICE_ROLE_KEY` | да (для `/v1/sync` и `/auth/*`) | service-role ключ Supabase для RPC `chef_sync_merge`, чтения `chef_sync_data` и таблицы `public.user_devices`; без него `/v1/sync` и `/auth/*` отвечают `502` |
-| `GEMINI_API_KEY` | да (только для нормализации) | ключ Gemini API для `/v1beta/normalize-ingredients`; для `/v1beta/models...` и `/v1/sync` не требуется (клиент может передать `x-goog-api-key`) |
+| `GEMINI_API_KEY` | да (для ИИ-маршрутов) | ключ Gemini API для `/v1beta/normalize-ingredients` и `/ai/generate`; для `/v1beta/models...` и `/v1/sync` не требуется (клиент может передать `x-goog-api-key`) |
 | `GEMINI_MODEL` | нет | модель нормализации (по умолчанию `gemini-2.5-flash`) |
 | `RATE_LIMIT_PER_MINUTE` | нет | лимит Gemini-маршрутов на пользователя в минуту (по умолчанию `30`) |
 | `SYNC_RATE_LIMIT_PER_MINUTE` | нет | отдельный лимит `/v1/sync` на пользователя в минуту (по умолчанию `60`), не зависит от `RATE_LIMIT_PER_MINUTE` |
@@ -105,6 +105,9 @@ wrangler deploy
 Для `/auth/*` в Supabase должна быть создана таблица `public.user_devices` (выполнить `docs/supabase_auth_devices.sql` в SQL Editor); иначе Worker вернёт `502` с `code: "DEVICE_STORE_MISSING"`.
 
 Клиентские запросы (`lib/services/gemini_service.dart`) должны передавать
-`Authorization: Bearer <accessToken>` для `/v1beta/models...` и
-`/v1beta/normalize-ingredients`. Для генерации клиент также передаёт
-`x-goog-api-key`; если он не передан, Worker использует `GEMINI_API_KEY`.
+`Authorization: Bearer <accessToken>` для `/v1beta/models...`,
+`/v1beta/normalize-ingredients` и `POST /ai/generate`.
+`POST /ai/generate` принимает `{ "model": "...", "contents": [...], "generationConfig": {...} }`
+и возвращает `{ "text": "...", "candidates": [...], "model": "..." }`; тело до 20 МБ
+(`AI_MAX_BODY_BYTES`) — для фото/PDF в base64. Для генерации через `/v1beta/models...`
+клиент также передаёт `x-goog-api-key`; если он не передан, Worker использует `GEMINI_API_KEY`.
