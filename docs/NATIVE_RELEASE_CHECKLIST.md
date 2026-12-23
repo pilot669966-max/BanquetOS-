@@ -8,10 +8,11 @@
 
 ## Исходные данные из репозитория
 
-- `pubspec.yaml`: имя пакета `chef_book`, описание содержит продукт **BanquetOS**, версия **`1.0.5+5`**.
-- `pubspec.yaml`: `flutter_launcher_icons` включает Android (`ic_launcher`), но **`ios: false`**; `min_sdk_android: 21` относится к генерации иконок, а не к фактическому `minSdk` проекта.
+- `pubspec.yaml`: имя пакета `chef_book`, описание содержит продукт **BanquetOS**, версия **`1.0.6+6`**.
+- `pubspec.yaml`: `flutter_launcher_icons` включает Android (`ic_launcher`) и **iOS** (`ios: true`, `remove_alpha_ios: true`); иконки перегенерированы 23.12.2026 (`dart run flutter_launcher_icons`). `min_sdk_android: 21` относится к генерации иконок, а не к фактическому `minSdk` проекта.
 - `pubspec.yaml`: в `assets` включён файл `.env`; фактически там только публичные значения (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL`).
 - `build_release.ps1`: проверяет окружение, `flutter analyze --no-pub`, тесты, `.env` и наличие signing config; собирает **AAB** (`flutter build appbundle --release`) и **split-per-abi APK** (`flutter build apk --release --split-per-abi`) с `--obfuscate --split-debug-info=build/app/outputs/symbols/`. Версия и build парсятся из `pubspec.yaml` и передаются как `--dart-define=APP_VERSION` и `--dart-define=APP_BUILD_NUMBER`.
+- `.github/workflows/release-apk.yml`: сборка по тегу `v*` (тег `v1.0.6` создан и запушен 23.12.2026) или вручную (`workflow_dispatch`); проверяет секреты, передаёт `--dart-define` версии/`SUPABASE_*`; `.github/workflows/ci.yml` — analyze + test. Результат запуска по тегу `v1.0.6` нужно подтвердить в GitHub Actions.
 - `.env.example`: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL`, `SYNC_WORKER_URL`; `GEMINI_API_KEY` в приложение не попадает.
 
 ## Как отмечать
@@ -39,13 +40,13 @@
 
 ## 2. Версия и build
 
-Целевые значения из `pubspec.yaml`: версия **`1.0.5`**, build **`5`** (`1.0.5+5`).
+Целевые значения из `pubspec.yaml`: версия **`1.0.6`**, build **`6`** (`1.0.6+6`).
 
-- [x] Android `versionName` = `1.0.5` — задаётся через `flutter.versionName` из `pubspec.yaml` (`android/app/build.gradle.kts:78`).
-- [x] Android `versionCode` = `5` — задаётся через `flutter.versionCode` (`android/app/build.gradle.kts:77`). Для split-per-abi APK Flutter добавляет ABI-смещение к `versionCode` (см. комментарий в `build.gradle.kts:73-76`); в AAB для Play должен быть `5`.
-- [x] iOS `CFBundleShortVersionString` = `1.0.5` — `$(FLUTTER_BUILD_NAME)` (`ios/Runner/Info.plist:21-22`).
-- [x] iOS `CFBundleVersion` = `5` — `$(FLUTTER_BUILD_NUMBER)` (`ios/Runner/Info.plist:25-26`).
-- [x] Учтено, что `build_release.ps1` парсит `version` из `pubspec.yaml` и передаёт `--dart-define=APP_VERSION=1.0.5` и `--dart-define=APP_BUILD_NUMBER=5`; нативные версии Android/iOS берутся из того же `pubspec.yaml`.
+- [x] Android `versionName` = `1.0.6` — задаётся через `flutter.versionName` из `pubspec.yaml` (`android/app/build.gradle.kts:78`).
+- [x] Android `versionCode` = `6` — задаётся через `flutter.versionCode` (`android/app/build.gradle.kts:77`). Для split-per-abi APK Flutter добавляет ABI-смещение к `versionCode` (см. комментарий в `build.gradle.kts:73-76`); в AAB для Play должен быть `6`.
+- [x] iOS `CFBundleShortVersionString` = `1.0.6` — `$(FLUTTER_BUILD_NAME)` (`ios/Runner/Info.plist:21-22`).
+- [x] iOS `CFBundleVersion` = `6` — `$(FLUTTER_BUILD_NUMBER)` (`ios/Runner/Info.plist:25-26`).
+- [x] Учтено, что `build_release.ps1` парсит `version` из `pubspec.yaml` и передаёт `--dart-define=APP_VERSION=1.0.6` и `--dart-define=APP_BUILD_NUMBER=6`; нативные версии Android/iOS берутся из того же `pubspec.yaml`.
 - [ ] Для каждого нового билда в магазине версия/build увеличиваются; повторно использованный build не загружается. — процессное требование, подтверждает пользователь.
 
 ## 3. Android: SDK и permissions
@@ -113,7 +114,7 @@
 
 ### 5.3. Иконки и ресурсы
 
-- [x] **Учесть:** в `pubspec.yaml` у `flutter_launcher_icons` было `ios: false`; исправлено 23.12.2026 на `ios: true` + `remove_alpha_ios: true`, иконки перегенерированы (`dart run flutter_launcher_icons`, 21 PNG в `AppIcon.appiconset`, включая `Icon-App-1024x1024@1x.png` без прозрачности), содержимое соответствует `assets/icon/app_icon.png` (белый фон + тёмная монограмма).
+- [x] **Учесть:** в `pubspec.yaml` у `flutter_launcher_icons` ранее было `ios: false`; исправлено 23.12.2026 на `ios: true` + `remove_alpha_ios: true`, иконки перегенерированы (`dart run flutter_launcher_icons`, 21 PNG в `AppIcon.appiconset`, включая `Icon-App-1024x1024@1x.png` без прозрачности), содержимое соответствует `assets/icon/app_icon.png` (белый фон + тёмная монограмма).
 - [x] Название, иконка и splash-экран на iOS соответствуют Android-версии и утверждённому бренду — название `BanquetOS`, иконка из того же исходника; splash — стандартный `LaunchScreen.storyboard` (визуально проверить на устройстве).
 - [x] Deployment target iOS совместим с используемыми плагинами и выбранной версией ОС — `IPHONEOS_DEPLOYMENT_TARGET = 15.0`; `image_picker_ios` требует iOS 15.0, `share_plus` — 13.0.
 

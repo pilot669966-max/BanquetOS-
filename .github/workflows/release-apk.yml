@@ -30,6 +30,9 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Create placeholder .env
+        run: '[ -f .env ] || touch .env'
+
       - name: Install dependencies
         run: flutter pub get
 

@@ -109,6 +109,10 @@ URL нормализуется: добавляется `https://`, убираю�
       `with check (auth.uid() = user_id)`, политик для `anon`/`public` нет,
       `grant select, insert, update, delete ... to authenticated` выполнен,
       уникальный индекс на `user_id` создан. — требуется проверка SQL в production.
+- [x] **Таблица устройств `public.user_devices` для Worker-auth**: применён
+      `docs/supabase_auth_devices.sql` (таблица, уникальные индексы, RLS,
+      доступ только для `service_role`). Используется Worker для лимита
+      устройств (`MAX_DEVICES_PER_USER`) и `replace-device`. — проверено 23.12.2026: таблица существует, `anon`/publishable получают `42501`, `sb_secret_`-ключ читает/пишет через REST.
 - [ ] **RPC `public.chef_sync_merge`**: применён `docs/supabase_sync_merge.sql`
       (функция `SECURITY DEFINER`), `execute` отозван у
       `public, anon, authenticated` и выдан только `service_role`. — требуется проверка SQL в production.
@@ -138,6 +142,8 @@ URL нормализуется: добавляется `https://`, убираю�
 | `ALLOWED_ORIGINS` | `https://pilot669966-max.github.io` | разрешённые Origin через запятую (CORS); при смене домена GitHub Pages/добавлении веб-клиента обновить |
 | `RATE_LIMIT_PER_MINUTE` | `30` | лимит Gemini-маршрутов (и `/health`) на `user.id` в минуту |
 | `SYNC_RATE_LIMIT_PER_MINUTE` | `60` | отдельный лимит `/v1/sync` на `user.id` в минуту |
+| `AUTH_RATE_LIMIT_PER_MINUTE` | `30` | лимит `/auth/*` на IP/маршрут в минуту |
+| `MAX_DEVICES_PER_USER` | `1` | максимум активных устройств на пользователя; `off`/`0` отключает проверку (временная механика до решения M0) |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | модель нормализации ингредиентов |
 | `MAX_BODY_BYTES` | `262144` (256 КБ) | лимит тела прочих запросов |
 | `SYNC_MAX_BODY_BYTES` | `2097152` (2 МБ) | лимит тела `POST /v1/sync` |
@@ -148,7 +154,8 @@ URL нормализуется: добавляется `https://`, убираю�
       обрабатываются; `OPTIONS` с чужим `Origin` получает `403`. — требуется проверка `wrangler.toml`/Dashboard.
 - [ ] Переменные заданы в production-окружении и не попадают в клиентскую
       сборку. — требуется проверка.
-- [ ] `wrangler deploy` выполнен после изменения секретов/переменных. — требуется проверка.
+- [x] `wrangler deploy` выполнен после изменения секретов/переменных. — 23.12.2026 задеплоена актуальная версия Worker; `SUPABASE_SERVICE_ROLE_KEY` переустановлен корректным `sb_secret_...` (передаётся только в `apikey`).
+- [x] Worker-auth (`POST /auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/replace-device`) проверен на production: логин/обновление токена/выход, лимит устройств `DEVICE_LIMIT_EXCEEDED` (403) при `MAX_DEVICES_PER_USER=1`, замена устройства через `replace-device`. — проверено 23.12.2026 на `https://banquetos.pilot669966.workers.dev`.
 - [ ] Rate limits проверены: превышение возвращает `429` с `Retry-After: 60`
       (лимиты хранятся в памяти изолята Worker — это приблизительный, а не
       глобальный счётчик). — требуется проверка с токеном.
@@ -168,15 +175,16 @@ curl.exe -sS -o NUL -w "%{http_code}`n" https://banquetos.pilot669966.workers.de
 curl.exe -sS -H "Authorization: Bearer <ACCESS_TOKEN>" https://banquetos.pilot669966.workers.dev/health
 ```
 
-- [ ] Health-check возвращает `401` без токена и `200` с токеном.
-  - **Фактически 23.12.2026:** `GET /health`, `/`, `/v1/sync` без токена возвращают `404 {"error":"Not Found"}` (с CORS-заголовками Cloudflare), а не `401` из кода `cloudflare-worker/src/index.js:561-595`. Задеплоенный Worker не соответствует текущему коду/маршрутам — требуется передеплой актуальной версии и повторная проверка.
-- [ ] Аутентифицированные запросы `/v1/sync` (GET/POST) и
+- [x] Health-check возвращает `401` без токена и `200` с токеном.
+  - **Фактически 23.12.2026:** после передеплоя `GET /health` без токена возвращает `401 {"error":"Missing authorization token"}`, с валидным Supabase access token — `200 {"ok":true,"user_id":"..."}`.
+- [x] Аутентифицированные запросы `/v1/sync` (GET/POST) и
       `/v1beta/normalize-ingredients` выполняются успешно (или возвращают
       ожидаемую ошибку конфигурации, если ключ Gemini не нужен на этом
-      окружении). — требуется проверка с JWT пользователя.
+      окружении). — `GET /v1/sync` → `200 {"payload":{},"cursor":null}`, `POST /v1/sync` с пустой дельтой → `200` (`applied: 0`); `/v1beta/normalize-ingredients` с реальным Gemini-ключом не проверялся.
 
 ## 4. Сборка и релиз
 
+- [x] Версия `1.0.6+6` зафиксирована в `pubspec.yaml`; изменения закоммичены (`c18a7d2`) и запушены в `origin/master`; тег `v1.0.6` создан и запушен 23.12.2026.
 - [x] Публичные значения переданы в сборку: `--dart-define=SUPABASE_URL=...`,
       `--dart-define=SUPABASE_ANON_KEY=...` (опционально
       `--dart-define=WORKER_URL=...`); в GitHub Actions это
@@ -196,5 +204,5 @@ curl.exe -sS -H "Authorization: Bearer <ACCESS_TOKEN>" https://banquetos.pilot66
   `.env` в CI либо исключить `.env` из assets при переходе на `--dart-define`).
 - Rate-limit Worker хранится в памяти изолята, поэтому лимит приблизительный
   и не гарантирует строгий глобальный порог.
-- **Проверка 23.12.2026:** задеплоенный Worker (`https://banquetos.pilot669966.workers.dev`) на `GET /health`, `/` и `/v1/sync` без токена возвращает `404 {"error":"Not Found"}`, а по коду `cloudflare-worker/src/index.js` должен возвращать `401`. Нужен передеплой актуальной версии и повторная проверка health-check.
+- **Проверка 23.12.2026 (до передеплоя):** задеплоенный Worker (`https://banquetos.pilot669966.workers.dev`) на `GET /health`, `/` и `/v1/sync` без токена возвращал `404 {"error":"Not Found"}`, а по коду `cloudflare-worker/src/index.js` должен возвращать `401`. После пуша Worker-auth (23.12.2026) требуется `wrangler deploy` актуальной версии и повторная проверка health-check/auth-маршрутов.
 - `docs/confirm.html` не содержит `SUPABASE_URL`/`SUPABASE_ANON_KEY`, в отличие от `docs/reset-password.html` — подтвердить, что это соответствует логике страницы подтверждения.
