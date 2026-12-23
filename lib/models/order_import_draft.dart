@@ -1,7 +1,7 @@
 import '../utils/formatters.dart';
 
 /// Источник, из которого получен черновик заказа.
-enum OrderImportSource { text, photo, excel }
+enum OrderImportSource { text, photo, excel, pdf }
 
 double? _parseNumber(Object? raw) {
   if (raw == null) return null;

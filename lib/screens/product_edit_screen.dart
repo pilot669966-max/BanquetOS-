@@ -7,6 +7,7 @@ import '../models/product.dart';
 import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/banquet_pattern_background.dart';
 import '../widgets/category_manager_sheet.dart';
 import '../widgets/product_save_bar.dart';
 import '../widgets/scan_items_preview.dart';
@@ -499,10 +500,12 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             ? 'Нетто не может быть больше брутто'
             : null);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isEditing ? 'Редактирование продукта' : 'Новый продукт'),
-      ),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Text(_isEditing ? 'Редактирование продукта' : 'Новый продукт'),
+        ),
       body: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -893,6 +896,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
       bottomNavigationBar: ProductSaveBar(
         saving: _saving,
         onPressed: _save,
+      ),
       ),
     );
   }

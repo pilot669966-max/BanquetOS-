@@ -8,6 +8,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/dish_recipe_matcher.dart';
 import '../../utils/formatters.dart';
 import '../../utils/order_import_converter.dart';
+import '../../widgets/banquet_pattern_background.dart';
 import '../order_form_sheet.dart';
 import 'order_import_dish_editor.dart';
 
@@ -215,7 +216,9 @@ class _OrderImportReviewScreenState extends State<OrderImportReviewScreen> {
     final theme = Theme.of(context);
     final unmatched = _dishes.where((dish) => !_isMatched(dish)).length;
     final warnings = widget.draft.warnings;
-    return Scaffold(
+    return BanquetPatternBackground(
+      child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('Проверка заказа')),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -297,6 +300,7 @@ class _OrderImportReviewScreenState extends State<OrderImportReviewScreen> {
             label: const Text('Оформить заказ'),
           ),
         ),
+      ),
       ),
     );
   }

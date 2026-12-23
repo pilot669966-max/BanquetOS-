@@ -8,6 +8,7 @@ import '../models/recipe.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
+import '../widgets/banquet_pattern_background.dart';
 import '../widgets/category_manager_sheet.dart';
 import '../widgets/recipe_ingredient_picker.dart';
 
@@ -566,10 +567,12 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
             ? 'Наценка категории «$activeCategory»'
             : 'Базовая наценка из настроек';
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isEditing ? 'Карточка блюда (ТТК)' : 'Новый рецепт'),
-      ),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Text(_isEditing ? 'Карточка блюда (ТТК)' : 'Новый рецепт'),
+        ),
       body: Form(
         key: _formKey,
         autovalidateMode: AutovalidateMode.onUserInteraction,
@@ -985,6 +988,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

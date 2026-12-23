@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/banquet_order.dart';
@@ -153,6 +154,7 @@ class AppTheme {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
+          fontFamily: 'GolosText',
           fontSize: 11.0,
           height: 1.2,
           fontWeight: FontWeight.w600,
@@ -174,6 +176,7 @@ class AppTheme {
       child: Text(
         label ?? status.label,
         style: TextStyle(
+          fontFamily: 'GolosText',
           color: text,
           fontSize: 12,
           height: 1.2,
@@ -251,6 +254,7 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
+      fontFamily: 'GolosText',
       scaffoldBackgroundColor: AppColors.background,
       colorScheme: const ColorScheme.light(
         primary: AppColors.accent,
@@ -280,6 +284,11 @@ class AppTheme {
         scrolledUnderElevation: 0,
         surfaceTintColor: const Color(0x00000000),
         centerTitle: false,
+        systemOverlayStyle: SystemUiOverlayStyle.dark.copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: AppColors.card,
+          systemNavigationBarIconBrightness: Brightness.dark,
+        ),
         titleTextStyle: const TextStyle(
           fontFamily: 'GolosText',
           fontSize: 22,
@@ -305,11 +314,13 @@ class AppTheme {
         surfaceTintColor: const Color(0x00000000),
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         titleTextStyle: const TextStyle(
+          fontFamily: 'GolosText',
           fontSize: 18,
           fontWeight: FontWeight.w700,
           color: AppColors.textPrimary,
         ),
         contentTextStyle: const TextStyle(
+          fontFamily: 'GolosText',
           fontSize: 14,
           height: 1.4,
           color: AppColors.textPrimary,
@@ -348,8 +359,12 @@ class AppTheme {
         style: ElevatedButton.styleFrom(
           backgroundColor: AppColors.accent,
           foregroundColor: AppColors.card,
-          minimumSize: const Size.fromHeight(kMinTouchTarget),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          minimumSize: const Size(0, kMinTouchTarget),
+          textStyle: const TextStyle(
+            fontFamily: 'GolosText',
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+          ),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(kRadiusButton),
           ),
@@ -361,9 +376,13 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.accent,
           backgroundColor: AppColors.card,
-          minimumSize: const Size.fromHeight(kMinTouchTarget),
+          minimumSize: const Size(0, kMinTouchTarget),
           side: kCardBorderSide,
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(
+            fontFamily: 'GolosText',
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(kRadiusButton),
           ),
@@ -372,8 +391,12 @@ class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: AppColors.accent,
-          minimumSize: const Size.fromHeight(kMinTouchTarget),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          minimumSize: const Size(0, kMinTouchTarget),
+          textStyle: const TextStyle(
+            fontFamily: 'GolosText',
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
@@ -413,8 +436,14 @@ class AppTheme {
           borderRadius: BorderRadius.circular(kRadiusButton),
           borderSide: const BorderSide(color: AppColors.danger, width: 1),
         ),
-        hintStyle: const TextStyle(color: AppColors.textSecondary),
-        labelStyle: const TextStyle(color: AppColors.textSecondary),
+        hintStyle: const TextStyle(
+          fontFamily: 'GolosText',
+          color: AppColors.textSecondary,
+        ),
+        labelStyle: const TextStyle(
+          fontFamily: 'GolosText',
+          color: AppColors.textSecondary,
+        ),
       ),
       // Компактные плотные строки списков, но не ниже 48px.
       listTileTheme: const ListTileThemeData(
@@ -429,8 +458,16 @@ class AppTheme {
         selectedItemColor: AppColors.accent,
         unselectedItemColor: AppColors.textSecondary,
         type: BottomNavigationBarType.fixed,
-        selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        unselectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+        selectedLabelStyle: TextStyle(
+          fontFamily: 'GolosText',
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+        unselectedLabelStyle: TextStyle(
+          fontFamily: 'GolosText',
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
         elevation: 0,
       ),
       chipTheme: ChipThemeData(
@@ -438,11 +475,13 @@ class AppTheme {
         selectedColor: AppColors.accent,
         side: kCardBorderSide,
         labelStyle: const TextStyle(
+          fontFamily: 'GolosText',
           color: AppColors.textPrimary,
           fontSize: 13,
           fontWeight: FontWeight.w600,
         ),
         secondaryLabelStyle: const TextStyle(
+          fontFamily: 'GolosText',
           color: AppColors.card,
           fontSize: 13,
           fontWeight: FontWeight.w600,
@@ -456,6 +495,7 @@ class AppTheme {
       snackBarTheme: const SnackBarThemeData(
         backgroundColor: AppColors.textPrimary,
         contentTextStyle: TextStyle(
+          fontFamily: 'GolosText',
           color: AppColors.card,
           fontSize: 14,
           height: 1.3,

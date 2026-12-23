@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/banquet_pattern_background.dart';
+
 /// Экран-заглушка раздела до его реализации на следующих этапах.
 class PlaceholderScreen extends StatelessWidget {
   const PlaceholderScreen({
@@ -16,9 +18,11 @@ class PlaceholderScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: Text(title)),
+        body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -35,6 +39,7 @@ class PlaceholderScreen extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

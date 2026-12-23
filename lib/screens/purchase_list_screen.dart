@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../utils/purchase_list.dart';
 import '../utils/purchase_pdf.dart';
+import '../widgets/banquet_pattern_background.dart';
 
 /// Сводный экран «Список закупки продуктов» по смете банкета:
 /// продукт — вес брутто — стоимость, итог и экспорт (текст / PDF).
@@ -108,8 +109,10 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
     final order = widget.order;
     final list = buildPurchaseList(order);
     final isEmpty = list.items.isEmpty && list.excludedItems.isEmpty;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Список закупки')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Список закупки')),
       body: Column(
         children: [
           Padding(
@@ -288,6 +291,7 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

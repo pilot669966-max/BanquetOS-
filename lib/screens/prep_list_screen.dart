@@ -12,6 +12,7 @@ import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../utils/prep_list.dart';
 import '../utils/prep_list_export.dart';
+import '../widgets/banquet_pattern_background.dart';
 
 /// Экран «Чек-лист заготовок»: П/Ф (за 24 ч) и блюда по цехам
 /// с интерактивными чекбоксами, сохраняемыми в заказе. Без цен.
@@ -150,8 +151,10 @@ class _PrepListScreenState extends State<PrepListScreen> {
     final done = items.where((item) => _completed.contains(item.id)).length;
     final progress = total == 0 ? 0.0 : done / total;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Чек-лист заготовок')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Чек-лист заготовок')),
       body: order == null || summary == null
           ? Center(
               child: Text(
@@ -256,6 +259,7 @@ class _PrepListScreenState extends State<PrepListScreen> {
                 ),
               ),
             ),
+      ),
     );
   }
 }

@@ -8,6 +8,7 @@ import '../../models/scan_results.dart';
 import '../../services/gemini_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/image_pick.dart';
+import '../../widgets/banquet_pattern_background.dart';
 import '../../widgets/scan_items_preview.dart';
 import '../../widgets/scan_loading.dart';
 
@@ -82,13 +83,16 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Сканер чеков')),
-      body: _loading
-          ? const ScanLoading(text: 'Распознавание чека…')
-          : _items != null
-              ? ScanItemsPreview(items: _items!, saving: _saving, onSave: _save)
-              : _buildSourcePicker(theme),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Сканер чеков')),
+        body: _loading
+            ? const ScanLoading(text: 'Распознавание чека…')
+            : _items != null
+                ? ScanItemsPreview(items: _items!, saving: _saving, onSave: _save)
+                : _buildSourcePicker(theme),
+      ),
     );
   }
 

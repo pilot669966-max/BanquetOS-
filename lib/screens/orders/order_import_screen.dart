@@ -10,10 +10,11 @@ import '../../services/gemini_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/image_pick.dart';
 import '../../utils/order_table_reader.dart';
+import '../../widgets/banquet_pattern_background.dart';
 import '../../widgets/scan_loading.dart';
 import 'order_import_review_screen.dart';
 
-/// Импорт заказа из текста, фото или таблицы Excel/CSV.
+/// Импорт заказа из текста, фото, PDF или таблицы Excel/CSV.
 /// При успехе открывает проверку черновика и возвращает id заказа.
 class OrderImportScreen extends StatefulWidget {
   const OrderImportScreen({super.key});
@@ -116,7 +117,7 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
     try {
       picked = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['xlsx', 'xls', 'csv'],
+        allowedExtensions: ['xlsx', 'xls', 'csv', 'pdf'],
       );
     } catch (_) {
       if (mounted) _showError('Не удалось открыть файл');
@@ -138,7 +139,18 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
     }
     final dot = name.lastIndexOf('.');
     final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
-    if (ext == 'xls') {
+    final isPdf = ext == 'pdf' ||
+        (bytes.length >= 4 &&
+            bytes[0] == 0x25 &&
+            bytes[1] == 0x50 &&
+            bytes[2] == 0x44 &&
+            bytes[3] == 0x46); // сигнатура %PDF
+    if (isPdf) {
+      await _run(
+        'Распознаём PDF…',
+        () => GeminiService.instance.parseOrderPdf(bytes),
+      );
+    } else if (ext == 'xls') {
       await _run(
         'Распознаём таблицу .xls…',
         () => GeminiService.instance.parseOrderXls(bytes),
@@ -149,7 +161,7 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
         return GeminiService.instance.parseOrderText(table.text);
       });
     } else {
-      _showError('Поддерживаются файлы .xlsx, .xls и .csv');
+      _showError('Поддерживаются файлы .xlsx, .xls, .csv и .pdf');
     }
   }
 
@@ -175,15 +187,17 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Импорт заказа')),
-      body: _busy
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Импорт заказа')),
+        body: _busy
           ? ScanLoading(text: _busyText)
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 Text(
-                  'Пришлите заказ текстом, фото или таблицей — ИИ разберёт блюда '
+                  'Пришлите заказ текстом, фото или файлом — ИИ разберёт блюда '
                   'и параметры, а вы проверите результат перед сохранением.',
                   style: theme.textTheme.bodyMedium,
                 ),
@@ -209,17 +223,34 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: _busy ? null : _pasteFromClipboard,
-                              icon: const Icon(LucideIcons.clipboardList, size: 18),
-                              label: const Text('Вставить'),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, kMinTouchTarget),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              icon: const Icon(LucideIcons.clipboardList, size: 16),
+                              label: const Text(
+                                'Вставить',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            flex: 2,
                             child: ElevatedButton.icon(
                               onPressed: _busy ? null : _recognizeText,
-                              icon: const Icon(LucideIcons.fileText, size: 18),
-                              label: const Text('Распознать'),
+                              style: ElevatedButton.styleFrom(
+                                minimumSize: const Size(0, kMinTouchTarget),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              icon: const Icon(LucideIcons.fileText, size: 16),
+                              label: const Text(
+                                'Распознать',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ],
@@ -237,8 +268,9 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
                   ),
                 ),
                 _card(
-                  title: 'Excel / CSV',
-                  description: 'Таблица (.xlsx, .xls или .csv) со списком блюд и количеством.',
+                  title: 'Excel / CSV / PDF',
+                  description: 'Таблица (.xlsx, .xls, .csv) или PDF-документ '
+                      'со списком блюд и количеством.',
                   child: ElevatedButton.icon(
                     onPressed: _busy ? null : _pickExcel,
                     icon: const Icon(LucideIcons.fileSpreadsheet, size: 18),
@@ -247,6 +279,7 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
                 ),
               ],
             ),
+      ),
     );
   }
 }

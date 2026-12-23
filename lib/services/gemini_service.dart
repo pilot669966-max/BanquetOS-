@@ -370,6 +370,35 @@ class GeminiService {
     return _parseOrderDraft(response, OrderImportSource.excel);
   }
 
+  /// Заказ из PDF-документа -> черновик импорта.
+  /// Байты отправляются в Gemini как есть (inline_data application/pdf).
+  Future<OrderImportDraft> parseOrderPdf(Uint8List bytes) async {
+    if (bytes.isEmpty) {
+      throw GeminiException('Файл PDF пустой.');
+    }
+    if (bytes.length > _maxInlineBytes) {
+      throw GeminiException('Файл PDF слишком большой (более 15 МБ). Уменьшите файл.');
+    }
+    final response = await _ask(
+      parts: [
+        {
+          'inline_data': {
+            'mime_type': 'application/pdf',
+            'data': base64Encode(bytes),
+          },
+        },
+        _textPart(_orderPrompt(
+          'Извлеки заказ из PDF-документа (заказ, спецификация, накладная или скан): '
+          'заказчик, количество гостей, дата, комментарий и список блюд с порциями, '
+          'ценами и выходом, если указаны.',
+        )),
+      ],
+      label: 'Заказ из PDF',
+      timeout: _documentTimeout,
+    );
+    return _parseOrderDraft(response, OrderImportSource.pdf);
+  }
+
   /// Массовая рассортировка продуктов: [namesById] — id продукта -> название.
   /// Возвращает id -> категория из актуального списка [categories]
   /// (по умолчанию — AppSettings.productCategories из локальной базы).

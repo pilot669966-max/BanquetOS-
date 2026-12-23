@@ -12,6 +12,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
 import '../../utils/image_pick.dart';
 import '../../utils/product_purchase_flags.dart';
+import '../../widgets/banquet_pattern_background.dart';
 import '../../widgets/product_picker.dart';
 import '../../widgets/scan_loading.dart';
 
@@ -325,13 +326,16 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scanned = _nameCtrl.text.isNotEmpty || _ingredients.isNotEmpty;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Сканер рецепта')),
-      body: _loading
-          ? const ScanLoading(text: 'Распознавание рецепта…')
-          : scanned
-              ? _buildPreview(theme)
-              : _buildSourcePicker(theme),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Сканер рецепта')),
+        body: _loading
+            ? const ScanLoading(text: 'Распознавание рецепта…')
+            : scanned
+                ? _buildPreview(theme)
+                : _buildSourcePicker(theme),
+      ),
     );
   }
 

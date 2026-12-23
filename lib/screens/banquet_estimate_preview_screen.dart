@@ -12,6 +12,7 @@ import '../theme/app_theme.dart';
 import '../utils/banquet_estimate.dart';
 import '../utils/banquet_estimate_pdf.dart';
 import '../utils/formatters.dart';
+import '../widgets/banquet_pattern_background.dart';
 
 /// Предпросмотр сметы банкета для заказчика: правка цены за порцию,
 /// пересчёт итогов и отправка документа текстом или PDF.
@@ -172,8 +173,10 @@ class _BanquetEstimatePreviewScreenState
     final theme = Theme.of(context);
     final order = _order;
     final hasDishes = order != null && order.dishes.isNotEmpty;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Смета для заказчика')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Смета для заказчика')),
       body: order == null
           ? Center(
               child: Text(
@@ -348,6 +351,7 @@ class _BanquetEstimatePreviewScreenState
             ],
           ),
         ),
+      ),
       ),
     );
   }

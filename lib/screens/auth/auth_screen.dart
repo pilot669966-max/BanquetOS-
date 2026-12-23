@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/app_links.dart';
+import '../../widgets/app_logo.dart';
 import 'replace_device_dialog.dart';
 import 'reset_sent_card.dart';
 
@@ -467,30 +468,7 @@ class _AuthHeader extends StatelessWidget {
     final theme = Theme.of(context);
     return Column(
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(kRadiusCard),
-          child: Image.asset(
-            'assets/icon/app_icon.png',
-            width: 64,
-            height: 64,
-            fit: BoxFit.contain,
-            errorBuilder: (context, error, stackTrace) => Container(
-              width: 64,
-              height: 64,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AppColors.background,
-                borderRadius: BorderRadius.circular(kRadiusCard),
-                border: Border.all(color: AppColors.cardBorder),
-              ),
-              child: const Icon(
-                LucideIcons.lock,
-                size: 28,
-                color: AppColors.accent,
-              ),
-            ),
-          ),
-        ),
+        const AppLogo(size: 64),
         const SizedBox(height: 12),
         Text('BanquetOS', style: theme.textTheme.headlineSmall),
         const SizedBox(height: 4),

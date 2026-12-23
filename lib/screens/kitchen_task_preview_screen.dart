@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../utils/kitchen_task.dart';
 import '../utils/kitchen_task_pdf.dart';
+import '../widgets/banquet_pattern_background.dart';
 
 /// Предпросмотр задания для кухни: состав блюд и сводная раскладка
 /// ингредиентов без цен и контактов заказчика.
@@ -90,8 +91,10 @@ class _KitchenTaskPreviewScreenState extends State<KitchenTaskPreviewScreen> {
     final order = _order;
     final summary = _summary;
     final hasContent = order != null && order.dishes.isNotEmpty;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Задание для кухни')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Задание для кухни')),
       body: order == null
           ? Center(
               child: Text('Заказ не найден', style: theme.textTheme.bodySmall),
@@ -206,6 +209,7 @@ class _KitchenTaskPreviewScreenState extends State<KitchenTaskPreviewScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

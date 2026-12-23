@@ -12,6 +12,7 @@ import '../../models/scan_results.dart';
 import '../../services/gemini_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/table_markup.dart';
+import '../../widgets/banquet_pattern_background.dart';
 import '../../utils/text_encoding.dart';
 import '../../utils/xls_reader.dart';
 import '../../widgets/scan_items_preview.dart';
@@ -463,8 +464,10 @@ class _FileImportScreenState extends State<FileImportScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Импорт из файла')),
+    return BanquetPatternBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('Импорт из файла')),
       body: _loading
           ? ScanLoading(text: _loadingText)
           : _items != null
@@ -493,6 +496,7 @@ class _FileImportScreenState extends State<FileImportScreen> {
                   ],
                 )
               : _buildPicker(theme),
+      ),
     );
   }
 

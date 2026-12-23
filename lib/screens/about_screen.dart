@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../theme/app_theme.dart';
 import '../utils/app_links.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/banquet_pattern_background.dart';
 
 /// Версия приложения из --dart-define APP_VERSION (fallback для dev-сборок).
@@ -68,19 +69,7 @@ class AboutScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: AppColors.accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Icon(
-                        LucideIcons.info,
-                        size: 28,
-                        color: AppColors.accent,
-                      ),
-                    ),
+                    const AppLogo(size: 56),
                     const SizedBox(height: 16),
                     Text(
                       AppLinks.appName,
