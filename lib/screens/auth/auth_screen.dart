@@ -1,8 +1,10 @@
+import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/app_links.dart';
 import 'replace_device_dialog.dart';
 import 'reset_sent_card.dart';
 
@@ -92,6 +94,11 @@ class _AuthScreenState extends State<AuthScreen> {
   void _snack(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _copyLink(String value, String message) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    _snack(message);
   }
 
   Future<void> _submit() async {
@@ -326,6 +333,37 @@ class _AuthScreenState extends State<AuthScreen> {
                 'После регистрации на указанный email придёт письмо '
                 'для подтверждения.',
                 style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    key: const ValueKey('authPrivacyButton'),
+                    onPressed: _busy || _resetting
+                        ? null
+                        : () => _copyLink(
+                              AppLinks.privacyPolicyUrl,
+                              'Ссылка на политику скопирована',
+                            ),
+                    child: const Text(AppLinks.privacyPolicyLabel),
+                  ),
+                  TextButton(
+                    key: const ValueKey('authTermsButton'),
+                    onPressed: _busy || _resetting
+                        ? null
+                        : () => _copyLink(
+                              AppLinks.termsOfUseUrl,
+                              'Ссылка на условия скопирована',
+                            ),
+                    child: const Text(AppLinks.termsOfUseLabel),
+                  ),
+                ],
+              ),
+              Text(
+                'Кнопки копируют ссылку для открытия в браузере.',
+                style: theme.textTheme.bodySmall!.copyWith(fontSize: 12),
               ),
             ],
           ],

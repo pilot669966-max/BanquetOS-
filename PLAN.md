@@ -89,7 +89,7 @@ STATUS: ACTIVE
     нельзя подделать с клиента; service role и платёжные секреты отсутствуют в клиенте;
     `cloudflare-worker/README.md` и инструкция по Supabase актуальны.
 
-- [ ] **M2 — Клиентский сервис права доступа.**
+- [x] **M2 — Клиентский сервис права доступа.**
   - Файлы: `lib/models/entitlement.dart`, `lib/services/entitlement_service.dart`,
     `lib/services/auth_service.dart`, `test/entitlement_service_test.dart`.
   - Что сделать: добавить модель статуса права (active/expired/none, план, срок, источник) и
@@ -100,7 +100,7 @@ STATUS: ACTIVE
   - Критерий готовности: unit-тесты на успех, 401/403/429, сетевой сбой, просрочку, офлайн-кеш
     и выход; `flutter analyze --no-pub` по изменённым файлам без ошибок; новых зависимостей нет.
 
-- [ ] **M3 — Экран оплаты/активации и интеграция с гейтом доступа.**
+- [x] **M3 — Экран оплаты/активации и интеграция с гейтом доступа.**
   - Файлы: `lib/screens/paywall_screen.dart`, `lib/screens/auth_gate.dart`,
     `lib/screens/auth/auth_screen.dart`,
     `test/paywall_screen_test.dart`, `test/auth_gate_entitlement_test.dart`.
@@ -164,7 +164,7 @@ STATUS: ACTIVE
     секретов; контакты и реквизиты заполнены; файл Data Safety содержит готовые формулировки для
     Google Play.
 
-- [ ] **L2 — Раздел «О приложении» и ссылки в настройках.**
+- [x] **L2 — Раздел «О приложении» и ссылки в настройках.**
   - Файлы: `lib/utils/app_links.dart`, `lib/screens/about_screen.dart`,
     `lib/screens/settings_screen.dart`, `test/about_screen_test.dart`.
   - Что сделать: вынести в `app_links.dart` публичные URL политики/условий и email поддержки.
