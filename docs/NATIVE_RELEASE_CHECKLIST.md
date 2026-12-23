@@ -12,7 +12,7 @@
 - `pubspec.yaml`: `flutter_launcher_icons` включает Android (`ic_launcher`) и **iOS** (`ios: true`, `remove_alpha_ios: true`); иконки перегенерированы 23.12.2026 (`dart run flutter_launcher_icons`). `min_sdk_android: 21` относится к генерации иконок, а не к фактическому `minSdk` проекта.
 - `pubspec.yaml`: в `assets` включён файл `.env`; фактически там только публичные значения (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL`).
 - `build_release.ps1`: проверяет окружение, `flutter analyze --no-pub`, тесты, `.env` и наличие signing config; собирает **AAB** (`flutter build appbundle --release`) и **split-per-abi APK** (`flutter build apk --release --split-per-abi`) с `--obfuscate --split-debug-info=build/app/outputs/symbols/`. Версия и build парсятся из `pubspec.yaml` и передаются как `--dart-define=APP_VERSION` и `--dart-define=APP_BUILD_NUMBER`.
-- `.github/workflows/release-apk.yml`: сборка по тегу `v*` (тег `v1.0.6` создан и запушен 23.12.2026) или вручную (`workflow_dispatch`); проверяет секреты, передаёт `--dart-define` версии/`SUPABASE_*`; `.github/workflows/ci.yml` — analyze + test. Результат запуска по тегу `v1.0.6` нужно подтвердить в GitHub Actions.
+- `.github/workflows/release-apk.yml`: сборка по тегу `v*` (тег `v1.0.6` перенесён на `c46e0d6` и запушен 23.12.2026) или вручную (`workflow_dispatch`); проверяет секреты, передаёт `--dart-define` версии/`SUPABASE_*`; `.github/workflows/ci.yml` — analyze + test. Оба workflow создают placeholder `.env` (файл в `.gitignore`, но объявлен в `flutter.assets`). Результат 23.12.2026: `CI` — `success`; `Build and Release APK` по `v1.0.6` — `success`, релиз опубликован с 3 split-APK.
 - `.env.example`: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL`, `SYNC_WORKER_URL`; `GEMINI_API_KEY` в приложение не попадает.
 
 ## Как отмечать
@@ -130,7 +130,7 @@
 
 ## 7. Проверка release-сборки на устройстве
 
-- [ ] Собрана Release-сборка (APK/AAB; для iOS — Archive/TestFlight) с release-подписью. — не выполнялась (нет keystore/env-переменных подписи).
+- [x] Собрана Release-сборка (APK/AAB; для iOS — Archive/TestFlight) с release-подписью. — Android split-APK собраны и опубликованы GitHub Actions (`v1.0.6`, run `51304857911`, release-keystore из GitHub Secrets). Локальные AAB/APK через `build_release.ps1` и iOS Archive не выполнялись.
 - [ ] Установлена именно release-версия (не debug); в интерфейсе нет debug-баннера и отладочных данных.
 - [ ] На Android проверены минимум одно реальное устройство/эмулятор с поддерживаемой архитектурой; split-per-abi APK устанавливаются и запускаются.
 - [ ] Вход/регистрация и синхронизация с Supabase/Worker работают на release-сборке.

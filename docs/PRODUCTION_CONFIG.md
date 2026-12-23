@@ -184,25 +184,22 @@ curl.exe -sS -H "Authorization: Bearer <ACCESS_TOKEN>" https://banquetos.pilot66
 
 ## 4. Сборка и релиз
 
-- [x] Версия `1.0.6+6` зафиксирована в `pubspec.yaml`; изменения закоммичены (`c18a7d2`) и запушены в `origin/master`; тег `v1.0.6` создан и запушен 23.12.2026.
+- [x] Версия `1.0.6+6` зафиксирована в `pubspec.yaml`; изменения закоммичены (`c18a7d2`, затем `c46e0d6`) и запушены в `origin/master`; тег `v1.0.6` перенесён на `c46e0d6` и запушен 23.12.2026.
+- [x] GitHub Actions для `c46e0d6`: `CI` (analyze + test на Linux) — `success`; `Build and Release APK` по тегу `v1.0.6` — `success`, релиз `v1.0.6` опубликован с 3 split-APK (`arm64-v8a`, `armeabi-v7a`, `x86_64`). Причина прошлых падений — отсутствие `.env` в checkout (он в `.gitignore`, но объявлен в `flutter.assets`); в оба workflow добавлен шаг создания placeholder `.env`.
 - [x] Публичные значения переданы в сборку: `--dart-define=SUPABASE_URL=...`,
       `--dart-define=SUPABASE_ANON_KEY=...` (опционально
       `--dart-define=WORKER_URL=...`); в GitHub Actions это
       `.github/workflows/release-apk.yml`.
 - [x] `.env` не коммитится (`.gitignore:2`, `git ls-files -- .env` пуст); в репозитории только `.env.example` с публичными плейсхолдерами.
 - [x] В собранном APK нет `GEMINI_API_KEY` и `SUPABASE_SERVICE_ROLE_KEY`
-      (в локальном `.env` только `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL`; секретов в tracked-файлах не найдено). — подтвердить также для артефакта CI-сборки после релиза.
+      (в локальном `.env` только `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `WORKER_URL`; секретов в tracked-файлах не найдено). — проверено 23.12.2026 на `app-arm64-v8a-release.apk` из релиза `v1.0.6`: `.env`-asset пустой, в `libapp.so` есть publishable-ключ `sb_publishable_...` и `WORKER_URL`, нет `sb_secret_*`, legacy JWT anon/service_role и Gemini-ключей.
 
 ## 5. Известные замечания (передать при релизе)
 
 - `lib/main.dart` содержит устаревший комментарий «.env ... в APK не входит»,
   тогда как `pubspec.yaml` включает `.env` в `assets`; фактическое поведение —
   `.env` попадает в APK, поэтому в нём допустимы только публичные значения.
-- `.github/workflows/release-apk.yml` передаёт конфигурацию через
-  `--dart-define`, но не создаёт `.env`; при наличии `.env` в `flutter.assets`
-  сборка без файла `.env` требует отдельной проверки (создать пустой/публичный
-  `.env` в CI либо исключить `.env` из assets при переходе на `--dart-define`).
+- `.github/workflows/ci.yml` и `release-apk.yml` создают пустой placeholder `.env` перед `flutter pub get`, т.к. `.env` объявлен в `flutter.assets`; в release-сборку попадает пустой `.env`, а параметры передаются через `--dart-define`. В релизе `v1.0.6` подтверждён publishable-ключ `sb_publishable_...`.
 - Rate-limit Worker хранится в памяти изолята, поэтому лимит приблизительный
   и не гарантирует строгий глобальный порог.
-- **Проверка 23.12.2026 (до передеплоя):** задеплоенный Worker (`https://banquetos.pilot669966.workers.dev`) на `GET /health`, `/` и `/v1/sync` без токена возвращал `404 {"error":"Not Found"}`, а по коду `cloudflare-worker/src/index.js` должен возвращать `401`. После пуша Worker-auth (23.12.2026) требуется `wrangler deploy` актуальной версии и повторная проверка health-check/auth-маршрутов.
 - `docs/confirm.html` не содержит `SUPABASE_URL`/`SUPABASE_ANON_KEY`, в отличие от `docs/reset-password.html` — подтвердить, что это соответствует логике страницы подтверждения.
