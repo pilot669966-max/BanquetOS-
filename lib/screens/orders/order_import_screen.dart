@@ -206,13 +206,16 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          OutlinedButton.icon(
-                            onPressed: _busy ? null : _pasteFromClipboard,
-                            icon: const Icon(LucideIcons.clipboardList, size: 18),
-                            label: const Text('Вставить'),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _busy ? null : _pasteFromClipboard,
+                              icon: const Icon(LucideIcons.clipboardList, size: 18),
+                              label: const Text('Вставить'),
+                            ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
+                            flex: 2,
                             child: ElevatedButton.icon(
                               onPressed: _busy ? null : _recognizeText,
                               icon: const Icon(LucideIcons.fileText, size: 18),
