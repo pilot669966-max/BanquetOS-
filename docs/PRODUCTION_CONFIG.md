@@ -150,7 +150,7 @@ URL нормализуется: добавляется `https://`, убираю�
 | `SYNC_RATE_LIMIT_PER_MINUTE` | `60` | отдельный лимит `/v1/sync` на `user.id` в минуту |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `30` | лимит `/auth/*` на IP/маршрут в минуту |
 | `MAX_DEVICES_PER_USER` | `1` | максимум активных устройств на пользователя; `off`/`0` отключает проверку (временная механика до решения M0) |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | модель нормализации ингредиентов |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | модель нормализации ингредиентов |
 | `MAX_BODY_BYTES` | `262144` (256 КБ) | лимит тела прочих запросов |
 | `SYNC_MAX_BODY_BYTES` | `2097152` (2 МБ) | лимит тела `POST /v1/sync` |
 | `UPSTREAM_TIMEOUT_MS` | `25000` | таймаут запросов к upstream, мс |

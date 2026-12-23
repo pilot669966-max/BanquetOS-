@@ -9,24 +9,50 @@
   - Токен не прошёл `GET ${SUPABASE_URL}/auth/v1/user` → `401 {"error":"Invalid or expired token"}`.
 - Rate-limit по `user.id`: по умолчанию 30 запросов/минуту (`RATE_LIMIT_PER_MINUTE`) для Gemini-маршрутов и отдельный bucket для `/v1/sync` — по умолчанию 60 запросов/минуту (`SYNC_RATE_LIMIT_PER_MINUTE`). При превышении → `429 {"error":"Too many requests"}` с `Retry-After: 60`.
 - Для `/auth/*` — отдельный rate-limit по IP (`CF-Connecting-IP`), по умолчанию 30 запросов/минуту (`AUTH_RATE_LIMIT_PER_MINUTE`).
+- При привязанном KV `LICENSES_KV` AI-маршруты (`/ai/generate`, `/v1beta/normalize-ingredients`) проверяют активный entitlement, списывают месячную/суммарную квоту и кешируются в KV (см. раздел «Права доступа и AI-квоты»). Без `LICENSES_KV` они работают в режиме обратной совместимости — без проверки права и квоты.
 
 ## Worker-auth: `/auth/*`
 
-Маршруты входа/обновления сессии для клиента (`lib/services/auth_service.dart`). Не требуют JWT (кроме `/auth/logout`), принимают только `POST` с JSON-телом.
+Маршруты регистрации/входа/обновления сессии для клиента (`lib/services/auth_service.dart`). Не требуют JWT (кроме `/auth/logout`), принимают только `POST` с JSON-телом.
 
 | Маршрут | Тело | Ответ |
 | --- | --- | --- |
+| `POST /auth/register` | `{email, password, device_id, device_name?}` (также `deviceId`/`deviceName`), `password` от 6 символов | `200 {session, requires_email_confirmation, entitlement}`; при включённом Confirm email `session: null`, `requires_email_confirmation: true`. Создаёт trial: 14 дней, 1 устройство, 30 AI-запросов всего, и помечает устройство в KV `trial_used:<deviceId>` |
 | `POST /auth/login` | `{email, password, deviceId, deviceName?}` | `{access_token, refresh_token, expires_in, expires_at, token_type, device_id, user:{id,email}}` |
 | `POST /auth/refresh` | `{refresh_token, deviceId}` | то же, что `login` |
-| `POST /auth/replace-device` | `{email, password, deviceId, deviceName?}` | то же, что `login`; заменяет все прежние устройства пользователя на новое |
+| `POST /auth/replace-device` | `{email, password, deviceId, deviceName?}` | то же, что `login`; заменяет все прежние устройства пользователя на новое. Не чаще 2 раз за 30 дней на пользователя (KV `replace_device:<userId>`), иначе `429 REPLACE_DEVICE_LIMIT` с `Retry-After` |
 | `POST /auth/logout` | пустое тело, `Authorization: Bearer <access_token>` | `200 {"ok":true}` (best-effort отзыв в Supabase) |
 
-- Учётные данные проверяются через Supabase Auth (`/auth/v1/token`).
+- Учётные данные проверяются через Supabase Auth (`/auth/v1/token`, `/auth/v1/signup`).
 - Привязки устройств хранятся в `public.user_devices` (SQL: `docs/supabase_auth_devices.sql`), доступ только через `SUPABASE_SERVICE_ROLE_KEY`.
-- Лимит устройств на пользователя: `MAX_DEVICES_PER_USER` (по умолчанию `1`; `off` или `0` отключает проверку). Превышение → `403 {"error":"Device limit exceeded","code":"DEVICE_LIMIT_EXCEEDED"}`; выданная Supabase-сессия при этом отзывается (best-effort).
+- Лимит устройств на пользователя: `MAX_DEVICES_PER_USER` (по умолчанию `1`; `off` или `0` отключает проверку). Если у пользователя есть активный entitlement и `LICENSES_KV` привязан, берётся `max_devices` из тарифа (`unlimited` — без лимита). Превышение → `403 {"error":"Device limit exceeded","code":"DEVICE_LIMIT_EXCEEDED"}`; выданная Supabase-сессия при этом отзывается (best-effort).
 - `refresh` для устройства, которого нет в `public.user_devices` (заменено/удалено), → `403 DEVICE_LIMIT_EXCEEDED`.
 - Если таблица `public.user_devices` не создана → `502 {"error":"...","code":"DEVICE_STORE_MISSING"}`.
-- Ошибки: `400` — невалидный JSON/нет обязательных полей; `401 INVALID_CREDENTIALS` / `INVALID_REFRESH_TOKEN`; `429` — rate-limit; `502 WORKER_MISCONFIGURED` — не заданы ключи Supabase или service role отклонён; `504` — таймаут Supabase.
+- Ошибки `/auth/*`: `400 INVALID_REQUEST` — невалидный JSON/нет обязательных полей/короткий пароль; `401 INVALID_CREDENTIALS` / `INVALID_REFRESH_TOKEN`; `409 TRIAL_ALREADY_USED` — trial на этом устройстве уже использован (`/auth/register`); `429` — rate-limit или `REPLACE_DEVICE_LIMIT`; `502 WORKER_MISCONFIGURED` — не заданы ключи Supabase/`LICENSES_KV` или service role отклонён (для `/auth/register` без `LICENSES_KV` — `{"error":"LICENSES_KV is not configured","code":"WORKER_MISCONFIGURED"}`); `502 KV_WRITE_FAILED` / `SIGNUP_FAILED`; `504` — таймаут Supabase. Формат ошибок: `{"error":"<КОД>","message":"..."}`.
+
+## Права доступа и AI-квоты (монетизация)
+
+Контракт и тарифы: `docs/MONETIZATION.md`. Настройка Supabase/KV/деплоя: `docs/SUPABASE_ENTITLEMENT_SETUP.md`.
+
+Хранение:
+- `public.user_entitlements` — текущее право (`plan`, `expires_at`, `max_devices`, `ai_limit`, `ai_used`, `ai_period_start`, `revoked_at`), одна строка на пользователя; RLS + доступ только `service_role`.
+- `public.license_keys` — SHA-256 хеш ключа активации, тариф, срок, привязка `bound_user_id`/`bound_device_id`, `revoked_at`.
+- KV `LICENSES_KV`: `trial_used:<deviceId>` (постоянно), `aicache:<sha256>` (TTL 30 дней), `replace_device:<userId>` (JSON-массив меток времени замен).
+
+| Маршрут | Тело | Ответ |
+| --- | --- | --- |
+| `GET /v1/entitlement` | — (нужен JWT) | `200 {"entitlement":{active, plan, expires_at, source, max_devices, ai_limit, ai_used, ai_period_start, checked_at}}` |
+| `POST /v1/entitlement/activate` | `{license_key, device_id}` (нужен JWT) | `200 {"entitlement":{...}}`; привязывает ключ к пользователю/устройству и создаёт/обновляет право. Смена тарифа сбрасывает `ai_used` в 0 |
+
+- Активные тарифы: `trial` (1 устройство, 30 AI всего), `start` (1, 300/мес), `chef` (3, 1000/мес), `catering` (10, 3000/мес), `unlimited` (без лимитов, `-1`). Просроченный или отозванный (`revoked_at`) entitlement → `active: false, plan: null`.
+- Месячный счётчик AI для платных тарифов сбрасывается в начале календарного месяца UTC; у `trial` — суммарный за 14 дней. Повторная идемпотентная активация тем же пользователем/устройством возвращает текущее право без перезаписи срока.
+- Коды ошибок (`{"error":"<КОД>","message":"..."}`): `400 INVALID_REQUEST` — нет `license_key`/`device_id`; `404 LICENSE_NOT_FOUND`; `409 LICENSE_REVOKED`; `410 LICENSE_EXPIRED`; `403 LICENSE_ALREADY_BOUND` — ключ привязан к другому пользователю или устройству (в т.ч. при гонке); `403 DEVICE_LIMIT_EXCEEDED` — в аккаунте уже `max_devices` устройств; `502 ENTITLEMENT_STORE_MISSING` — таблицы не созданы (`docs/supabase_entitlement.sql`); `502 WORKER_MISCONFIGURED` — service role отклонён/не задан.
+
+AI-маршруты при наличии `LICENSES_KV`:
+- Сначала проверяется кеш `aicache:<sha256>` (для `/ai/generate` — с учётом модели и тела запроса, для `/v1beta/normalize-ingredients` — тела). Попадание в кеш возвращает ответ без вызова Gemini и без списания квоты.
+- Затем атомарно списывается 1 AI-запрос: нет активного права → `403 ENTITLEMENT_REQUIRED`; исчерпан лимит → `429 AI_QUOTA_EXCEEDED` с `Retry-After` (до начала следующего месяца UTC или до конца trial); конкурентное обновление не удалось за 2 попытки → `429 RATE_LIMITED`.
+- При ошибке Gemini, пустом или нераспарсенном ответе списанная квота возвращается (best-effort). Успешный ответ кешируется в KV на 30 дней.
+- Без `LICENSES_KV` квота и entitlement не проверяются (обратная совместимость); `/auth/register` при этом возвращает `502 WORKER_MISCONFIGURED`.
 
 ## Эндпоинт `/v1/sync`
 
@@ -73,9 +99,10 @@ Worker вызывает RPC `POST /rest/v1/rpc/chef_sync_merge` с `{ p_user_id,
 | --- | --- | --- |
 | `SUPABASE_URL` | да | URL проекта Supabase, например `https://xxxx.supabase.co` |
 | `SUPABASE_ANON_KEY` | да | anon-ключ Supabase для `/auth/v1/user` и `/auth/*` (token grant) |
-| `SUPABASE_SERVICE_ROLE_KEY` | да (для `/v1/sync` и `/auth/*`) | service-role ключ Supabase для RPC `chef_sync_merge`, чтения `chef_sync_data` и таблицы `public.user_devices`; без него `/v1/sync` и `/auth/*` отвечают `502` |
+| `SUPABASE_SERVICE_ROLE_KEY` | да (для `/v1/sync`, `/auth/*` и entitlement) | service-role ключ Supabase для RPC `chef_sync_merge`, чтения `chef_sync_data` и таблиц `public.user_devices`, `public.user_entitlements`, `public.license_keys`; без него `/v1/sync`, `/auth/*` и `/v1/entitlement*` отвечают `502` |
+| `LICENSES_KV` | да (для `/auth/register`, AI-квот и лимита замен) | KV namespace (binding), хранит `trial_used:*`, `aicache:*`, `replace_device:*`; при отсутствии `/auth/register` → `502 WORKER_MISCONFIGURED`, AI-маршруты идут без проверки entitlement/квоты |
 | `GEMINI_API_KEY` | да (для ИИ-маршрутов) | ключ Gemini API для `/v1beta/normalize-ingredients` и `/ai/generate`; для `/v1beta/models...` и `/v1/sync` не требуется (клиент может передать `x-goog-api-key`) |
-| `GEMINI_MODEL` | нет | модель нормализации (по умолчанию `gemini-2.5-flash`) |
+| `GEMINI_MODEL` | нет | модель нормализации (по умолчанию `gemini-3.5-flash-lite`) |
 | `RATE_LIMIT_PER_MINUTE` | нет | лимит Gemini-маршрутов на пользователя в минуту (по умолчанию `30`) |
 | `SYNC_RATE_LIMIT_PER_MINUTE` | нет | отдельный лимит `/v1/sync` на пользователя в минуту (по умолчанию `60`), не зависит от `RATE_LIMIT_PER_MINUTE` |
 | `SYNC_MAX_BODY_BYTES` | нет | лимит размера тела `POST /v1/sync` в байтах (по умолчанию `2097152` = 2 МБ) |
@@ -91,6 +118,7 @@ Worker вызывает RPC `POST /rest/v1/rpc/chef_sync_merge` с `{ p_user_id,
 cd cloudflare-worker
 npm install -g wrangler   # если ещё не установлен
 wrangler login
+wrangler kv namespace create LICENSES_KV   # id → [[kv_namespaces]] в wrangler.toml
 wrangler secret put SUPABASE_URL
 wrangler secret put SUPABASE_ANON_KEY
 wrangler secret put SUPABASE_SERVICE_ROLE_KEY
@@ -98,11 +126,23 @@ wrangler secret put GEMINI_API_KEY
 wrangler deploy
 ```
 
-`SUPABASE_URL`, `SUPABASE_ANON_KEY` и `SUPABASE_SERVICE_ROLE_KEY` обязательны для работы `/v1/sync` и `/auth/*`. `GEMINI_API_KEY` нужен только для нормализации ингредиентов (`/v1beta/normalize-ingredients`).
+Для KV добавьте в `wrangler.toml` (id из вывода `wrangler kv namespace create LICENSES_KV`):
+
+```toml
+[[kv_namespaces]]
+binding = "LICENSES_KV"
+id = "<uuid>"
+```
+
+Подробная пошаговая инструкция (SQL, проверки, выдача лицензий) — `docs/SUPABASE_ENTITLEMENT_SETUP.md`.
+
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` и `SUPABASE_SERVICE_ROLE_KEY` обязательны для работы `/v1/sync`, `/auth/*` и `/v1/entitlement*`. `GEMINI_API_KEY` нужен только для нормализации ингредиентов (`/v1beta/normalize-ingredients`) и `POST /ai/generate`.
 
 Для `/v1/sync` в Supabase должны быть развёрнуты таблица `chef_sync_data` и RPC `public.chef_sync_merge`; иначе Worker вернёт `502` с `code: "SYNC_RPC_MISSING"`.
 
 Для `/auth/*` в Supabase должна быть создана таблица `public.user_devices` (выполнить `docs/supabase_auth_devices.sql` в SQL Editor); иначе Worker вернёт `502` с `code: "DEVICE_STORE_MISSING"`.
+
+Для монетизации в Supabase должны быть созданы таблицы `public.user_entitlements` и `public.license_keys` (выполнить `docs/supabase_entitlement.sql` в SQL Editor); иначе Worker вернёт `502` с `code: "ENTITLEMENT_STORE_MISSING"`.
 
 Клиентские запросы (`lib/services/gemini_service.dart`) должны передавать
 `Authorization: Bearer <accessToken>` для `/v1beta/models...`,

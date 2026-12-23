@@ -73,7 +73,7 @@ STATUS: ACTIVE
     при отказе от SDK выбран путь без новых зависимостей; дальнейшие пункты M не начинаются без
     подтверждения M0.
 
-- [ ] **M1 — Серверная проверка права доступа в Cloudflare Worker + Supabase.**
+- [x] **M1 — Серверная проверка права доступа в Cloudflare Worker + Supabase.**
   - Файлы: `cloudflare-worker/src/index.js`, `cloudflare-worker/test/entitlement.test.js`,
     `cloudflare-worker/README.md`, `cloudflare-worker/wrangler.toml`,
     `docs/SUPABASE_ENTITLEMENT_SETUP.md`, `docs/supabase_entitlement.sql`.

@@ -5,8 +5,15 @@ compatibility_date = "2026-01-01"
 # Обязательные переменные окружения Worker:
 #   SUPABASE_URL       — например https://<project-ref>.supabase.co
 #   SUPABASE_ANON_KEY  — anon-ключ Supabase (для /auth/v1/user и /auth/* token grant)
-#   SUPABASE_SERVICE_ROLE_KEY — service-role ключ Supabase (для /v1/sync, RPC chef_sync_merge, таблицы public.user_devices)
-#   GEMINI_API_KEY     — ключ Gemini API (для /v1beta/normalize-ingredients)
+#   SUPABASE_SERVICE_ROLE_KEY — service-role ключ Supabase (для /v1/sync, RPC chef_sync_merge, таблиц public.user_devices, public.user_entitlements, public.license_keys)
+#   GEMINI_API_KEY     — ключ Gemini API (для /v1beta/normalize-ingredients и /ai/generate)
+#
+# Обязательная привязка KV (монетизация: trial_used, aicache, лимит replace-device):
+#   [[kv_namespaces]]
+#   binding = "LICENSES_KV"
+#   id = "<id из `wrangler kv namespace create LICENSES_KV`>"
+#   Если LICENSES_KV не задан, /auth/register возвращает 502 WORKER_MISCONFIGURED,
+#   а AI-маршруты работают без проверки entitlement/квоты (режим обратной совместимости).
 #
 # Секреты задаются командами:
 #   wrangler secret put SUPABASE_URL
@@ -15,7 +22,7 @@ compatibility_date = "2026-01-01"
 #   wrangler secret put GEMINI_API_KEY
 #
 # Необязательные:
-#   GEMINI_MODEL            — модель для нормализации (по умолчанию gemini-2.5-flash)
+#   GEMINI_MODEL            — модель для нормализации (по умолчанию gemini-3.5-flash-lite)
 #   RATE_LIMIT_PER_MINUTE   — лимит запросов на user.id в минуту (по умолчанию 30)
 #   AI_MAX_BODY_BYTES       — лимит тела POST /ai/generate (по умолчанию 20971520 = 20 МБ, фото/PDF inline)
 #   SYNC_MAX_BODY_BYTES     — лимит размера тела POST /v1/sync в байтах (по умолчанию 2097152 = 2 МБ)
@@ -28,3 +35,7 @@ compatibility_date = "2026-01-01"
 #   ALLOWED_ORIGINS         — разрешённые origin через запятую (по умолчанию https://pilot669966-max.github.io)
 [vars]
 RATE_LIMIT_PER_MINUTE = "30"
+
+[[kv_namespaces]]
+binding = "LICENSES_KV"
+id = "bba29fd8a04a4df2929ec78b3e21bce0"

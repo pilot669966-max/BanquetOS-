@@ -18,8 +18,23 @@ const DEFAULT_SYNC_RATE_LIMIT = 60;
 const DEFAULT_AUTH_RATE_LIMIT = 30;
 const DEFAULT_MAX_DEVICES = 1;
 const DEVICES_TABLE = 'user_devices';
+const ENTITLEMENTS_TABLE = 'user_entitlements';
+const LICENSE_KEYS_TABLE = 'license_keys';
 const RATE_WINDOW_MS = 60_000;
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const TRIAL_DURATION_DAYS = 14;
+const TRIAL_AI_LIMIT = 30;
+const TRIAL_MAX_DEVICES = 1;
+const AI_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60;
+const REPLACE_DEVICE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const REPLACE_DEVICE_MAX = 2;
+const PLAN_LIMITS = {
+  trial: { maxDevices: 1, aiLimit: 30 },
+  start: { maxDevices: 1, aiLimit: 300 },
+  chef: { maxDevices: 3, aiLimit: 1000 },
+  catering: { maxDevices: 10, aiLimit: 3000 },
+  unlimited: { maxDevices: -1, aiLimit: -1 },
+};
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const UPSTREAM_BASE = 'https://generativelanguage.googleapis.com';
 const DEFAULT_ALLOWED_ORIGINS = ['https://pilot669966-max.github.io'];
 const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
@@ -284,8 +299,113 @@ function buildNormalizationPrompt(payload) {
     .join('\n');
 }
 
+/** Сколько секунд ждать до сброса квоты AI (начало следующего месяца / конец trial). */
+function aiQuotaRetryAfter(view, now) {
+  if (view.plan === 'trial') {
+    const expiresMs = view.expires_at
+      ? new Date(view.expires_at).getTime()
+      : now.getTime() + 30 * 86400000;
+    return Math.max(1, Math.ceil((expiresMs - now.getTime()) / 1000));
+  }
+  return Math.max(1, Math.ceil((nextUtcMonthStartMs(now) - now.getTime()) / 1000));
+}
+
+/**
+ * Атомарное (optimistic) списание одного AI-запроса с проверкой активного
+ * entitlement и месячного/суммарного лимита. Возвращает `{ entitlement }`
+ * либо `{ response }` с ошибкой.
+ */
+async function consumeAiQuota(env, userId, cors) {
+  const now = new Date();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const fetched = await fetchEntitlementRow(env, cors, userId);
+    if (fetched.response) return { response: fetched.response };
+    const row = fetched.row;
+    const view = buildEntitlementView(row, now);
+    if (!row || !view.active) {
+      return {
+        response: entitlementError(403, 'ENTITLEMENT_REQUIRED', 'Active entitlement is required', cors),
+      };
+    }
+    if (view.ai_limit >= 0 && view.ai_used >= view.ai_limit) {
+      return {
+        response: entitlementError(
+          429,
+          'AI_QUOTA_EXCEEDED',
+          'AI quota exceeded',
+          cors,
+          { 'Retry-After': String(aiQuotaRetryAfter(view, now)) },
+        ),
+      };
+    }
+    const dbUsed = Number.isFinite(Number(row.ai_used)) ? Number(row.ai_used) : 0;
+    const nextUsed = view.ai_used + 1;
+    const patchPath =
+      `${ENTITLEMENTS_TABLE}?user_id=eq.${encodeURIComponent(userId)}` +
+      `&ai_used=eq.${dbUsed}`;
+    const patched = await serviceRestFetch(env, cors, patchPath, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: {
+        ai_used: nextUsed,
+        ai_period_start: view.ai_period_start,
+        updated_at: now.toISOString(),
+      },
+    });
+    if (patched.response) return { response: patched.response };
+    if (!patched.ok) return { response: entitlementStoreFailure(patched, cors) };
+    if (Array.isArray(patched.data) && patched.data.length > 0) {
+      return { entitlement: buildEntitlementView(patched.data[0], now) };
+    }
+  }
+  return {
+    response: entitlementError(429, 'RATE_LIMITED', 'Concurrent quota update, retry', cors, {
+      'Retry-After': '1',
+    }),
+  };
+}
+
+/** Best-effort возврат списанной квоты, если вызов Gemini завершился ошибкой. */
+async function refundAiQuota(env, userId) {
+  try {
+    const res = await serviceRestFetch(
+      env,
+      {},
+      `${ENTITLEMENTS_TABLE}?user_id=eq.${encodeURIComponent(userId)}&select=ai_used&limit=1`,
+    );
+    if (res.response || !res.ok || !Array.isArray(res.data) || !res.data[0]) return;
+    const used = Number(res.data[0].ai_used) || 0;
+    if (used <= 0) return;
+    await serviceRestFetch(
+      env,
+      {},
+      `${ENTITLEMENTS_TABLE}?user_id=eq.${encodeURIComponent(userId)}&ai_used=eq.${used}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: { ai_used: used - 1, updated_at: new Date().toISOString() },
+      },
+    );
+  } catch (_) {
+    // Возврат квоты не должен ломать ответ об ошибке Gemini.
+  }
+}
+
+function cachedJsonResponse(cachedText, cors) {
+  return new Response(cachedText, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors },
+  });
+}
+
+async function aiCachePut(env, key, payload) {
+  await kvPutText(env, key, JSON.stringify(payload), {
+    expirationTtl: AI_CACHE_TTL_SECONDS,
+  });
+}
+
 /** POST /v1beta/normalize-ingredients — нормализация через Gemini. */
-async function handleNormalizeIngredients(request, env, cors) {
+async function handleNormalizeIngredients(request, env, cors, userId) {
   const body = await readLimitedBody(request, env, cors);
   if (body.response) return body.response;
   let payload;
@@ -296,6 +416,16 @@ async function handleNormalizeIngredients(request, env, cors) {
   }
   const input = Array.isArray(payload?.ingredients) ? payload.ingredients : [];
   if (input.length === 0) return jsonResponse(200, { ingredients: [] }, cors);
+
+  const enforce = hasLicensesKv(env);
+  let cacheKey = null;
+  if (enforce) {
+    cacheKey = `aicache:${await sha256Hex(`normalize\n${body.text}`)}`;
+    const cached = await kvGetText(env, cacheKey);
+    if (cached) return cachedJsonResponse(cached, cors);
+    const quota = await consumeAiQuota(env, userId, cors);
+    if (quota.response) return quota.response;
+  }
 
   const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const result = await callGeminiGenerateContent(
@@ -315,19 +445,28 @@ async function handleNormalizeIngredients(request, env, cors) {
     },
     cors,
   );
-  if (result instanceof Response) return result;
+  if (result instanceof Response) {
+    if (enforce) await refundAiQuota(env, userId);
+    return result;
+  }
 
   const text = extractCandidateText(result);
-  if (!text.trim()) return errorResponse(502, 'Empty response from Gemini API', cors);
+  if (!text.trim()) {
+    if (enforce) await refundAiQuota(env, userId);
+    return errorResponse(502, 'Empty response from Gemini API', cors);
+  }
 
   let parsed;
   try {
     parsed = JSON.parse(stripCodeFences(text));
   } catch (_) {
+    if (enforce) await refundAiQuota(env, userId);
     return errorResponse(502, 'Failed to parse normalization response', cors);
   }
   const normalized = Array.isArray(parsed?.ingredients) ? parsed.ingredients : [];
-  return jsonResponse(200, { ingredients: normalized }, cors);
+  const responsePayload = { ingredients: normalized };
+  if (enforce) await aiCachePut(env, cacheKey, responsePayload);
+  return jsonResponse(200, responsePayload, cors);
 }
 
 /**
@@ -335,7 +474,7 @@ async function handleNormalizeIngredients(request, env, cors) {
  * Принимает `{ model, contents, generationConfig, ... }`, вызывает
  * Gemini generateContent с серверным ключом и возвращает `{ text, candidates, model }`.
  */
-async function handleAiGenerate(request, env, cors) {
+async function handleAiGenerate(request, env, cors, userId) {
   if (request.method !== 'POST') return errorResponse(405, 'Method not allowed', cors);
   const body = await readLimitedBody(request, env, cors, aiMaxBodyBytes(env));
   if (body.response) return body.response;
@@ -356,11 +495,26 @@ async function handleAiGenerate(request, env, cors) {
   if (!Array.isArray(rest.contents) || rest.contents.length === 0) {
     return errorResponse(400, 'contents is required', cors);
   }
+
+  const enforce = hasLicensesKv(env);
+  let cacheKey = null;
+  if (enforce) {
+    cacheKey = `aicache:${await sha256Hex(`generate\n${model}\n${body.text}`)}`;
+    const cached = await kvGetText(env, cacheKey);
+    if (cached) return cachedJsonResponse(cached, cors);
+    const quota = await consumeAiQuota(env, userId, cors);
+    if (quota.response) return quota.response;
+  }
+
   const result = await callGeminiGenerateContent(env, model, rest, cors);
-  if (result instanceof Response) return result;
+  if (result instanceof Response) {
+    if (enforce) await refundAiQuota(env, userId);
+    return result;
+  }
   const text = extractCandidateText(result);
   const responseBody = { ...result, model };
   if (text.trim()) responseBody.text = text;
+  if (enforce) await aiCachePut(env, cacheKey, responseBody);
   return jsonResponse(200, responseBody, cors);
 }
 
@@ -591,7 +745,380 @@ async function proxyToGemini(request, env, cors) {
   }
 }
 
-// ---------- Worker Auth: /auth/login | /auth/refresh | /auth/logout | /auth/replace-device ----------
+// ---------- Monetization: entitlement, license keys, trial, AI quota ----------
+
+function entitlementError(status, code, message, cors = {}, extraHeaders = {}) {
+  return jsonResponse(status, { error: code, message: message || code }, cors, extraHeaders);
+}
+
+function hasLicensesKv(env) {
+  return Boolean(env?.LICENSES_KV);
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text));
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function kvGetText(env, key) {
+  const kv = env?.LICENSES_KV;
+  if (!kv) return null;
+  try {
+    return await kv.get(key);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function kvPutText(env, key, value, options) {
+  const kv = env?.LICENSES_KV;
+  if (!kv) return false;
+  try {
+    await kv.put(key, value, options);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function serviceRestFetch(env, cors, path, init = {}) {
+  const serviceKey = env?.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey) {
+    return {
+      response: jsonResponse(
+        502,
+        { error: 'SUPABASE_SERVICE_ROLE_KEY is not configured', code: 'WORKER_MISCONFIGURED' },
+        cors,
+      ),
+    };
+  }
+  const headers = { ...serviceRoleHeaders(serviceKey) };
+  if (init.headers) Object.assign(headers, init.headers);
+  if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+  let upstream;
+  try {
+    upstream = await fetchWithTimeout(
+      `${supabaseBase(env)}/rest/v1/${path}`,
+      {
+        method: init.method || 'GET',
+        headers,
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      },
+      env,
+    );
+  } catch (error) {
+    if (error?.code === 'UPSTREAM_TIMEOUT') {
+      return {
+        response: entitlementError(504, 'UPSTREAM_TIMEOUT', 'Supabase request timed out', cors),
+      };
+    }
+    return {
+      response: entitlementError(502, 'SUPABASE_REQUEST_FAILED', 'Supabase request failed', cors),
+    };
+  }
+  const text = await upstream.text();
+  return {
+    upstream,
+    status: upstream.status,
+    ok: upstream.ok,
+    text,
+    data: parseJsonSafe(text),
+  };
+}
+
+function isEntitlementStoreMissing(res) {
+  const code = String(res?.data?.code || '');
+  return (
+    res?.status === 404 ||
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    /PGRST205|42P01/.test(res?.text || '')
+  );
+}
+
+function entitlementStoreFailure(res, cors) {
+  if (isEntitlementStoreMissing(res)) {
+    return jsonResponse(
+      502,
+      {
+        error: 'Supabase entitlement tables are missing',
+        code: 'ENTITLEMENT_STORE_MISSING',
+      },
+      cors,
+    );
+  }
+  if (res.status === 401) {
+    return jsonResponse(
+      502,
+      {
+        error: 'SUPABASE_SERVICE_ROLE_KEY is rejected by Supabase (401)',
+        code: 'WORKER_MISCONFIGURED',
+      },
+      cors,
+    );
+  }
+  return entitlementError(502, 'SUPABASE_REQUEST_FAILED', 'Supabase request failed', cors);
+}
+
+function isoOrNull(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function utcMonthStartIso(now) {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+}
+
+function nextUtcMonthStartMs(now) {
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+}
+
+function planLimits(plan) {
+  return PLAN_LIMITS[plan] || { maxDevices: 0, aiLimit: 0 };
+}
+
+/**
+ * Представление entitlement для клиента. Для платных тарифов ai_used
+ * сбрасывается при смене календарного месяца (UTC) без записи в БД;
+ * запись происходит при следующем списании квоты.
+ */
+function buildEntitlementView(row, now = new Date()) {
+  const checkedAt = now.toISOString();
+  const inactive = {
+    active: false,
+    plan: null,
+    expires_at: null,
+    source: null,
+    max_devices: 0,
+    ai_limit: 0,
+    ai_used: 0,
+    ai_period_start: null,
+    checked_at: checkedAt,
+  };
+  if (!row) return inactive;
+  const expiresAt = isoOrNull(row.expires_at);
+  const notExpired = !expiresAt || new Date(expiresAt).getTime() > now.getTime();
+  if (row.revoked_at || !notExpired) return inactive;
+
+  const limits = planLimits(row.plan);
+  const maxDevices = Number.isFinite(Number(row.max_devices))
+    ? Number(row.max_devices)
+    : limits.maxDevices;
+  const aiLimit = Number.isFinite(Number(row.ai_limit))
+    ? Number(row.ai_limit)
+    : limits.aiLimit;
+  let aiPeriodStart = isoOrNull(row.ai_period_start) || now.toISOString();
+  let aiUsed = Number.isFinite(Number(row.ai_used)) ? Number(row.ai_used) : 0;
+  if (row.plan !== 'trial') {
+    const monthStart = utcMonthStartIso(now);
+    if (new Date(aiPeriodStart).getTime() < new Date(monthStart).getTime()) {
+      aiPeriodStart = monthStart;
+      aiUsed = 0;
+    }
+  }
+  return {
+    active: true,
+    plan: row.plan || null,
+    expires_at: expiresAt,
+    source: row.source || null,
+    max_devices: maxDevices,
+    ai_limit: aiLimit,
+    ai_used: aiUsed,
+    ai_period_start: aiPeriodStart,
+    checked_at: checkedAt,
+  };
+}
+
+async function fetchEntitlementRow(env, cors, userId) {
+  const res = await serviceRestFetch(
+    env,
+    cors,
+    `${ENTITLEMENTS_TABLE}?user_id=eq.${encodeURIComponent(userId)}&select=*&limit=1`,
+  );
+  if (res.response) return { response: res.response };
+  if (!res.ok) return { response: entitlementStoreFailure(res, cors) };
+  if (!Array.isArray(res.data)) {
+    return {
+      response: entitlementError(502, 'SUPABASE_REQUEST_FAILED', 'Invalid response from Supabase', cors),
+    };
+  }
+  return { row: res.data[0] || null };
+}
+
+async function upsertEntitlementRow(env, cors, body) {
+  const res = await serviceRestFetch(env, cors, `${ENTITLEMENTS_TABLE}?on_conflict=user_id`, {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+    body,
+  });
+  if (res.response) return res;
+  if (!res.ok) return { response: entitlementStoreFailure(res, cors) };
+  const row = Array.isArray(res.data) ? res.data[0] : null;
+  if (row) return { row };
+  return fetchEntitlementRow(env, cors, body.user_id);
+}
+
+async function ensureActiveEntitlement(env, cors, userId) {
+  const fetched = await fetchEntitlementRow(env, cors, userId);
+  if (fetched.response) return fetched.response;
+  const view = buildEntitlementView(fetched.row);
+  if (!view.active) {
+    return entitlementError(403, 'ENTITLEMENT_REQUIRED', 'Active entitlement is required', cors);
+  }
+  return null;
+}
+
+function handleGetEntitlement(env, cors, userId) {
+  return fetchEntitlementRow(env, cors, userId).then((fetched) => {
+    if (fetched.response) return fetched.response;
+    return jsonResponse(200, { entitlement: buildEntitlementView(fetched.row) }, cors);
+  });
+}
+
+async function fetchLicenseRowByHash(env, cors, keyHash) {
+  const res = await serviceRestFetch(
+    env,
+    cors,
+    `${LICENSE_KEYS_TABLE}?key_hash=eq.${encodeURIComponent(keyHash)}&select=*&limit=1`,
+  );
+  if (res.response) return { response: res.response };
+  if (!res.ok) return { response: entitlementStoreFailure(res, cors) };
+  if (!Array.isArray(res.data)) {
+    return {
+      response: entitlementError(502, 'SUPABASE_REQUEST_FAILED', 'Invalid response from Supabase', cors),
+    };
+  }
+  return { row: res.data[0] || null };
+}
+
+/** POST /v1/entitlement/activate — привязка ключа к user_id + device_id. */
+async function handleEntitlementActivate(request, env, cors, userId) {
+  const body = await readJsonObject(request, env, cors);
+  if (body.response) return body.response;
+  const payload = body.payload;
+  const licenseKey = typeof payload.license_key === 'string' ? payload.license_key.trim() : '';
+  const deviceId =
+    typeof payload.device_id === 'string'
+      ? payload.device_id.trim()
+      : typeof payload.deviceId === 'string'
+        ? payload.deviceId.trim()
+        : '';
+  const deviceName =
+    typeof payload.device_name === 'string'
+      ? payload.device_name.trim().slice(0, 200)
+      : typeof payload.deviceName === 'string'
+        ? payload.deviceName.trim().slice(0, 200)
+        : '';
+  if (!licenseKey || !deviceId) {
+    return entitlementError(400, 'INVALID_REQUEST', 'license_key and device_id are required', cors);
+  }
+
+  const keyHash = await sha256Hex(licenseKey);
+  const found = await fetchLicenseRowByHash(env, cors, keyHash);
+  if (found.response) return found.response;
+  const row = found.row;
+  if (!row) return entitlementError(404, 'LICENSE_NOT_FOUND', 'License key not found', cors);
+  if (row.revoked_at) return entitlementError(409, 'LICENSE_REVOKED', 'License key is revoked', cors);
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const rowKeyExpires = isoOrNull(row.expires_at);
+  if (rowKeyExpires && new Date(rowKeyExpires).getTime() <= now.getTime()) {
+    return entitlementError(410, 'LICENSE_EXPIRED', 'License key has expired', cors);
+  }
+
+  const alreadyBound = Boolean(row.bound_user_id);
+  if (alreadyBound) {
+    if (row.bound_user_id !== userId || row.bound_device_id !== deviceId) {
+      return entitlementError(403, 'LICENSE_ALREADY_BOUND', 'License key is bound to another account or device', cors);
+    }
+  }
+
+  const limits = planLimits(row.plan);
+  const maxDevices = limits.maxDevices;
+  const aiLimit = limits.aiLimit;
+
+  const devicesResult = await listUserDevices(env, userId, cors);
+  if (devicesResult.response) return devicesResult.response;
+  const knownDevice = devicesResult.devices.some((item) => item?.device_id === deviceId);
+  if (!knownDevice && maxDevices >= 0 && devicesResult.devices.length >= maxDevices) {
+    return entitlementError(403, 'DEVICE_LIMIT_EXCEEDED', 'Device limit exceeded', cors);
+  }
+
+  let entitlementExpiresAt;
+  if (alreadyBound) {
+    entitlementExpiresAt =
+      isoOrNull(row.activated_expires_at) ?? rowKeyExpires ?? null;
+  } else {
+    const durationDays = Number.parseInt(row.duration_days, 10);
+    if (rowKeyExpires) {
+      entitlementExpiresAt = rowKeyExpires;
+    } else if (Number.isFinite(durationDays) && durationDays > 0) {
+      entitlementExpiresAt = new Date(now.getTime() + durationDays * 86400000).toISOString();
+    } else {
+      entitlementExpiresAt = null;
+    }
+    const bindPath =
+      `${LICENSE_KEYS_TABLE}?id=eq.${encodeURIComponent(row.id)}&bound_user_id=is.null`;
+    const bound = await serviceRestFetch(env, cors, bindPath, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: {
+        bound_user_id: userId,
+        bound_device_id: deviceId,
+        bound_at: nowIso,
+        activated_expires_at: entitlementExpiresAt,
+      },
+    });
+    if (bound.response) return bound.response;
+    if (!bound.ok) return entitlementStoreFailure(bound, cors);
+    if (!Array.isArray(bound.data) || bound.data.length === 0) {
+      // Ключ связали параллельно — сверяем фактического владельца.
+      const refetched = await fetchLicenseRowByHash(env, cors, keyHash);
+      if (refetched.response) return refetched.response;
+      const latest = refetched.row;
+      if (!latest || latest.bound_user_id !== userId || latest.bound_device_id !== deviceId) {
+        return entitlementError(403, 'LICENSE_ALREADY_BOUND', 'License key is bound to another account or device', cors);
+      }
+      entitlementExpiresAt = isoOrNull(latest.activated_expires_at) ?? entitlementExpiresAt;
+    }
+  }
+
+  const existing = await fetchEntitlementRow(env, cors, userId);
+  if (existing.response) return existing.response;
+  const entitlementBody = {
+    user_id: userId,
+    plan: row.plan,
+    source: 'license',
+    expires_at: entitlementExpiresAt,
+    max_devices: maxDevices,
+    ai_limit: aiLimit,
+    revoked_at: null,
+    updated_at: nowIso,
+  };
+  // При смене тарифа (в т.ч. trial → платный) счётчик AI начинается заново.
+  if (!existing.row || existing.row.plan !== row.plan) {
+    entitlementBody.ai_used = 0;
+    entitlementBody.ai_period_start = nowIso;
+  }
+  const upserted = await upsertEntitlementRow(env, cors, entitlementBody);
+  if (upserted.response) return upserted.response;
+
+  if (!knownDevice) {
+    const insertError = await insertUserDevice(env, userId, deviceId, deviceName, cors);
+    if (insertError) return insertError;
+  } else {
+    await touchUserDevice(env, userId, deviceId);
+  }
+
+  return jsonResponse(200, { entitlement: buildEntitlementView(upserted.row, now) }, cors);
+}
+
+// ---------- Worker Auth: /auth/register | /auth/login | /auth/refresh | /auth/logout | /auth/replace-device ----------
 
 function supabaseBase(env) {
   return String(env?.SUPABASE_URL || '').replace(/\/+$/, '');
@@ -874,9 +1401,25 @@ async function insertUserDevice(env, userId, deviceId, deviceName, cors) {
   return null;
 }
 
+/**
+ * Лимит устройств с учётом активного entitlement (если настроен KV).
+ * 0 — проверка отключена, -1 — без лимита.
+ */
+async function effectiveDeviceLimit(env, cors, userId) {
+  let limit = maxDevicesPerUser(env);
+  if (hasLicensesKv(env)) {
+    const fetched = await fetchEntitlementRow(env, cors, userId);
+    if (!fetched.response && fetched.row) {
+      const view = buildEntitlementView(fetched.row);
+      if (view.active && Number.isFinite(view.max_devices)) limit = view.max_devices;
+    }
+  }
+  return limit;
+}
+
 /** Вход: устройство уже привязано или есть свободный слот, иначе 403. */
 async function authorizeDeviceLogin(env, cors, userId, deviceId, deviceName) {
-  const limit = maxDevicesPerUser(env);
+  const limit = await effectiveDeviceLimit(env, cors, userId);
   if (limit === 0) return null;
   const listed = await listUserDevices(env, userId, cors);
   if (listed.response) return listed.response;
@@ -885,7 +1428,7 @@ async function authorizeDeviceLogin(env, cors, userId, deviceId, deviceName) {
     await touchUserDevice(env, userId, deviceId);
     return null;
   }
-  if (listed.devices.length >= limit) return deviceLimitResponse(cors);
+  if (limit > 0 && listed.devices.length >= limit) return deviceLimitResponse(cors);
   return insertUserDevice(env, userId, deviceId, deviceName, cors);
 }
 
@@ -949,6 +1492,163 @@ function readCredentials(payload) {
   return { email, password, deviceId, deviceName };
 }
 
+/** Регистрация в Supabase Auth через /auth/v1/signup (anon key). */
+async function supabaseSignup(env, email, password, cors) {
+  if (!supabaseBase(env) || !env.SUPABASE_ANON_KEY) {
+    return {
+      response: jsonResponse(
+        502,
+        { error: 'Supabase auth is not configured', code: 'WORKER_MISCONFIGURED' },
+        cors,
+      ),
+    };
+  }
+  let upstream;
+  try {
+    upstream = await fetchWithTimeout(
+      `${supabaseBase(env)}/auth/v1/signup`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: env.SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email, password }),
+      },
+      env,
+    );
+  } catch (error) {
+    if (error?.code === 'UPSTREAM_TIMEOUT') {
+      return { response: entitlementError(504, 'UPSTREAM_TIMEOUT', 'Supabase auth request timed out', cors) };
+    }
+    return { response: entitlementError(502, 'SUPABASE_REQUEST_FAILED', 'Supabase auth request failed', cors) };
+  }
+  const text = await upstream.text();
+  const data = parseJsonSafe(text);
+  if (!upstream.ok) {
+    if (upstream.status === 429) {
+      return {
+        response: entitlementError(429, 'RATE_LIMITED', 'Too many requests', cors, { 'Retry-After': '60' }),
+      };
+    }
+    const message =
+      (typeof data?.msg === 'string' && data.msg) ||
+      (typeof data?.message === 'string' && data.message) ||
+      (typeof data?.error_description === 'string' && data.error_description) ||
+      '';
+    if (upstream.status === 400 || upstream.status === 422) {
+      if (/already|registered|exists/i.test(message)) {
+        return {
+          response: entitlementError(409, 'EMAIL_ALREADY_REGISTERED', message || 'Email already registered', cors),
+        };
+      }
+      return { response: entitlementError(400, 'SIGNUP_FAILED', message || 'Signup failed', cors) };
+    }
+    return { response: entitlementError(502, 'SUPABASE_REQUEST_FAILED', 'Supabase auth request failed', cors) };
+  }
+  if (!data || typeof data !== 'object') {
+    return { response: entitlementError(502, 'SUPABASE_REQUEST_FAILED', 'Invalid response from Supabase auth', cors) };
+  }
+  return { data };
+}
+
+/** POST /auth/register — создание аккаунта и trial-entitlement (один trial на устройство). */
+async function handleAuthRegister(request, env, cors) {
+  const body = await readJsonObject(request, env, cors);
+  if (body.response) return body.response;
+  const payload = body.payload;
+  const email = typeof payload.email === 'string' ? payload.email.trim() : '';
+  const password = typeof payload.password === 'string' ? payload.password : '';
+  const deviceId =
+    typeof payload.device_id === 'string'
+      ? payload.device_id.trim()
+      : typeof payload.deviceId === 'string'
+        ? payload.deviceId.trim()
+        : '';
+  const deviceName =
+    typeof payload.device_name === 'string'
+      ? payload.device_name.trim().slice(0, 200)
+      : typeof payload.deviceName === 'string'
+        ? payload.deviceName.trim().slice(0, 200)
+        : '';
+  if (!email || !password || !deviceId) {
+    return entitlementError(400, 'INVALID_REQUEST', 'email, password and device_id are required', cors);
+  }
+  if (password.length < 6) {
+    return entitlementError(400, 'INVALID_REQUEST', 'password must be at least 6 characters', cors);
+  }
+  if (!hasLicensesKv(env)) {
+    return jsonResponse(
+      502,
+      { error: 'LICENSES_KV is not configured', code: 'WORKER_MISCONFIGURED' },
+      cors,
+    );
+  }
+
+  const trialKey = `trial_used:${deviceId}`;
+  const alreadyUsed = await kvGetText(env, trialKey);
+  if (alreadyUsed) {
+    return entitlementError(409, 'TRIAL_ALREADY_USED', 'Trial already used on this device', cors);
+  }
+
+  const signup = await supabaseSignup(env, email, password, cors);
+  if (signup.response) return signup.response;
+  const data = signup.data;
+  const user = data.user && typeof data.user === 'object' ? data.user : data;
+  const userId = user?.id;
+  if (!userId) {
+    return entitlementError(502, 'SIGNUP_FAILED', 'Invalid response from Supabase auth', cors);
+  }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const trialExpiresAt = new Date(now.getTime() + TRIAL_DURATION_DAYS * 86400000).toISOString();
+  const created = await upsertEntitlementRow(env, cors, {
+    user_id: userId,
+    plan: 'trial',
+    source: 'trial',
+    expires_at: trialExpiresAt,
+    max_devices: TRIAL_MAX_DEVICES,
+    ai_limit: TRIAL_AI_LIMIT,
+    ai_used: 0,
+    ai_period_start: nowIso,
+    revoked_at: null,
+    updated_at: nowIso,
+  });
+  if (created.response) return created.response;
+
+  const sessionSource =
+    data.session && typeof data.session === 'object' ? data.session : data;
+  const hasSession =
+    typeof sessionSource.access_token === 'string' && sessionSource.access_token.length > 0;
+  let session = null;
+  if (hasSession) {
+    const insertError = await insertUserDevice(env, userId, deviceId, deviceName, cors);
+    if (insertError) return insertError;
+    const normalizedSession = {
+      ...sessionSource,
+      user: sessionSource.user || { id: userId, email: user.email || email },
+    };
+    session = sessionPayload(normalizedSession, deviceId);
+  }
+
+  const stored = await kvPutText(env, trialKey, nowIso);
+  if (!stored) {
+    return entitlementError(502, 'KV_WRITE_FAILED', 'Failed to store trial usage flag', cors);
+  }
+
+  return jsonResponse(
+    200,
+    {
+      session,
+      requires_email_confirmation: !hasSession,
+      entitlement: buildEntitlementView(created.row, now),
+    },
+    cors,
+  );
+}
+
 async function handleAuthLogin(request, env, cors) {
   const body = await readJsonObject(request, env, cors);
   if (body.response) return body.response;
@@ -993,6 +1693,36 @@ async function handleAuthReplaceDevice(request, env, cors) {
   if (grant.response) return grant.response;
   const userId = grant.data.user?.id;
   if (!userId) return errorResponse(502, 'Invalid response from Supabase auth', cors);
+
+  // Не чаще 2 замен устройств за 30 дней на аккаунт (история в KV).
+  const nowMs = Date.now();
+  const historyKey = `replace_device:${userId}`;
+  let replaceHistory = [];
+  if (hasLicensesKv(env)) {
+    const rawHistory = await kvGetText(env, historyKey);
+    const parsedHistory = parseJsonSafe(rawHistory);
+    replaceHistory = Array.isArray(parsedHistory)
+      ? parsedHistory.filter(
+          (ts) => typeof ts === 'number' && nowMs - ts < REPLACE_DEVICE_WINDOW_MS,
+        )
+      : [];
+    if (replaceHistory.length >= REPLACE_DEVICE_MAX) {
+      await revokeSupabaseSession(env, grant.data.access_token);
+      const oldest = Math.min(...replaceHistory);
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((oldest + REPLACE_DEVICE_WINDOW_MS - nowMs) / 1000),
+      );
+      return entitlementError(
+        429,
+        'REPLACE_DEVICE_LIMIT',
+        'Device replacement limit exceeded',
+        cors,
+        { 'Retry-After': String(retryAfterSec) },
+      );
+    }
+  }
+
   const deviceError = await replaceUserDevice(
     env,
     cors,
@@ -1001,6 +1731,12 @@ async function handleAuthReplaceDevice(request, env, cors) {
     creds.deviceName,
   );
   if (deviceError) return deviceError;
+  if (hasLicensesKv(env)) {
+    replaceHistory.push(nowMs);
+    await kvPutText(env, historyKey, JSON.stringify(replaceHistory), {
+      expirationTtl: 31 * 24 * 60 * 60,
+    });
+  }
   return jsonResponse(200, sessionPayload(grant.data, creds.deviceId), cors);
 }
 
@@ -1064,6 +1800,7 @@ async function handleAuthRoute(request, env, cors, pathname) {
   if (!checkBucketRateLimit(`auth:${ip}`, authRateLimit(env))) {
     return errorResponse(429, 'Too many requests', cors, { 'Retry-After': '60' });
   }
+  if (pathname === '/auth/register') return handleAuthRegister(request, env, cors);
   if (pathname === '/auth/login') return handleAuthLogin(request, env, cors);
   if (pathname === '/auth/refresh') return handleAuthRefresh(request, env, cors);
   if (pathname === '/auth/logout') return handleAuthLogout(request, env, cors);
@@ -1109,12 +1846,20 @@ export default {
       return errorResponse(429, 'Too many requests', cors, { 'Retry-After': '60' });
     }
 
+    if (pathname === '/v1/entitlement') {
+      if (request.method !== 'GET') return errorResponse(405, 'Method not allowed', cors);
+      return handleGetEntitlement(env, cors, userId);
+    }
+    if (pathname === '/v1/entitlement/activate') {
+      if (request.method !== 'POST') return errorResponse(405, 'Method not allowed', cors);
+      return handleEntitlementActivate(request, env, cors, userId);
+    }
     if (pathname === '/ai/generate') {
-      return handleAiGenerate(request, env, cors);
+      return handleAiGenerate(request, env, cors, userId);
     }
     if (pathname === '/v1beta/normalize-ingredients') {
       if (request.method !== 'POST') return errorResponse(405, 'Method not allowed', cors);
-      return handleNormalizeIngredients(request, env, cors);
+      return handleNormalizeIngredients(request, env, cors, userId);
     }
     if (pathname === '/v1beta/models' || pathname.startsWith('/v1beta/models/')) {
       return proxyToGemini(request, env, cors);
