@@ -10,6 +10,7 @@ import '../widgets/banquet_pattern_background.dart';
 import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
 import '../widgets/auth_status_card.dart';
+import 'about_screen.dart';
 import 'sync_section.dart';
 
 /// Экран 4: «Настройки» — наценки, автопересчёт цен и калькулятор маржи.
@@ -671,6 +672,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 8),
               const SyncSection(),
+              const SizedBox(height: 8),
+              const AboutAppTile(),
             ],
           ),
         ),
