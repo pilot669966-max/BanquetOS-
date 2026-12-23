@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Пользовательское соглашение BanquetOS: лицензия, тарифы, оплата и возвраты, правила использования, AI-функции и ответственность.">
+  <meta name="color-scheme" content="light">
+  <title>Пользовательское соглашение — BanquetOS</title>
+  <style>
+    :root {
+      --bg: #F8F9FA;
+      --surface: #FFFFFF;
+      --surface-soft: #F1F5F9;
+      --border: #E2E8F0;
+      --text: #1E293B;
+      --text-soft: #334155;
+      --muted: #64748B;
+      --muted-light: #94A3B8;
+      --accent: #059669;
+      --accent-dark: #047857;
+      --accent-soft: #D1FAE5;
+      --accent-bg: #ECFDF5;
+      --blue: #2563EB;
+      --blue-dark: #1D4ED8;
+      --blue-soft: #DBEAFE;
+      --amber: #B45309;
+      --amber-soft: #FEF3C7;
+      --amber-bg: #FFFBEB;
+      --radius: 16px;
+      --radius-sm: 12px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--blue);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    a:focus-visible {
+      outline: 3px solid rgba(37, 99, 235, 0.35);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    code {
+      padding: 1px 6px;
+      background: var(--surface-soft);
+      border-radius: 6px;
+      color: var(--text-soft);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      z-index: 100;
+      padding: 10px 16px;
+      background: var(--text);
+      color: #FFFFFF;
+      border-radius: 0 0 12px 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .skip-link:focus {
+      left: 0;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      padding: 16px 0;
+      background: rgba(248, 249, 250, 0.92);
+      border-bottom: 1px solid var(--border);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--text);
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      color: var(--accent-dark);
+    }
+
+    .brand-mark svg {
+      width: 22px;
+      height: 22px;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.2;
+    }
+
+    .brand-text strong {
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-text span {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .top-nav {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+
+    .nav-link {
+      padding: 8px 16px;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .nav-link:hover {
+      color: var(--text);
+      background: var(--surface-soft);
+      text-decoration: none;
+    }
+
+    .nav-link.is-active {
+      color: var(--accent-dark);
+      background: var(--accent-soft);
+    }
+
+    .hero {
+      max-width: 880px;
+      padding: 48px 0 24px;
+    }
+
+    .badge {
+      display: inline-block;
+      margin-bottom: 16px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-dark);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(30px, 5vw, 44px);
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--muted);
+      font-size: 18px;
+      line-height: 1.6;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 24px;
+    }
+
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 32px;
+      align-items: start;
+      padding-bottom: 56px;
+    }
+
+    .toc {
+      position: sticky;
+      top: 92px;
+      padding: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .toc-title {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .toc ol {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      counter-reset: toc;
+    }
+
+    .toc li {
+      margin: 0;
+      counter-increment: toc;
+    }
+
+    .toc li a {
+      display: flex;
+      gap: 8px;
+      padding: 7px 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    .toc li a::before {
+      content: counter(toc, decimal-leading-zero);
+      flex: 0 0 auto;
+      padding-top: 1px;
+      color: var(--muted-light);
+      font-size: 12px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .toc li a:hover {
+      color: var(--accent-dark);
+      text-decoration: none;
+    }
+
+    .toc-contact {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .toc-contact p {
+      margin: 0 0 4px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .document {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .section {
+      padding: 28px 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      scroll-margin-top: 96px;
+    }
+
+    .section h2 {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin: 0 0 16px;
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+    }
+
+    .num {
+      flex: 0 0 auto;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .section h3 {
+      margin: 24px 0 8px;
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.4;
+    }
+
+    .section p {
+      margin: 0 0 12px;
+      color: var(--text-soft);
+    }
+
+    .section p:last-child {
+      margin-bottom: 0;
+    }
+
+    .section ul,
+    .section ol {
+      margin: 0 0 12px;
+      padding-left: 22px;
+      color: var(--text-soft);
+    }
+
+    .section li {
+      margin: 6px 0;
+    }
+
+    .section li::marker {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .note {
+      margin: 16px 0;
+      padding: 14px 16px;
+      background: var(--accent-bg);
+      border-left: 4px solid var(--accent);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      color: #065F46;
+      font-size: 14px;
+    }
+
+    .note strong {
+      color: #064E3B;
+    }
+
+    .note.warn {
+      background: var(--amber-bg);
+      border-left-color: #D97706;
+      color: #92400E;
+    }
+
+    .note.warn strong {
+      color: #78350F;
+    }
+
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin: 16px 0;
+    }
+
+    .info-card {
+      padding: 16px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .info-card .label {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .info-card .value {
+      display: block;
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    .table-wrap {
+      margin: 16px 0;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      -webkit-overflow-scrolling: touch;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    th,
+    td {
+      padding: 12px 14px;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--surface-soft);
+      color: var(--text-soft);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    td {
+      color: var(--text-soft);
+    }
+
+    .tariff-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin: 16px 0;
+    }
+
+    .tariff-card {
+      padding: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .tariff-card.featured {
+      background: #F0FDF4;
+      border-color: #6EE7B7;
+    }
+
+    .tariff-card.wide {
+      grid-column: 1 / -1;
+    }
+
+    .tariff-card h3 {
+      margin: 0 0 4px;
+      font-size: 17px;
+    }
+
+    .tariff-price {
+      margin: 0 0 8px;
+      color: var(--text);
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+    }
+
+    .tariff-price small {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0;
+    }
+
+    .tariff-card ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 14px;
+    }
+
+    .tariff-card li {
+      margin: 4px 0;
+    }
+
+    .contact-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .contact-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+
+    .contact-link:hover {
+      background: var(--accent-bg);
+      border-color: #6EE7B7;
+      text-decoration: none;
+    }
+
+    .contact-link svg {
+      flex: 0 0 auto;
+      width: 16px;
+      height: 16px;
+      color: var(--accent);
+    }
+
+    .site-footer {
+      padding: 24px 0 40px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .footer-links a {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .footer-links a:hover {
+      color: var(--accent-dark);
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .toc {
+        position: static;
+      }
+
+      .toc ol {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 16px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding: 0 16px;
+      }
+
+      .site-header {
+        padding: 12px 0;
+      }
+
+      .header-inner {
+        gap: 12px;
+      }
+
+      .brand-text span {
+        display: none;
+      }
+
+      .top-nav {
+        width: 100%;
+        justify-content: center;
+      }
+
+      .hero {
+        padding: 32px 0 16px;
+      }
+
+      .lead {
+        font-size: 16px;
+      }
+
+      .section {
+        padding: 22px 18px;
+      }
+
+      .section h2 {
+        font-size: 20px;
+      }
+
+      .info-grid,
+      .tariff-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .tariff-card.wide {
+        grid-column: auto;
+      }
+
+      .toc ol {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media print {
+      body {
+        background: #FFFFFF;
+      }
+
+      .site-header,
+      .toc,
+      .site-footer,
+      .skip-link {
+        display: none;
+      }
+
+      .container {
+        max-width: none;
+        padding: 0;
+      }
+
+      .layout {
+        display: block;
+      }
+
+      .hero {
+        padding-top: 0;
+      }
+
+      .section {
+        padding: 0 0 16px;
+        border: 0;
+        box-shadow: none;
+        break-inside: avoid;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержанию</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="privacy-policy.html" aria-label="BanquetOS — правовая информация">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3L4 7v5c0 4.4 3.4 7.7 8 9 4.6-1.3 8-4.6 8-9V7l-8-4z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>BanquetOS</strong>
+          <span>Правовая информация</span>
+        </span>
+      </a>
+      <nav class="top-nav" aria-label="Правовые документы">
+        <a class="nav-link" href="privacy-policy.html">Политика</a>
+        <a class="nav-link is-active" href="terms.html" aria-current="page">Соглашение</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <section class="hero">
+      <span class="badge">Пользовательское соглашение</span>
+      <h1>Пользовательское соглашение BanquetOS</h1>
+      <p class="lead">Условия использования приложения BanquetOS: лицензия, тарифы и лимиты, оплата вне приложения и возвраты, правила работы с AI-функциями, интеллектуальная собственность и ответственность сторон.</p>
+      <div class="meta-row">
+        <span class="meta-chip">Редакция от 23.12.2026</span>
+        <span class="meta-chip">Вступает в силу 23.12.2026</span>
+        <span class="meta-chip">Оператор: Головко Евгений Олегович</span>
+      </div>
+    </section>
+
+    <div class="layout">
+      <aside class="toc" aria-label="Содержание">
+        <p class="toc-title">Содержание</p>
+        <ol>
+          <li><a href="#general">Общие положения</a></li>
+          <li><a href="#terms">Термины</a></li>
+          <li><a href="#subject">Предмет и лицензия</a></li>
+          <li><a href="#account">Регистрация и аккаунт</a></li>
+          <li><a href="#tariffs">Тарифы и лимиты</a></li>
+          <li><a href="#payment">Оплата, активация и возвраты</a></li>
+          <li><a href="#rules">Правила использования</a></li>
+          <li><a href="#ip">Контент и интеллектуальная собственность</a></li>
+          <li><a href="#ai">AI-функции</a></li>
+          <li><a href="#availability">Доступность и изменения</a></li>
+          <li><a href="#liability">Ответственность</a></li>
+          <li><a href="#privacy">Персональные данные</a></li>
+          <li><a href="#disputes">Споры и применимое право</a></li>
+          <li><a href="#final">Прочие условия и контакты</a></li>
+        </ol>
+        <div class="toc-contact">
+          <p>Поддержка</p>
+          <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a>
+          <a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a>
+        </div>
+      </aside>
+
+      <article class="document">
+        <section id="general" class="section">
+          <h2><span class="num">01</span> Общие положения</h2>
+          <p>Настоящее Пользовательское соглашение (далее — Соглашение) регулирует использование мобильного приложения BanquetOS (далее — Приложение) и связанных с ним сервисов. Соглашение заключается между Головко Евгением Олеговичем, физическим лицом, Республика Беларусь (далее — Оператор), и лицом, использующим Приложение (далее — Пользователь, вы).</p>
+          <p>Соглашение вступает в силу 23 декабря 2026 г. Оно применяется вместе с <a href="privacy-policy.html">Политикой конфиденциальности</a>, которая является неотъемлемой частью Соглашения.</p>
+          <p>Устанавливая, запуская или используя Приложение, создавая учётную запись либо активируя лицензию, вы подтверждаете, что ознакомились с Соглашением и принимаете его условия. Если вы не согласны с условиями, не используйте Приложение.</p>
+          <p>Приложение является B2B companion-приложением для профессионального использования. Пользователь подтверждает, что достиг 18 лет и обладает необходимой дееспособностью. Если Пользователь действует от имени организации, он подтверждает, что уполномочен заключить Соглашение и использовать Приложение в интересах такой организации.</p>
+          <p>Соглашение регулируется законодательством Республики Беларусь с учётом императивных норм, применимых к Пользователю в силу закона.</p>
+        </section>
+
+        <section id="terms" class="section">
+          <h2><span class="num">02</span> Термины</h2>
+          <ul>
+            <li><strong>Приложение</strong> — мобильное приложение BanquetOS для Android, распространяемое через Google Play, включая его обновления и связанные серверные компоненты.</li>
+            <li><strong>Оператор</strong> — Головко Евгений Олегович, физическое лицо, Республика Беларусь.</li>
+            <li><strong>Пользователь</strong> — лицо, использующее Приложение, в том числе от имени организации.</li>
+            <li><strong>Учётная запись</strong> — запись пользователя в Supabase Auth, связанная с email и Supabase user id.</li>
+            <li><strong>Устройство</strong> — мобильное устройство, на котором используется Приложение и которое привязано к лицензии через device_id.</li>
+            <li><strong>Лицензионный ключ</strong> — уникальный ключ активации, предоставляемый Оператором для доступа к оплаченному тарифу.</li>
+            <li><strong>Тариф</strong> — набор условий использования Приложения: срок, количество устройств и лимит AI-распознаваний.</li>
+            <li><strong>AI-функции</strong> — функции распознавания и обработки запросов с использованием Google Gemini API через Cloudflare Worker.</li>
+            <li><strong>Пользовательский контент</strong> — данные, которые Пользователь вносит, загружает или создаёт в Приложении, включая данные синхронизации, текст запросов, фото, PDF и иные материалы.</li>
+          </ul>
+        </section>
+
+        <section id="subject" class="section">
+          <h2><span class="num">03</span> Предмет и лицензия</h2>
+          <p>Оператор предоставляет Пользователю ограниченную, неисключительную, непередаваемую, отзывную лицензию на использование Приложения на территории действия Соглашения в течение срока действия лицензии и в пределах выбранного тарифа.</p>
+          <p>Лицензия предоставляется для внутренних профессиональных целей Пользователя или организации, которую он представляет. Использование Приложения допускается только на устройствах, привязанных к лицензии, и в пределах лимитов тарифа.</p>
+          <p>Оператор сохраняет все права на Приложение, за исключением прямо предоставленных по Соглашению прав. Исходный код, серверные компоненты, база данных и инфраструктура Оператора не передаются Пользователю.</p>
+          <p>Для работы Приложения требуется интернет, совместимое устройство и доступность сторонних сервисов (Supabase, Cloudflare, Google Gemini, GitHub Pages, Google Play). Оператор не отвечает за сбои сторонних сервисов, за исключением случаев, предусмотренных законом.</p>
+          <p>Оператор вправе выпускать обновления, изменять состав функций и требования к устройствам. Существенные изменения, ухудшающие оплаченный функционал, по возможности вводятся с предварительным уведомлением; текущий оплаченный период регулируется разделом 6.</p>
+        </section>
+
+        <section id="account" class="section">
+          <h2><span class="num">04</span> Регистрация и аккаунт</h2>
+          <p>Для доступа к синхронизации, лицензии и AI-функциям Пользователь создаёт учётную запись, указывая действительный email и пароль. Пользователь обязуется предоставлять достоверные сведения и своевременно обновлять их.</p>
+          <p>Пользователь самостоятельно обеспечивает конфиденциальность пароля, JWT и refresh-токенов, а также безопасность своего устройства. Все действия, совершённые через учётную запись, считаются действиями Пользователя, если он не сообщил Оператору о несанкционированном доступе.</p>
+          <p>О подозрении на несанкционированный доступ необходимо немедленно сообщить в поддержку: <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a> или <a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a>. Мы рекомендуем сменить пароль через функцию сброса.</p>
+          <p>Количество устройств, которые можно привязать к одной учётной записи или лицензии, определяется тарифом. Перенос лицензии на другое устройство осуществляется через поддержку в пределах тарифа; Оператор вправе запросить подтверждение владения аккаунтом.</p>
+          <p>Удаление аккаунта и данных выполняется по запросу в поддержку в порядке, описанном в <a href="privacy-policy.html#deletion">Политике конфиденциальности</a>.</p>
+        </section>
+
+        <section id="tariffs" class="section">
+          <h2><span class="num">05</span> Тарифы и лимиты</h2>
+          <p>BanquetOS распространяется по модели B2B Companion App. Внутри Приложения нет ценников, кнопок покупки и платёжных шлюзов; оплата производится вне Приложения. Магазинный биллинг Google Play или App Store не используется.</p>
+          <div class="tariff-grid">
+            <div class="tariff-card">
+              <h3>Trial</h3>
+              <p class="tariff-price">Бесплатно <small>· 14 дней</small></p>
+              <ul>
+                <li>1 устройство;</li>
+                <li>30 AI-распознаваний всего за пробный период;</li>
+                <li>предоставляется однократно.</li>
+              </ul>
+            </div>
+            <div class="tariff-card featured">
+              <h3>Start</h3>
+              <p class="tariff-price">29 BYN/мес <small>или 290 BYN/год</small></p>
+              <ul>
+                <li>1 устройство;</li>
+                <li>300 AI-распознаваний в месяц.</li>
+              </ul>
+            </div>
+            <div class="tariff-card featured">
+              <h3>Chef</h3>
+              <p class="tariff-price">59 BYN/мес <small>или 590 BYN/год</small></p>
+              <ul>
+                <li>3 устройства;</li>
+                <li>1000 AI-распознаваний в месяц.</li>
+              </ul>
+            </div>
+            <div class="tariff-card featured">
+              <h3>Catering</h3>
+              <p class="tariff-price">119 BYN/мес <small>или 1190 BYN/год</small></p>
+              <ul>
+                <li>10 устройств;</li>
+                <li>3000 AI-распознаваний в месяц.</li>
+              </ul>
+            </div>
+            <div class="tariff-card wide">
+              <h3>Unlimited</h3>
+              <p class="tariff-price">Служебный тариф <small>· бесплатно, без лимитов</small></p>
+              <ul>
+                <li>Предоставляется Оператором по согласованию; не является публичным платным тарифом.</li>
+                <li>Без ограничения количества устройств и AI-распознаваний, если иное не согласовано.</li>
+              </ul>
+            </div>
+          </div>
+          <p>Пробный период Trial действует 14 календарных дней с момента активации, включает 1 устройство и 30 AI-распознаваний всего. Факт использования Trial фиксируется флагом <code>trial_used</code>; повторное создание аккаунтов и иные попытки обойти однократность Trial запрещены.</p>
+          <p>Лимит AI-распознаваний: Start — 300 в месяц, Chef — 1000 в месяц, Catering — 3000 в месяц, Unlimited — без лимита. Неиспользованные распознавания не переносятся на следующий месяц, если иное прямо не согласовано с Оператором. При исчерпании лимита AI-функции могут быть недоступны до следующего периода или изменения тарифа.</p>
+          <p>Тарифы, цены и лимиты могут быть изменены для будущих периодов. Изменение не затрагивает уже оплаченный период, если иное не согласовано с Пользователем. Актуальные условия предоставляются Оператором при выставлении счёта или активации лицензии.</p>
+        </section>
+
+        <section id="payment" class="section">
+          <h2><span class="num">06</span> Оплата, активация и возвраты</h2>
+          <h3>6.1. Оплата вне Приложения</h3>
+          <p>Оплата производится вне Приложения: через ЕРИП (E-POS, ExpressPay, bePaid), по счёту или безналичным переводом. Оператор получает подтверждение оплаты, сведения о тарифе и сроке лицензии. Номера банковских карт и банковские реквизиты обрабатываются банками и платёжными организациями; Приложение и Оператор не собирают и не хранят их.</p>
+          <p>После подтверждения оплаты Оператор предоставляет лицензионный ключ или активирует корпоративную лицензию через Cloudflare Worker и Supabase. Лицензионный ключ является конфиденциальным, привязан к тарифу и сроку и не подлежит передаче третьим лицам.</p>
+
+          <h3>6.2. Возврат средств</h3>
+          <p>Возврат осуществляется по обращению в поддержку в течение 14 календарных дней с момента оплаты, если лицензионный ключ не был активирован. После активации ключа возврат рассматривается индивидуально с учётом фактического использования, причины обращения и применимого законодательства.</p>
+          <p>Для возврата напишите на <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a> или в Telegram <a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a>. Укажите email аккаунта, дату и сумму платежа, тариф, а при необходимости приложите документ об оплате. Мы сообщим о решении и при необходимости запросим дополнительные сведения.</p>
+          <p>Возврат производится тем же способом, которым была произведена оплата, если это возможно, или иным способом по согласованию с Пользователем. Срок зачисления зависит от банка или платёжной организации и законодательства.</p>
+          <p>Trial предоставляется бесплатно; возврат за Trial не предусмотрен. При нарушении Правил использования возврат может быть отклонён в пределах, допускаемых законом.</p>
+
+          <h3>6.3. Недоступность сервиса</h3>
+          <p>Если Приложение временно недоступно по вине Оператора, обратитесь в поддержку; мы рассмотрим обращение индивидуально. Настоящий раздел не ограничивает обязательные права потребителей, если они применимы к Пользователю.</p>
+        </section>
+
+        <section id="rules" class="section">
+          <h2><span class="num">07</span> Правила использования</h2>
+          <p>Пользователь обязуется использовать Приложение законно и добросовестно, соблюдать Соглашение, законодательство Республики Беларусь и страны проживания, правила Google Play, а также условия сторонних сервисов (Supabase, Cloudflare, Google Gemini API).</p>
+          <p>Запрещается:</p>
+          <ul>
+            <li>распространять, продавать, сдавать в аренду, сублицензировать Приложение или предоставлять доступ к нему третьим лицам без согласия Оператора;</li>
+            <li>копировать, декомпилировать, дизассемблировать, модифицировать Приложение, обходить технические средства защиты, лицензионные проверки, лимиты устройств, AI-распознаваний или Trial;</li>
+            <li>создавать несколько аккаунтов для повторного получения Trial, подделывать device_id, лицензионные ключи или документы об оплате;</li>
+            <li>вмешиваться в работу Приложения, Cloudflare Worker, Supabase или иной инфраструктуры, пытаться получить несанкционированный доступ, перебирать пароли и ключи, создавать чрезмерную нагрузку или DoS-атаки;</li>
+            <li>извлекать исходный код, промпты, серверные секреты или базы данных, использовать автоматизированные средства для массового сбора информации;</li>
+            <li>загружать вирусы и вредоносный код, материалы, нарушающие права третьих лиц, персональные данные без законного основания или коммерческую тайну;</li>
+            <li>использовать AI-функции для создания незаконного, дискриминационного или опасного контента, а также для решений, требующих профессиональной проверки (медицина, безопасность продуктов, юридические вопросы), без участия человека;</li>
+            <li>выдавать себя за Оператора или иных лиц, отправлять спам и вводить пользователей в заблуждение;</li>
+            <li>нарушать права интеллектуальной собственности Оператора или третьих лиц.</li>
+          </ul>
+          <p>При нарушении Оператор вправе ограничить или приостановить доступ, отозвать лицензию, заблокировать аккаунт или устройство, отказать в возврате в пределах закона и обратиться в компетентные органы. Где это возможно, мы предварительно уведомляем Пользователя и даём возможность устранить нарушение. Эти меры не ограничивают обязательные права Пользователя, установленные законом.</p>
+        </section>
+
+        <section id="ip" class="section">
+          <h2><span class="num">08</span> Контент и интеллектуальная собственность</h2>
+          <p>Исключительные права на Приложение, исходный код, дизайн, интерфейсы, тексты, графику, товарные знаки BanquetOS и документацию принадлежат Оператору или его лицензиарам. Пользователю предоставляется только ограниченное право использования по Соглашению; иные права не передаются.</p>
+          <p>Пользовательский контент остаётся собственностью Пользователя или его правообладателя. Загружая или создавая контент, Пользователь предоставляет Оператору неисключительное, безвозмездное, ограниченное право хранить, обрабатывать, передавать по HTTPS обработчикам (Supabase, Cloudflare, Google Gemini), кешировать и отображать его исключительно для работы Приложения. Это право действует в течение срока использования Приложения и прекращается после удаления данных, за исключением копий в резервных копиях и случаев, предусмотренных законом.</p>
+          <p>Пользователь гарантирует, что обладает правами на контент и необходимыми согласиями третьих лиц для его обработки, в том числе через AI-функции. Пользователь несёт ответственность за содержание и законность такого контента.</p>
+          <p>AI-результаты могут совпадать с результатами других пользователей и не гарантируют уникальность или охраноспособность. Права на такие результаты определяются применимым законодательством и условиями Google Gemini API. Пользователь использует AI-результаты на свой риск и под свою ответственность.</p>
+          <p>Отправляя отзывы и предложения, Пользователь разрешает Оператору использовать их для развития Приложения без выплаты вознаграждения и без раскрытия конфиденциальной информации. Не отправляйте в отзывах персональные данные и коммерческую тайну.</p>
+        </section>
+
+        <section id="ai" class="section">
+          <h2><span class="num">09</span> AI-функции</h2>
+          <p>AI-функции работают на базе Google Gemini API через Cloudflare Worker. Запросы могут кешироваться в Cloudflare KV. Доступность AI-функций зависит от сторонних сервисов, интернета, состояния устройства и лимитов тарифа.</p>
+          <p>AI-ответы носят вспомогательный характер. Они могут содержать ошибки, неточности, устаревшие сведения, не учитывать аллергены, санитарные нормы, себестоимость или особенности производства. Перед использованием результата проверяйте его вручную; окончательное решение принимает Пользователь.</p>
+          <p>Запрещается использовать AI-функции для целей, указанных в разделе 7, а также отправлять в запросах пароли, платёжные реквизиты, особые категории персональных данных и данные третьих лиц без законного основания.</p>
+          <p>Лимиты AI-распознаваний: Trial — 30 всего, Start — 300 в месяц, Chef — 1000 в месяц, Catering — 3000 в месяц, Unlimited — без лимита. При превышении лимита AI-функции могут быть недоступны до следующего периода или изменения тарифа. Оператор вправе приостанавливать AI-функции при злоупотреблениях, технических ограничениях или требованиях закона.</p>
+          <p>Оператор не гарантирует сохранение конкретных AI-ответов: кеш может быть очищен, в том числе по запросу Пользователя или при удалении аккаунта.</p>
+        </section>
+
+        <section id="availability" class="section">
+          <h2><span class="num">10</span> Доступность и изменения</h2>
+          <p>Мы стремимся обеспечивать стабильную работу Приложения, но не гарантируем бесперебойный доступ. Возможны перерывы из-за обновлений, технического обслуживания, сбоев Cloudflare, Supabase, Google Gemini, GitHub Pages, интернета или устройства. Плановые работы по возможности проводятся с уведомлением.</p>
+          <p>Оператор вправе изменять, добавлять или удалять функции Приложения, выпускать обновления и менять требования к устройствам. Существенные изменения, ухудшающие оплаченный функционал, по возможности вводятся с предварительным уведомлением; условия возврата определяются разделом 6 и применимым законодательством.</p>
+          <p>Оператор вправе приостановить или прекратить доступ при нарушении Соглашения, угрозе безопасности, требовании закона или прекращении поддержки Приложения. При прекращении по инициативе Оператора без нарушения Соглашения Пользователем условия возврата определяются разделом 6 и законом.</p>
+          <p>Пользователь может прекратить использование Приложения в любой момент, удалив Приложение и запросив удаление аккаунта. Удаление Приложения с устройства не удаляет автоматически аккаунт и данные синхронизации; для их удаления обратитесь в поддержку.</p>
+        </section>
+
+        <section id="liability" class="section">
+          <h2><span class="num">11</span> Ответственность</h2>
+          <p>Приложение предоставляется «как есть» и «как доступно» в пределах, допускаемых применимым законодательством. Оператор не гарантирует отсутствие ошибок, бесперебойную работу, совместимость с конкретным устройством, сохранность данных на устройстве и точность AI-ответов.</p>
+          <p>Оператор не несёт ответственности за косвенные убытки, упущенную выгоду и потерю данных, возникшие вследствие действий или бездействия Пользователя, неправильного использования Приложения, сбоев сторонних сервисов, вирусов или взлома, ошибок AI-функций, платежей вне Приложения, а также контента Пользователя. Это не исключает ответственности, которую нельзя ограничить по закону.</p>
+          <p>Пользователь несёт ответственность за нарушение Соглашения, законодательства и прав третьих лиц, загруженный контент и использование AI-результатов.</p>
+          <p>Совокупная ответственность Оператора ограничивается суммой, фактически уплаченной Пользователем за последний оплаченный период, в пределах, допускаемых законом. Ограничение не применяется к умышленной вине, грубой неосторожности, вреду жизни или здоровью и обязательным правам потребителей.</p>
+          <p>Ничто в Соглашении не ограничивает обязательные права Пользователя, установленные применимым законодательством, если они применимы к отношениям сторон.</p>
+        </section>
+
+        <section id="privacy" class="section">
+          <h2><span class="num">12</span> Персональные данные</h2>
+          <p>Обработка персональных данных регулируется <a href="privacy-policy.html">Политикой конфиденциальности</a>, которая является неотъемлемой частью Соглашения. Используя Приложение, Пользователь подтверждает, что ознакомился с Политикой.</p>
+          <p>Если Пользователь передаёт данные работников, клиентов или иных третьих лиц, он гарантирует наличие законного основания и необходимых согласий. Не отправляйте особые категории данных, пароли и платёжные реквизиты.</p>
+          <p>Запросы на удаление аккаунта и данных, а также вопросы о реализации прав направляйте на <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a>.</p>
+        </section>
+
+        <section id="disputes" class="section">
+          <h2><span class="num">13</span> Споры и применимое право</h2>
+          <p>Соглашение регулируется законодательством Республики Беларусь. Если Пользователь является потребителем и законом страны его проживания предусмотрены императивные нормы, они применяются в части, не допускающей ограничения прав Пользователя.</p>
+          <p>До обращения в суд Пользователь направляет письменную претензию на <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a>. Срок ответа на претензию — 30 календарных дней с момента получения. Если спор не урегулирован, он рассматривается судом по месту нахождения Оператора (Республика Беларусь), если иное не установлено обязательными нормами законодательства. Для Пользователей-потребителей сохраняется право на суд по месту жительства, если это предусмотрено законом.</p>
+          <p>Применимое право и подсудность не лишают Пользователя прав, гарантированных императивными нормами его страны.</p>
+        </section>
+
+        <section id="final" class="section">
+          <h2><span class="num">14</span> Прочие условия и контакты</h2>
+          <p>Соглашение вместе с Политикой конфиденциальности и условиями тарифа составляет полное соглашение сторон. Если какое-либо условие признано недействительным, остальные условия остаются в силе. Неиспользование права не означает отказа от него.</p>
+          <p>Оператор вправе уступить права и обязанности по Соглашению правопреемнику при передаче Приложения или бизнеса, уведомив Пользователей, если это требуется законом. Пользователь не вправе передавать свои права по Соглашению без согласия Оператора.</p>
+          <p>Стороны освобождаются от ответственности за неисполнение обязательств вследствие обстоятельств непреодолимой силы, возникших после принятия Соглашения: стихийных бедствий, военных действий, сбоев инфраструктуры, действий властей и иных чрезвычайных обстоятельств.</p>
+          <p>Изменения Соглашения публикуются на этой странице с указанием даты вступления в силу. Существенные изменения, затрагивающие платные функции, по возможности публикуются заранее, как правило, не менее чем за 5 календарных дней. Продолжение использования Приложения после вступления изменений в силу означает согласие с новой редакцией; если Пользователь не согласен, он прекращает использование Приложения.</p>
+          <p>Уведомления могут направляться на email, указанный в аккаунте, размещаться в Приложении или на этой странице. Предыдущие редакции Соглашения предоставляются по запросу.</p>
+          <p>По вопросам использования Приложения, лицензий, оплаты и возвратов свяжитесь с Оператором.</p>
+          <div class="contact-box">
+            <a class="contact-link" href="mailto:pilot669966@gmail.com">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2"/>
+                <path d="M3 7l9 6 9-6"/>
+              </svg>
+              pilot669966@gmail.com
+            </a>
+            <a class="contact-link" href="https://t.me/golovkojenia" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 4L3 11l6 2 2 6 3-4 5 3 2-14z"/>
+              </svg>
+              @golovkojenia
+            </a>
+          </div>
+          <p style="margin-top: 16px;">Оператор: Головко Евгений Олегович, физическое лицо, Республика Беларусь. См. также <a href="privacy-policy.html">Политику конфиденциальности BanquetOS</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>© 2026 BanquetOS. Оператор: Головко Евгений Олегович, Республика Беларусь.</span>
+      <nav class="footer-links" aria-label="Документы">
+        <a href="privacy-policy.html">Политика конфиденциальности</a>
+        <a href="terms.html">Пользовательское соглашение</a>
+        <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

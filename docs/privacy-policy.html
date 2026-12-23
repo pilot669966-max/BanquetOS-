@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Политика конфиденциальности BanquetOS: какие данные собирает приложение, зачем, кому передаются данные, сроки хранения и как удалить аккаунт.">
+  <meta name="color-scheme" content="light">
+  <title>Политика конфиденциальности — BanquetOS</title>
+  <style>
+    :root {
+      --bg: #F8F9FA;
+      --surface: #FFFFFF;
+      --surface-soft: #F1F5F9;
+      --border: #E2E8F0;
+      --text: #1E293B;
+      --text-soft: #334155;
+      --muted: #64748B;
+      --muted-light: #94A3B8;
+      --accent: #059669;
+      --accent-dark: #047857;
+      --accent-soft: #D1FAE5;
+      --accent-bg: #ECFDF5;
+      --blue: #2563EB;
+      --blue-dark: #1D4ED8;
+      --blue-soft: #DBEAFE;
+      --amber: #B45309;
+      --amber-soft: #FEF3C7;
+      --amber-bg: #FFFBEB;
+      --radius: 16px;
+      --radius-sm: 12px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--blue);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    a:focus-visible {
+      outline: 3px solid rgba(37, 99, 235, 0.35);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      z-index: 100;
+      padding: 10px 16px;
+      background: var(--text);
+      color: #FFFFFF;
+      border-radius: 0 0 12px 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .skip-link:focus {
+      left: 0;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      padding: 16px 0;
+      background: rgba(248, 249, 250, 0.92);
+      border-bottom: 1px solid var(--border);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--text);
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      color: var(--accent-dark);
+    }
+
+    .brand-mark svg {
+      width: 22px;
+      height: 22px;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.2;
+    }
+
+    .brand-text strong {
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-text span {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .top-nav {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+
+    .nav-link {
+      padding: 8px 16px;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .nav-link:hover {
+      color: var(--text);
+      background: var(--surface-soft);
+      text-decoration: none;
+    }
+
+    .nav-link.is-active {
+      color: var(--accent-dark);
+      background: var(--accent-soft);
+    }
+
+    .hero {
+      max-width: 880px;
+      padding: 48px 0 24px;
+    }
+
+    .badge {
+      display: inline-block;
+      margin-bottom: 16px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-dark);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(30px, 5vw, 44px);
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--muted);
+      font-size: 18px;
+      line-height: 1.6;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 24px;
+    }
+
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 32px;
+      align-items: start;
+      padding-bottom: 56px;
+    }
+
+    .toc {
+      position: sticky;
+      top: 92px;
+      padding: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .toc-title {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .toc ol {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      counter-reset: toc;
+    }
+
+    .toc li {
+      margin: 0;
+      counter-increment: toc;
+    }
+
+    .toc li a {
+      display: flex;
+      gap: 8px;
+      padding: 7px 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    .toc li a::before {
+      content: counter(toc, decimal-leading-zero);
+      flex: 0 0 auto;
+      padding-top: 1px;
+      color: var(--muted-light);
+      font-size: 12px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .toc li a:hover {
+      color: var(--accent-dark);
+      text-decoration: none;
+    }
+
+    .toc-contact {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .toc-contact p {
+      margin: 0 0 4px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .document {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .section {
+      padding: 28px 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      scroll-margin-top: 96px;
+    }
+
+    .section h2 {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin: 0 0 16px;
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+    }
+
+    .num {
+      flex: 0 0 auto;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .section h3 {
+      margin: 24px 0 8px;
+      font-size: 17px;
+      font-weight: 700;
+      line-height: 1.4;
+    }
+
+    .section p {
+      margin: 0 0 12px;
+      color: var(--text-soft);
+    }
+
+    .section p:last-child {
+      margin-bottom: 0;
+    }
+
+    .section ul,
+    .section ol {
+      margin: 0 0 12px;
+      padding-left: 22px;
+      color: var(--text-soft);
+    }
+
+    .section li {
+      margin: 6px 0;
+    }
+
+    .section li::marker {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .note {
+      margin: 16px 0;
+      padding: 14px 16px;
+      background: var(--accent-bg);
+      border-left: 4px solid var(--accent);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      color: #065F46;
+      font-size: 14px;
+    }
+
+    .note strong {
+      color: #064E3B;
+    }
+
+    .note.warn {
+      background: var(--amber-bg);
+      border-left-color: #D97706;
+      color: #92400E;
+    }
+
+    .note.warn strong {
+      color: #78350F;
+    }
+
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin: 16px 0;
+    }
+
+    .info-card {
+      padding: 16px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .info-card .label {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .info-card .value {
+      display: block;
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    .table-wrap {
+      margin: 16px 0;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      -webkit-overflow-scrolling: touch;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    th,
+    td {
+      padding: 12px 14px;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--surface-soft);
+      color: var(--text-soft);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    td {
+      color: var(--text-soft);
+    }
+
+    .contact-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .contact-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+
+    .contact-link:hover {
+      background: var(--accent-bg);
+      border-color: #6EE7B7;
+      text-decoration: none;
+    }
+
+    .contact-link svg {
+      flex: 0 0 auto;
+      width: 16px;
+      height: 16px;
+      color: var(--accent);
+    }
+
+    .site-footer {
+      padding: 24px 0 40px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .footer-links a {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .footer-links a:hover {
+      color: var(--accent-dark);
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .toc {
+        position: static;
+      }
+
+      .toc ol {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 16px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding: 0 16px;
+      }
+
+      .site-header {
+        padding: 12px 0;
+      }
+
+      .header-inner {
+        gap: 12px;
+      }
+
+      .brand-text span {
+        display: none;
+      }
+
+      .top-nav {
+        width: 100%;
+        justify-content: center;
+      }
+
+      .hero {
+        padding: 32px 0 16px;
+      }
+
+      .lead {
+        font-size: 16px;
+      }
+
+      .section {
+        padding: 22px 18px;
+      }
+
+      .section h2 {
+        font-size: 20px;
+      }
+
+      .info-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .toc ol {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media print {
+      body {
+        background: #FFFFFF;
+      }
+
+      .site-header,
+      .toc,
+      .site-footer,
+      .skip-link {
+        display: none;
+      }
+
+      .container {
+        max-width: none;
+        padding: 0;
+      }
+
+      .layout {
+        display: block;
+      }
+
+      .hero {
+        padding-top: 0;
+      }
+
+      .section {
+        padding: 0 0 16px;
+        border: 0;
+        box-shadow: none;
+        break-inside: avoid;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержанию</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="privacy-policy.html" aria-label="BanquetOS — правовая информация">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3L4 7v5c0 4.4 3.4 7.7 8 9 4.6-1.3 8-4.6 8-9V7l-8-4z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>BanquetOS</strong>
+          <span>Правовая информация</span>
+        </span>
+      </a>
+      <nav class="top-nav" aria-label="Правовые документы">
+        <a class="nav-link is-active" href="privacy-policy.html" aria-current="page">Политика</a>
+        <a class="nav-link" href="terms.html">Соглашение</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <section class="hero">
+      <span class="badge">Политика конфиденциальности</span>
+      <h1>Политика конфиденциальности BanquetOS</h1>
+      <p class="lead">Какие данные получает BanquetOS, зачем они нужны, кому передаются и как вы можете управлять ими. Документ описывает актуальную архитектуру: мобильное приложение, Supabase, Cloudflare Worker, Google Gemini API и страницы на GitHub Pages.</p>
+      <div class="meta-row">
+        <span class="meta-chip">Редакция от 23.12.2026</span>
+        <span class="meta-chip">Вступает в силу 23.12.2026</span>
+        <span class="meta-chip">Оператор: Головко Евгений Олегович</span>
+      </div>
+    </section>
+
+    <div class="layout">
+      <aside class="toc" aria-label="Содержание">
+        <p class="toc-title">Содержание</p>
+        <ol>
+          <li><a href="#general">Общие положения</a></li>
+          <li><a href="#operator">Оператор и контакты</a></li>
+          <li><a href="#data">Какие данные обрабатываются</a></li>
+          <li><a href="#purposes">Цели и правовые основания</a></li>
+          <li><a href="#retention">Хранение и сроки</a></li>
+          <li><a href="#processors">Обработчики и передача</a></li>
+          <li><a href="#cross-border">Трансграничная передача</a></li>
+          <li><a href="#ai">AI-функции и контент</a></li>
+          <li><a href="#security">Безопасность</a></li>
+          <li><a href="#rights">Ваши права</a></li>
+          <li><a href="#deletion">Удаление аккаунта и данных</a></li>
+          <li><a href="#minors">Несовершеннолетние</a></li>
+          <li><a href="#changes">Изменения политики</a></li>
+          <li><a href="#contacts">Контакты</a></li>
+        </ol>
+        <div class="toc-contact">
+          <p>Вопросы по данным</p>
+          <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a>
+          <a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a>
+        </div>
+      </aside>
+
+      <article class="document">
+        <section id="general" class="section">
+          <h2><span class="num">01</span> Общие положения</h2>
+          <p>Настоящая Политика конфиденциальности (далее — Политика) определяет порядок обработки и защиты персональных данных пользователей мобильного приложения BanquetOS (далее — Приложение), а также страниц подтверждения email, сброса пароля и правовых документов, размещённых на GitHub Pages (далее — Страницы).</p>
+          <p>Оператором персональных данных является Головко Евгений Олегович, физическое лицо, Республика Беларусь (далее — Оператор, мы). Политика применяется к данным, которые Оператор получает при установке, регистрации и использовании Приложения, обращении в поддержку и посещении Страниц.</p>
+          <p>Приложение является B2B companion-приложением для профессионального использования. Если вы используете Приложение от имени организации, вы подтверждаете, что уполномочены принимать настоящую Политику и давать согласия на обработку данных в необходимом объёме.</p>
+          <p>Используя Приложение или создавая учётную запись, вы подтверждаете, что ознакомились с Политикой. Если вы не согласны с её условиями, прекратите использование Приложения.</p>
+          <p>Термины «персональные данные», «обработка» и «субъект данных» используются в значении применимого законодательства, включая Закон Республики Беларусь от 07.05.2021 № 99-З «О защите персональных данных».</p>
+        </section>
+
+        <section id="operator" class="section">
+          <h2><span class="num">02</span> Оператор и контакты</h2>
+          <div class="info-grid">
+            <div class="info-card">
+              <span class="label">Оператор</span>
+              <span class="value">Головко Евгений Олегович</span>
+            </div>
+            <div class="info-card">
+              <span class="label">Статус</span>
+              <span class="value">Физическое лицо, Республика Беларусь</span>
+            </div>
+            <div class="info-card">
+              <span class="label">Email поддержки и запросов по данным</span>
+              <span class="value"><a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a></span>
+            </div>
+            <div class="info-card">
+              <span class="label">Telegram</span>
+              <span class="value"><a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a></span>
+            </div>
+            <div class="info-card">
+              <span class="label">Дата вступления в силу</span>
+              <span class="value">23 декабря 2026 г.</span>
+            </div>
+            <div class="info-card">
+              <span class="label">Приложение</span>
+              <span class="value">BanquetOS для Android (Google Play)</span>
+            </div>
+          </div>
+          <p>Запросы по вопросам персональных данных направляйте на <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a> с темой «Персональные данные BanquetOS» или в Telegram <a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a>. Чтобы защитить ваши данные, мы вправе запросить подтверждение личности или доступа к учётной записи, например ответ с email, указанного при регистрации.</p>
+          <p>Мы рассматриваем обращения в срок, установленный применимым законодательством; как правило — в течение 30 календарных дней с момента получения запроса и подтверждения личности.</p>
+        </section>
+
+        <section id="data" class="section">
+          <h2><span class="num">03</span> Какие данные обрабатываются</h2>
+          <p>Состав данных зависит от того, какие функции вы используете. Мы не запрашиваем данные, которые не нужны для работы Приложения.</p>
+
+          <h3>3.1. Учётная запись и аутентификация</h3>
+          <ul>
+            <li>адрес электронной почты (email), указанный при регистрации;</li>
+            <li>идентификатор пользователя Supabase (Supabase user id, UUID);</li>
+            <li>JWT и refresh-токены сессии, которые хранятся на устройстве и используются для авторизации;</li>
+            <li>аутентификационные данные, необходимые для входа, подтверждения email и сброса пароля. Пароль обрабатывается Supabase Auth; Оператор не получает пароль в открытом виде и не хранит его в собственной базе.</li>
+          </ul>
+
+          <h3>3.2. Устройства и лицензии</h3>
+          <ul>
+            <li>идентификатор устройства (device_id), имя устройства, дата регистрации и обновления сведений об устройстве — в таблице <code>public.user_devices</code>;</li>
+            <li>лицензионные данные в таблице <code>public.user_entitlements</code>: тариф, срок действия, статус, дата активации, привязка к устройствам, хеш лицензионного ключа;</li>
+            <li>флаг использования пробного периода <code>trial_used</code>, который хранится в Cloudflare KV;</li>
+            <li>сведения о факте оплаты, тарифе и сроке лицензии, если оплата производилась. Номера банковских карт и банковские реквизиты Приложение не собирает и не хранит.</li>
+          </ul>
+
+          <h3>3.3. Данные синхронизации</h3>
+          <p>В таблице <code>public.chef_sync_data</code> хранится пользовательский контент, который вы создаёте и сохраняете в Приложении для синхронизации между устройствами: например, блюда, меню, технологические карты, ингредиенты, продукты, расчёты и заметки. Не вносите в эти данные сведения, которые не хотите обрабатывать в облачной инфраструктуре.</p>
+
+          <h3>3.4. AI-запросы</h3>
+          <p>При использовании AI-функций вы отправляете текст запросов и промптов, названия продуктов, изображения, PDF-файлы и иные материалы. Запрос формируется в Приложении, проходит через Cloudflare Worker и направляется в Google Gemini API; сгенерированный ответ возвращается в Приложение. Для ускорения работы и снижения нагрузки ответы могут кешироваться в Cloudflare KV. Серверные секреты в Приложение не передаются.</p>
+
+          <h3>3.5. Обращения в поддержку</h3>
+          <p>Если вы обращаетесь в поддержку, мы получаем email, имя или ник в Telegram, содержание сообщения и вложения, которые вы добровольно отправили. Не отправляйте в поддержку пароли, полные номера банковских карт и иные избыточные секреты.</p>
+
+          <h3>3.6. Технические данные</h3>
+          <p>При сетевых запросах инфраструктура Supabase, Cloudflare и GitHub Pages автоматически обрабатывает IP-адрес, дату и время запроса, user-agent, идентификаторы запроса и журналы ошибок. Эти данные используются для работы, безопасности и диагностики; мы не применяем их для рекламы или профилирования. Страницы не используют собственную аналитику, рекламные трекеры и cookie-файлы для отслеживания.</p>
+
+          <div class="note warn">
+            <strong>Важно.</strong> Не отправляйте через AI-функции и не храните в Приложении пароли, платёжные реквизиты, государственные идентификаторы, медицинские сведения и иные особые категории данных, а также персональные данные третьих лиц без законного основания.
+          </div>
+        </section>
+
+        <section id="purposes" class="section">
+          <h2><span class="num">04</span> Цели и правовые основания</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Цель</th>
+                  <th>Какие данные</th>
+                  <th>Основание</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Регистрация, вход, подтверждение email, сброс пароля</td>
+                  <td>email, Supabase user id, JWT и refresh-токены</td>
+                  <td>Исполнение Пользовательского соглашения (договора), принятие мер по запросу пользователя</td>
+                </tr>
+                <tr>
+                  <td>Работа Приложения и синхронизация между устройствами</td>
+                  <td>данные синхронизации, device_id, имя устройства</td>
+                  <td>Исполнение договора; законный интерес в обеспечении работы и безопасности</td>
+                </tr>
+                <tr>
+                  <td>Активация лицензии, пробный период, учёт тарифов и лимитов</td>
+                  <td>лицензионные данные, device_id, факт оплаты, trial_used</td>
+                  <td>Исполнение договора; законный интерес в предотвращении злоупотреблений; выполнение обязанностей по учёту, если применимо</td>
+                </tr>
+                <tr>
+                  <td>AI-функции: распознавание и обработка запросов</td>
+                  <td>AI-запросы, промпты, названия продуктов, фото, PDF, кеш ответов</td>
+                  <td>Исполнение договора и принятие мер по запросу пользователя; при необходимости — согласие</td>
+                </tr>
+                <tr>
+                  <td>Поддержка пользователей</td>
+                  <td>обращения, email, Telegram, вложения</td>
+                  <td>Запрос пользователя, исполнение договора</td>
+                </tr>
+                <tr>
+                  <td>Безопасность, предотвращение мошенничества и злоупотреблений</td>
+                  <td>технические журналы, device_id, trial_used, лицензионные данные</td>
+                  <td>Законный интерес; выполнение юридических обязанностей</td>
+                </tr>
+                <tr>
+                  <td>Исполнение требований законодательства</td>
+                  <td>данные, необходимые для конкретного законного требования</td>
+                  <td>Юридическая обязанность</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Мы не используем ваши данные для рекламы, рассылок без отдельного согласия или продажи третьим лицам. Если рассылка когда-либо будет введена, она будет осуществляться только с вашего согласия и с возможностью отказа.</p>
+          <h3>Правовые основания</h3>
+          <p>В зависимости от применимого права мы обрабатываем данные на основании: исполнения договора (Пользовательского соглашения); согласия субъекта данных, например для отдельных AI-функций или передачи, если оно требуется; законного интереса (безопасность, предотвращение злоупотреблений, защита прав); юридической обязанности. Если к вам применимо законодательство ЕЭЗ (GDPR) или иной юрисдикции, мы учитываем соответствующие основания и права.</p>
+          <p>Отзыв согласия не влияет на законность обработки, осуществлённой до отзыва; после отзыва отдельные функции могут стать недоступны.</p>
+        </section>
+
+        <section id="retention" class="section">
+          <h2><span class="num">05</span> Хранение и сроки</h2>
+          <p>Мы храним данные не дольше, чем это необходимо для целей обработки, исполнения договора и соблюдения требований законодательства.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Категория</th>
+                  <th>Срок хранения</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Учётная запись, сведения об устройствах, синхронизация</td>
+                  <td>В течение срока использования аккаунта; после удаления аккаунта удаляются или обезличиваются, если нет законного основания для дальнейшего хранения.</td>
+                </tr>
+                <tr>
+                  <td>Лицензионные данные и сведения о факте оплаты</td>
+                  <td>В течение срока, необходимого для учёта, защиты прав и исполнения требований законодательства; после удаления аккаунта могут сохраняться в минимальном объёме.</td>
+                </tr>
+                <tr>
+                  <td>Флаг trial_used</td>
+                  <td>До достижения цели предотвращения повторного использования пробного периода; может сохраняться после удаления аккаунта в минимальном или обезличенном виде.</td>
+                </tr>
+                <tr>
+                  <td>Кеш AI-ответов в Cloudflare KV</td>
+                  <td>До истечения срока, установленного технической конфигурацией, либо до удаления или очистки по запросу.</td>
+                </tr>
+                <tr>
+                  <td>Обращения в поддержку</td>
+                  <td>До завершения рассмотрения и срока, необходимого для защиты прав; затем удаляются или обезличиваются.</td>
+                </tr>
+                <tr>
+                  <td>Технические журналы</td>
+                  <td>В течение срока, установленного поставщиками инфраструктуры (Supabase, Cloudflare, GitHub), если более длительный срок не требуется для расследования инцидентов или защиты прав.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Данные могут временно сохраняться в резервных копиях поставщиков инфраструктуры. Они удаляются или перезаписываются в рамках обычного цикла резервного копирования; доступ к ним ограничен.</p>
+          <p>Данные обрабатываются в дата-центрах Supabase, Cloudflare, Google и GitHub. Конкретный регион зависит от настроек сервисов и может находиться за пределами Республики Беларусь; подробнее — в разделе 7.</p>
+        </section>
+
+        <section id="processors" class="section">
+          <h2><span class="num">06</span> Обработчики и передача данных</h2>
+          <p>Мы не продаём персональные данные. Для работы Приложения мы привлекаем поставщиков, которые обрабатывают данные по нашему поручению и в объёме, необходимом для оказания услуг.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Обработчик</th>
+                  <th>Что делает</th>
+                  <th>Какие данные</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Supabase (Supabase Auth, база данных PostgreSQL)</td>
+                  <td>Регистрация и вход, хранение профиля, устройств, данных синхронизации и лицензий</td>
+                  <td>email, Supabase user id, JWT, device_id, chef_sync_data, user_entitlements, технические журналы</td>
+                </tr>
+                <tr>
+                  <td>Cloudflare (Workers, KV)</td>
+                  <td>Проксирование AI-запросов, проверка лицензии и лимитов, хранение trial_used и кеша AI-ответов, защита сервиса</td>
+                  <td>AI-запросы, device_id, лицензионные данные, технические журналы</td>
+                </tr>
+                <tr>
+                  <td>Google Gemini API</td>
+                  <td>Обработка AI-запросов и генерация ответов</td>
+                  <td>текст, промпты, названия продуктов, фото, PDF и иные материалы, отправленные в AI-функциях</td>
+                </tr>
+                <tr>
+                  <td>GitHub Pages</td>
+                  <td>Размещение правовых страниц, страниц подтверждения email и сброса пароля</td>
+                  <td>технические данные посещения (IP-адрес, user-agent, время запроса); данные, введённые на странице сброса пароля, передаются в Supabase</td>
+                </tr>
+                <tr>
+                  <td>Google Play</td>
+                  <td>Распространение Приложения, если оно установлено из Google Play</td>
+                  <td>данные магазина в соответствии с его собственной политикой; Оператор не получает платёжные данные</td>
+                </tr>
+                <tr>
+                  <td>Банки и платёжные организации (ЕРИП, E-POS, ExpressPay, bePaid и другие)</td>
+                  <td>Приём оплаты вне Приложения, если применимо</td>
+                  <td>платёжные данные обрабатываются ими самостоятельно; Оператор получает только подтверждение оплаты, тариф и срок</td>
+                </tr>
+                <tr>
+                  <td>Почтовый провайдер и Telegram</td>
+                  <td>Коммуникация по обращениям и уведомлениям</td>
+                  <td>email, имя или ник в Telegram, содержание обращения</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Перечень может уточняться при замене поставщика; актуальная редакция публикуется на этой странице. Мы требуем от обработчиков соблюдать конфиденциальность и применять разумные меры защиты данных.</p>
+          <p>Мы можем раскрыть данные, если это требуется законным запросом государственного органа, суда или необходимо для защиты прав и безопасности Оператора, пользователей и третьих лиц. При передаче бизнеса или Приложения данные могут быть переданы правопреемнику при условии соблюдения настоящей Политики и уведомления пользователей, если это требуется законом.</p>
+        </section>
+
+        <section id="cross-border" class="section">
+          <h2><span class="num">07</span> Трансграничная передача</h2>
+          <p>Supabase, Cloudflare, Google, GitHub и магазины приложений являются глобальными сервисами, поэтому данные могут обрабатываться за пределами страны вашего проживания, включая Республику Беларусь и другие юрисдикции.</p>
+          <p>Трансграничная передача осуществляется для работы Приложения, AI-функций, хранения и безопасности. Мы принимаем разумные организационные и договорные меры для защиты данных: используем HTTPS/TLS, ограничиваем доступ, храним серверные секреты только на серверной стороне и минимизируем состав передаваемых данных.</p>
+          <p>Если применимое законодательство требует отдельного согласия на трансграничную передачу, мы запрашиваем его в установленном порядке. Без такого согласия отдельные функции могут быть недоступны. Мы не осуществляем трансграничную передачу, если это прямо запрещено применимым правом.</p>
+          <p>Поставщики могут находиться в США, Европейском союзе и других странах; уровень защиты данных в этих странах может отличаться. Мы выбираем поставщиков, которые применяют разумные меры безопасности, но не контролируем их инфраструктуру полностью.</p>
+        </section>
+
+        <section id="ai" class="section">
+          <h2><span class="num">08</span> AI-функции и пользовательский контент</h2>
+          <p>AI-функции работают через Cloudflare Worker и Google Gemini API. В запрос могут входить текст, промпты, названия продуктов, фотографии и PDF-файлы. Результаты могут кешироваться в Cloudflare KV для ускорения работы и снижения нагрузки.</p>
+          <p>Вы отвечаете за законность контента, который отправляете. У вас должны быть основания для передачи персональных данных третьих лиц, если они содержатся в запросе. Не отправляйте особые категории данных, пароли и платёжные реквизиты.</p>
+          <p>AI-ответы могут быть неточными, неполными или устаревшими. Они являются вспомогательным материалом и не заменяют проверку человеком, особенно в вопросах аллергенов, состава, себестоимости, санитарных норм и безопасности. Подробнее — в <a href="terms.html">Пользовательском соглашении</a>.</p>
+          <p>Мы не обучаем собственные модели на ваших AI-запросах и не используем их для рекламы. Обработка запросов в Google регулируется условиями Google Gemini API; мы передаём только данные, необходимые для выполнения запроса.</p>
+          <p>Вы можете запросить удаление AI-кеша через поддержку; кеш также может быть очищен по истечении технического срока или при удалении аккаунта.</p>
+        </section>
+
+        <section id="security" class="section">
+          <h2><span class="num">09</span> Безопасность</h2>
+          <p>Мы применяем разумные правовые, организационные и технические меры для защиты данных: HTTPS/TLS для передачи данных, JWT и разграничение доступа, хранение серверных секретов вне Приложения, ограничение состава передаваемых данных и контроль доступа к инфраструктуре.</p>
+          <p>Пароль обрабатывается Supabase Auth; Оператор не получает его в открытом виде. Серверные ключи и секреты Cloudflare Worker, Supabase и Google Gemini не включаются в состав Приложения.</p>
+          <p>Абсолютная безопасность невозможна. Если вы заметили подозрительную активность в аккаунте, немедленно смените пароль и сообщите в поддержку. Мы уведомляем пользователей и уполномоченные органы об инцидентах в сроки и порядке, установленные применимым законодательством.</p>
+        </section>
+
+        <section id="rights" class="section">
+          <h2><span class="num">10</span> Ваши права</h2>
+          <p>В зависимости от применимого законодательства вы имеете право:</p>
+          <ul>
+            <li>получать сведения об обработке ваших данных и доступ к ним;</li>
+            <li>требовать уточнения, блокирования или удаления данных, если они неполные, устаревшие, неточные или обрабатываются незаконно;</li>
+            <li>отозвать согласие на обработку;</li>
+            <li>возражать против обработки, основанной на законном интересе, и требовать ограничения обработки;</li>
+            <li>получить данные в структурированном формате, если это предусмотрено применимым правом;</li>
+            <li>обжаловать действия или бездействие Оператора в уполномоченном органе.</li>
+          </ul>
+          <p>Для реализации прав напишите на <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a> с темой «Персональные данные BanquetOS» или в Telegram <a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a>. Укажите email аккаунта и суть запроса. Мы можем попросить подтвердить личность или доступ к аккаунту; не отправляйте пароль.</p>
+          <p>Мы отвечаем в течение 30 календарных дней, если законодательство не устанавливает иной срок. Если запрос сложный, мы сообщим о продлении и его причинах.</p>
+          <p>Отзыв согласия не влияет на законность обработки до отзыва. После отзыва отдельные функции могут стать недоступны; обработка, необходимая для исполнения договора или по закону, может быть продолжена.</p>
+          <p>Вы вправе обратиться в уполномоченный орган Республики Беларусь по защите персональных данных (Национальный центр защиты персональных данных) или в компетентный орган страны вашего проживания, если это предусмотрено законом.</p>
+        </section>
+
+        <section id="deletion" class="section">
+          <h2><span class="num">11</span> Удаление аккаунта и данных</h2>
+          <p>Удаление аккаунта и связанных данных осуществляется по запросу в поддержку. Чтобы удалить аккаунт, выполните следующие шаги.</p>
+          <ol>
+            <li>Напишите на <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a> с темой «Удаление аккаунта BanquetOS» или в Telegram <a href="https://t.me/golovkojenia" rel="noopener noreferrer">@golovkojenia</a>.</li>
+            <li>Укажите email, на который зарегистрирован аккаунт, и при необходимости имя устройства. Не отправляйте пароль.</li>
+            <li>Мы подтвердим получение запроса и при необходимости попросим подтвердить доступ к email или аккаунту.</li>
+            <li>После подтверждения удалим или обезличим учётную запись Supabase, записи <code>user_devices</code>, данные <code>chef_sync_data</code>, лицензионные привязки с учётом ограничений ниже и кеш AI-ответов в Cloudflare KV, а также примем меры по удалению данных из резервных копий в рамках их жизненного цикла.</li>
+            <li>Сообщим о завершении на email, с которого поступил запрос, или в переписке Telegram.</li>
+          </ol>
+          <div class="note warn">
+            <strong>Что может сохраниться.</strong> Минимальные сведения о факте оплаты, тарифе и сроке лицензии, а также <code>trial_used</code> или обезличенные идентификаторы могут сохраняться, если это необходимо для исполнения требований законодательства, бухгалтерского учёта, разрешения споров или предотвращения повторного получения пробного периода и злоупотреблений. Мы не храним такие данные дольше, чем нужно для этих целей. Если удаление невозможно по закону, мы сообщим причину.
+          </div>
+          <p>Как правило, мы выполняем запрос в течение 30 календарных дней с момента подтверждения. Данные в резервных копиях удаляются или перезаписываются в течение обычного цикла резервного копирования.</p>
+          <p>Вы можете запросить удаление отдельных данных, например AI-кеша или данных синхронизации, сохранив аккаунт. Укажите, какие именно данные нужно удалить. Учтите, что без данных синхронизации Приложение может работать некорректно.</p>
+          <p><strong>Удаление аккаунта необратимо:</strong> восстановить данные синхронизации и лицензионные привязки после удаления нельзя. Перед удалением сохраните нужные вам материалы.</p>
+        </section>
+
+        <section id="minors" class="section">
+          <h2><span class="num">12</span> Несовершеннолетние</h2>
+          <p>Приложение предназначено для профессионального использования лицами, достигшими 18 лет. Мы сознательно не собираем данные детей. Если вы считаете, что ребёнок предоставил нам данные, свяжитесь с нами; мы удалим их.</p>
+          <p>Если Приложение используется сотрудниками организации, ответственность за правомерность передачи данных работников и получение необходимых согласий несёт такая организация и пользователь, предоставивший данные.</p>
+        </section>
+
+        <section id="changes" class="section">
+          <h2><span class="num">13</span> Изменения политики</h2>
+          <p>Мы можем обновлять Политику при изменении Приложения, состава обработчиков или законодательства. Новая редакция вступает в силу с даты, указанной в начале документа, если иное не предусмотрено законом.</p>
+          <p>При существенных изменениях, затрагивающих права пользователей, мы уведомим в Приложении или по email, если это возможно и требуется законом. Если вы продолжаете использовать Приложение после вступления изменений в силу, вы принимаете новую редакцию. Если вы не согласны, прекратите использование Приложения и запросите удаление данных.</p>
+          <p>Предыдущие редакции предоставляются по запросу на <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a>.</p>
+        </section>
+
+        <section id="contacts" class="section">
+          <h2><span class="num">14</span> Контакты</h2>
+          <p>По вопросам обработки персональных данных, удаления аккаунта и реализации ваших прав свяжитесь с Оператором удобным способом.</p>
+          <div class="contact-box">
+            <a class="contact-link" href="mailto:pilot669966@gmail.com">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2"/>
+                <path d="M3 7l9 6 9-6"/>
+              </svg>
+              pilot669966@gmail.com
+            </a>
+            <a class="contact-link" href="https://t.me/golovkojenia" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 4L3 11l6 2 2 6 3-4 5 3 2-14z"/>
+              </svg>
+              @golovkojenia
+            </a>
+          </div>
+          <p style="margin-top: 16px;">Оператор: Головко Евгений Олегович, физическое лицо, Республика Беларусь. См. также <a href="terms.html">Пользовательское соглашение BanquetOS</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>© 2026 BanquetOS. Оператор: Головко Евгений Олегович, Республика Беларусь.</span>
+      <nav class="footer-links" aria-label="Документы">
+        <a href="privacy-policy.html">Политика конфиденциальности</a>
+        <a href="terms.html">Пользовательское соглашение</a>
+        <a href="mailto:pilot669966@gmail.com">pilot669966@gmail.com</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
