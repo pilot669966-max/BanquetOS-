@@ -80,8 +80,12 @@ URL нормализуется: добавляется `https://`, убираю�
 
 > Проверка production-состояния Supabase невозможна без доступа к проекту (SQL/консоль). Ниже отмечено только то, что подтверждается репозиторием; остальные пункты нужно пройти в Supabase Dashboard/SQL Editor.
 
-- [ ] Проект Supabase создан; из **Project Settings → API** взяты `Project URL`
-      и ключ **anon (public)**. — локальный `.env` содержит непустые `SUPABASE_URL` (HTTPS) и `SUPABASE_ANON_KEY` (не плейсхолдер); принадлежность production-проекту подтвердить в Dashboard.
+- [x] Проект Supabase создан; из **Project Settings → API** взяты `Project URL`
+      и ключ **publishable (public)**. — production-проект `alugefsieqciabtbcmdo`
+      (`https://alugefsieqciabtbcmdo.supabase.co`), локальный `.env` содержит
+      непустые `SUPABASE_URL` и `SUPABASE_ANON_KEY` (`sb_publishable_...`);
+      legacy JWT-ключи (`anon`/`service_role`) отключены 23.12.2026, Worker
+      использует `sb_secret_...`.
 - [x] **Authentication → Sign In / Providers → Email**: включён провайдер Email с
       методом Password и **Confirm email = ON**. — проверено 23.12.2026 через `POST /auth/v1/signup`: ответ 200 без `access_token`, `email_verified=false`, `confirmation_sent_at` заполнен; вход до подтверждения возвращает `400 email_not_confirmed`.
 - [ ] **Authentication → URL Configuration**:
@@ -91,18 +95,28 @@ URL нормализуется: добавляется `https://`, убираю�
         `https://pilot669966-max.github.io/BanquetOS-/reset-password.html`
         (допустимо добавить `https://pilot669966-max.github.io/BanquetOS-/`).
       — требуется проверка в Dashboard.
-- [ ] Публичные юридические страницы GitHub Pages
+- [x] Публичные юридические страницы GitHub Pages
       `https://pilot669966-max.github.io/BanquetOS-/privacy-policy.html` и
-      `https://pilot669966-max.github.io/BanquetOS-/terms.html` (появятся в
-      ветви L1) открываются и при необходимости добавлены в **Redirect URLs**:
-      добавить после публикации L1. — ветвь L1 ещё не выполнена.
-- [ ] **Authentication → Emails → Templates**: в актуальном Supabase Dashboard
-      (23.12.2026) редактирование шаблонов недоступно без собственного SMTP
-      («Set up custom SMTP to edit templates»); при встроенном SMTP
-      используются стандартные шаблоны Supabase (Confirm signup / Reset
-      password) со ссылкой `{{ .ConfirmationURL }}`, которая ведёт на
-      Redirect URL из раздела выше. Русские тексты шаблонов — только после
-      подключения custom SMTP (отдельная задача). Срок жизни ссылки
+      `https://pilot669966-max.github.io/BanquetOS-/terms.html` открываются без
+      авторизации (HTTP 200). — проверено 23.12.2026.
+- [x] **Authentication → Emails → SMTP**: подключён custom SMTP Resend
+      (`smtp.resend.com:465`, user `resend`, sender name `BanquetOS`,
+      admin/sender `onboarding@resend.dev`, `rate_limit_email_sent=30`).
+      Восстановление пароля `POST /auth/v1/recover` для
+      `pilot669966@gmail.com` возвращает `200`, письмо «Reset your password»
+      доставлено (Resend message id `01a2a49d-b9e7-78a9-9cc1-ae8aefa7b0ae`,
+      статус `delivered`, 23.12.2026 20:35:30Z).
+      **Ограничение песочницы Resend:** домен не верифицирован, отправитель
+      `onboarding@resend.dev` доставляет письма только на email владельца
+      аккаунта Resend (`pilot669966@gmail.com`). Для отправки на произвольные
+      адреса нужно верифицировать домен в Resend и обновить sender в Supabase
+      Auth; до этого регистрация/сброс пароля для сторонних email работать не
+      будут.
+- [ ] **Authentication → Emails → Templates**: после подключения custom SMTP
+      доступно редактирование шаблонов; сейчас используются стандартные
+      шаблоны Supabase (Confirm signup / Reset password) со ссылкой
+      `{{ .ConfirmationURL }}`, ведущей на Redirect URL из раздела выше.
+      Русские тексты шаблонов — отдельная задача. Срок жизни ссылки
       подтверждения 24 часа, ссылки сброса — не короче 1 часа; минимальная
       длина пароля не больше 6 символов — проверить в **Sign In / Providers →
       Email** (или Sessions/Settings).
