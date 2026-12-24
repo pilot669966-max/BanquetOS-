@@ -10,6 +10,7 @@ import '../widgets/banquet_pattern_background.dart';
 import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
 import '../widgets/auth_status_card.dart';
+import '../widgets/sync_onboarding_card.dart';
 import 'about_screen.dart';
 import 'sync_section.dart';
 
@@ -360,6 +361,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const AuthStatusCard(),
+              const SizedBox(height: 8),
+              const SyncOnboardingCard(),
               const SizedBox(height: 8),
               _SettingsCard(
                 title: 'Наценки',

@@ -368,7 +368,15 @@ inactivity timeout). Не делайте их слишком короткими,
   работы анти-чита системное время на устройстве должно быть выставлено верно
   (автосинхронизация времени).
 
-## 8. Чек-лист продавца перед выдачей приложения
+## 8. Удаление аккаунта
+
+Удаление аккаунта доступно в приложении: **Настройки → Аккаунт → Удалить аккаунт** (в состоянии активной сессии). Пользователь вводит текущий пароль и слово подтверждения `УДАЛИТЬ`; приложение отправляет `POST /v1/account/delete` в Cloudflare Worker с JWT пользователя в заголовке `Authorization` и телом `{"confirm":"DELETE","password":"<текущий пароль>"}`. После успеха сессия и локальные данные на устройстве очищаются.
+
+Для работы удаления в Worker должны быть настроены `SUPABASE_URL` и секрет **`SUPABASE_SERVICE_ROLE_KEY`** (через `wrangler secret put`, не в приложении и не в репозитории). Без них Worker отвечает `502 WORKER_MISCONFIGURED` и ничего не удаляет. Worker проверяет пароль, удаляет пользователя Supabase Auth (`DELETE /auth/v1/admin/users/{id}`), каскадно очищает `chef_sync_data`, `user_devices`, `user_entitlements`, отвязывает `license_keys` и best-effort удаляет служебный KV-ключ `replace_device:<userId>`; `trial_used:*` и `aicache:*` не удаляются. При ошибке очистки пользователь Auth не удаляется, чтобы повтор был безопасен.
+
+Ручное удаление администратором: **Supabase Dashboard → Authentication → Users → Delete user**; перед удалением скопируйте `id` пользователя и обнулите `bound_user_id`/`bound_device_id` в `license_keys`, после удаления проверьте каскад по `chef_sync_data`, `user_devices`, `user_entitlements` и удалите KV-ключ `replace_device:<userId>`. Подробная процедура, резервный путь через поддержку и чек-лист — в [`docs/ACCOUNT_DELETION.md`](ACCOUNT_DELETION.md).
+
+## 9. Чек-лист продавца перед выдачей приложения
 
 - [ ] В **Authentication → Providers → Email** включён провайдер Email с
       методом Password и **Confirm email = ON**.
@@ -398,7 +406,8 @@ inactivity timeout). Не делайте их слишком короткими,
 - [ ] В сборку переданы `SUPABASE_URL` и `SUPABASE_ANON_KEY` (через
       `--dart-define` или `.env`) именно от нужного проекта Supabase.
 - [ ] В приложении не используется `service_role`-ключ и секреты не пишутся в
-      логи.
+      логи. Для удаления аккаунта `SUPABASE_SERVICE_ROLE_KEY` задан только в
+      Cloudflare Worker; процедура проверки — в [`docs/ACCOUNT_DELETION.md`](ACCOUNT_DELETION.md).
 - [ ] Для облачной синхронизации выполнен SQL и проверены RLS-политики из
       [`docs/SUPABASE_SYNC_SETUP.md`](SUPABASE_SYNC_SETUP.md).
 - [ ] При необходимости настроены **Authentication → Sessions** (срок жизни

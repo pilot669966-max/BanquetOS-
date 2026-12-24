@@ -1,18 +1,26 @@
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/database_service.dart';
 import '../models/auth_models.dart';
 import '../screens/auth/auth_screen.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
+import 'auth_status_body.dart';
+import 'delete_account_dialog.dart';
 
 /// Карточка статуса аккаунта для экрана «Настройки».
 /// Показывает текущий режим (Триал / Вход выполнен / Офлайн-сессия /
-/// Требуется вход), email и кнопку «Войти» или «Выйти».
+/// Требуется вход), email и кнопку «Войти» или «Выйти», а для вошедшего
+/// пользователя — destructive-кнопку «Удалить аккаунт».
 class AuthStatusCard extends StatelessWidget {
-  const AuthStatusCard({super.key, this.service});
+  const AuthStatusCard({super.key, this.service, this.clearLocalData});
 
   final AuthService? service;
+
+  /// Подмена очистки локальной БД (для тестов); по умолчанию
+  /// [DatabaseService.instance.clearAllData].
+  final Future<void> Function()? clearLocalData;
 
   void _open(BuildContext context, Widget screen) {
     Navigator.of(context).push(
@@ -51,6 +59,40 @@ class AuthStatusCard extends StatelessWidget {
     );
   }
 
+  Future<void> _deleteAccount(BuildContext context, AuthService service) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final deleted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => DeleteAccountDialog(service: service),
+    );
+    if (deleted != true) return;
+    var cleared = false;
+    try {
+      final clear = clearLocalData;
+      if (clear != null) {
+        await clear();
+      } else {
+        await DatabaseService.instance.clearAllData();
+      }
+      cleared = true;
+    } catch (e) {
+      debugPrint('[AuthStatusCard] ошибка очистки локальных данных: $e');
+    }
+    if (messenger == null || !messenger.mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          cleared
+              ? 'Аккаунт удалён. Локальные данные очищены'
+              : 'Облачный аккаунт удалён, но локальные данные очистить не '
+                  'удалось. Очистите данные приложения вручную или '
+                  'переустановите его.',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = service ?? AuthService.instance;
@@ -84,7 +126,7 @@ class AuthStatusCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              _StatusBody(status: status),
+              AuthStatusBody(status: status),
               if (status.clockTampered) ...[
                 const SizedBox(height: 8),
                 Row(
@@ -132,6 +174,22 @@ class AuthStatusCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (hasSession) ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('delete_account_button'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () => _deleteAccount(context, auth),
+                    icon: const Icon(LucideIcons.trash2, size: 15),
+                    label: const Text('Удалить аккаунт'),
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -162,125 +220,6 @@ class _ActionButton extends StatelessWidget {
       onPressed: onPressed,
       icon: Icon(icon, size: 15),
       label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-    );
-  }
-}
-
-/// Содержимое карточки в зависимости от состояния доступа.
-class _StatusBody extends StatelessWidget {
-  const _StatusBody({required this.status});
-
-  final AuthStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final small = theme.textTheme.bodySmall!;
-    final email = status.userEmail;
-    final hasEmail = email != null && email.isNotEmpty;
-    final strong = theme.textTheme.bodyMedium!
-        .copyWith(fontWeight: FontWeight.w600);
-
-    if (status.state == AuthAccessState.authenticated) {
-      final offline = status.isOffline;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: _StatusPill(
-              label: offline ? 'Офлайн-сессия' : 'Вход выполнен',
-              bg: offline ? AppColors.badgeNewBg : AppColors.badgeAgreedBg,
-              fg: offline ? AppColors.badgeNewText : AppColors.badgeAgreedText,
-            ),
-          ),
-          const SizedBox(height: 8),
-          if (hasEmail) ...[
-            Text(email, style: strong),
-            const SizedBox(height: 2),
-          ],
-          Text(
-            offline
-                ? 'Сессия сохранена — приложение работает офлайн.'
-                : 'Сессия активна — приложение синхронизируется с аккаунтом.',
-            style: small,
-          ),
-        ],
-      );
-    }
-
-    if (status.state == AuthAccessState.trialActive) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: _StatusPill(
-              label: 'Триал',
-              bg: AppColors.categoryVegBg,
-              fg: AppColors.categoryVegText,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text('Осталось ${status.trialDaysLeft} дн.', style: strong),
-          Text(
-            'После окончания пробного периода войдите в аккаунт.',
-            style: small,
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Align(
-          alignment: Alignment.centerLeft,
-          child: _StatusPill(
-            label: 'Требуется вход',
-            bg: AppColors.badgeArchiveBg,
-            fg: AppColors.badgeArchiveText,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Войдите в аккаунт, чтобы продолжить работу.',
-          style: small,
-        ),
-      ],
-    );
-  }
-}
-
-/// Маленькая пилюля статуса (мягкий фон + контрастный текст).
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({
-    required this.label,
-    required this.bg,
-    required this.fg,
-  });
-
-  final String label;
-  final Color bg;
-  final Color fg;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(kRadiusBadge),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: fg,
-          fontSize: 12,
-          height: 1.2,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
     );
   }
 }

@@ -142,6 +142,30 @@ void main() {
     expect(buttonWithLabel(tester, 'Из облака').onPressed, isNotNull);
   });
 
+  testWidgets('экспорт JSON: диалог с именем файла и пояснением, отмена закрывает',
+      (tester) async {
+    final auth = createAuth();
+    await auth.init();
+    final sync = createSync(auth);
+    await pumpSection(tester, auth: auth, sync: sync);
+
+    await tester.tap(find.text('Экспорт JSON'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Экспорт резервной копии'), findsOneWidget);
+    expect(find.textContaining('banquetos_backup_'), findsOneWidget);
+    expect(find.textContaining('.json'), findsOneWidget);
+    expect(find.textContaining('Поделиться'), findsOneWidget);
+    expect(find.textContaining('кеше приложения'), findsOneWidget);
+    expect(find.text('Экспортировать'), findsOneWidget);
+
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Экспорт резервной копии'), findsNothing);
+    expect(find.text('Не удалось создать резервную копию'), findsNothing);
+  });
+
   testWidgets('узкий экран 320x568: вёрстка без overflow', (tester) async {
     tester.view.physicalSize = const Size(320, 568);
     tester.view.devicePixelRatio = 1.0;

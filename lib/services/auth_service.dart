@@ -45,6 +45,27 @@ enum StartupSessionResult {
   deviceLimit,
 }
 
+/// Итог удаления аккаунта на сервере для UI.
+class DeleteAccountResult {
+  const DeleteAccountResult({
+    required this.success,
+    this.errorMessage,
+    this.errorCode,
+  });
+
+  const DeleteAccountResult.ok()
+      : success = true,
+        errorMessage = null,
+        errorCode = null;
+
+  const DeleteAccountResult.fail(this.errorMessage, {this.errorCode})
+      : success = false;
+
+  final bool success;
+  final String? errorMessage;
+  final String? errorCode;
+}
+
 class AuthService {
   AuthService({
     FlutterSecureStorage? storage,
@@ -122,6 +143,7 @@ class AuthService {
   DateTime? _tokenExpiresAt;
   bool _lastRefreshDeviceLimit = false;
   Future<TokenRefreshStatus>? _refreshInFlight;
+  Future<DeleteAccountResult>? _deleteInFlight;
   int _sessionEpoch = 0;
   DateTime? _trialStartedAt;
   DateTime? _lastSeenAt;
@@ -606,14 +628,7 @@ class AuthService {
     }
     _sessionEpoch++;
     _refreshInFlight = null;
-    _sessionToken = null;
-    _userEmail = null;
-    _refreshToken = null;
-    _userId = null;
-    _subscription = null;
-    _tokenExpiresAt = null;
-    _offline = false;
-    _rememberSession = false;
+    _resetSessionFields();
     await _clearStoredSession();
     _emit();
     return TokenRefreshStatus.expired;
@@ -639,6 +654,200 @@ class AuthService {
         // Ошибки выхода игнорируются — сессия очищается локально в любом случае.
       } catch (_) {}
     }
+    _resetSessionFields();
+    // auth_trial_started_at и auth_last_seen_at не удаляем:
+    // выход из аккаунта не должен сбрасывать триал и анти-чит часов.
+    await _clearStoredSession();
+    _emit();
+  }
+
+  /// Удаление аккаунта на сервере (необратимо): POST {base}/v1/account/delete.
+  /// Требует активную сессию; при необходимости продлевает access-токен.
+  /// При подтверждённом успехе очищает локальную сессию (как [signOut], но
+  /// без /auth/logout), сохраняя триал, device_id и last_seen.
+  /// Ошибки не очищают сессию и локальные данные.
+  Future<DeleteAccountResult> deleteAccount({required String password}) {
+    if (!isLoggedIn) {
+      return Future.value(const DeleteAccountResult.fail(
+        'Требуется вход в аккаунт.',
+        errorCode: 'NO_SESSION',
+      ));
+    }
+    if (password.trim().isEmpty) {
+      return Future.value(const DeleteAccountResult.fail(
+        'Введите пароль.',
+        errorCode: 'PASSWORD_REQUIRED',
+      ));
+    }
+    final inFlight = _deleteInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _deleteAccountRequest(password);
+    _deleteInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_deleteInFlight, future)) _deleteInFlight = null;
+    });
+  }
+
+  Future<DeleteAccountResult> _deleteAccountRequest(String password) async {
+    try {
+      // При истёкшем access-токене сначала обновляем его штатным механизмом.
+      final refreshStatus = await ensureTokenStatus();
+      if (refreshStatus == TokenRefreshStatus.networkError) {
+        return const DeleteAccountResult.fail(
+          'Нет подключения к серверу. Проверьте интернет и попробуйте снова.',
+          errorCode: 'NETWORK_ERROR',
+        );
+      }
+      final token = _sessionToken;
+      if (refreshStatus != TokenRefreshStatus.fresh ||
+          !isLoggedIn ||
+          token == null ||
+          token.isEmpty) {
+        return const DeleteAccountResult.fail(
+          'Сессия истекла. Войдите в аккаунт снова.',
+          errorCode: 'SESSION_EXPIRED',
+        );
+      }
+      final epoch = _sessionEpoch;
+      final response = await _post(
+        Uri.parse('$_workerBase/v1/account/delete'),
+        headers: {
+          ..._jsonHeaders(),
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'confirm': 'DELETE',
+          'password': password,
+        }),
+        label: 'Auth worker',
+      );
+      // Пока шёл запрос, сессия сменилась (выход/новый вход) — не применяем.
+      if (epoch != _sessionEpoch || !isLoggedIn) {
+        return const DeleteAccountResult.fail(
+          'Сессия изменилась. Войдите в аккаунт снова.',
+          errorCode: 'SESSION_CHANGED',
+        );
+      }
+      final status = response.statusCode;
+      final data = _decodeJson(response);
+      final confirmed = _isStructuredDeleteConfirmation(data);
+      if (status >= 200 && status < 300) {
+        if (confirmed) {
+          await _clearSessionAfterDelete();
+          return const DeleteAccountResult.ok();
+        }
+        return const DeleteAccountResult.fail(
+          'Сервер вернул неожиданный ответ. Проверьте, удалён ли аккаунт, '
+          'и повторите попытку.',
+          errorCode: 'UNEXPECTED_RESPONSE',
+        );
+      }
+      if (status == 401 && confirmed) {
+        // Повтор после уже выполненного удаления: структурированный ответ
+        // подтверждает, что аккаунта больше нет.
+        await _clearSessionAfterDelete();
+        return const DeleteAccountResult.ok();
+      }
+      final code = _deleteErrorCode(data);
+      if (status == 401 || status == 403) {
+        if (_isInvalidCredentials(code, data)) {
+          return const DeleteAccountResult.fail(
+            'Неверный пароль. Проверьте пароль и попробуйте снова.',
+            errorCode: 'INVALID_CREDENTIALS',
+          );
+        }
+        return const DeleteAccountResult.fail(
+          'Сессия истекла или доступ запрещён. Войдите в аккаунт снова.',
+          errorCode: 'SESSION_EXPIRED',
+        );
+      }
+      if (status == 400) {
+        return const DeleteAccountResult.fail(
+          'Некорректный запрос на удаление. Проверьте пароль и подтверждение.',
+          errorCode: 'INVALID_REQUEST',
+        );
+      }
+      if (status == 429) {
+        return const DeleteAccountResult.fail(
+          'Слишком много попыток. Попробуйте удалить аккаунт позже.',
+          errorCode: 'RATE_LIMITED',
+        );
+      }
+      if (code == 'WORKER_MISCONFIGURED') {
+        return const DeleteAccountResult.fail(
+          'Удаление аккаунта временно недоступно: сервер не настроен. '
+          'Обратитесь в поддержку.',
+          errorCode: 'WORKER_MISCONFIGURED',
+        );
+      }
+      if (code == 'ACCOUNT_DELETE_FAILED') {
+        return const DeleteAccountResult.fail(
+          'Сервер не смог удалить данные аккаунта. Аккаунт не удалён, '
+          'попробуйте позже.',
+          errorCode: 'ACCOUNT_DELETE_FAILED',
+        );
+      }
+      if (status >= 500 || status == 408) {
+        return const DeleteAccountResult.fail(
+          'Сервер временно недоступен. Аккаунт не удалён, попробуйте позже.',
+          errorCode: 'SERVER_ERROR',
+        );
+      }
+      return DeleteAccountResult.fail(
+        'Не удалось удалить аккаунт (ошибка сервера $status). '
+        'Попробуйте позже.',
+        errorCode: code ?? 'HTTP_$status',
+      );
+    } catch (e) {
+      return DeleteAccountResult.fail(
+        _workerNetworkError(e),
+        errorCode: 'NETWORK_ERROR',
+      );
+    }
+  }
+
+  /// Очистка сессии после подтверждённого удаления аккаунта: без вызова
+  /// /auth/logout, с сохранением триала, last_seen и device_id.
+  Future<void> _clearSessionAfterDelete() async {
+    _sessionEpoch++;
+    _refreshInFlight = null;
+    _resetSessionFields();
+    await _clearStoredSession();
+    _emit();
+  }
+
+  String? _deleteErrorCode(Map<String, dynamic>? data) {
+    if (data == null) return null;
+    for (final field in const ['code', 'error_code', 'error', 'status']) {
+      final raw = data[field];
+      if (raw is String && raw.trim().isNotEmpty) {
+        return raw.trim().toUpperCase();
+      }
+    }
+    return null;
+  }
+
+  bool _isInvalidCredentials(String? code, Map<String, dynamic>? data) {
+    if (code == 'INVALID_CREDENTIALS') return true;
+    final raw = data?['message'] ?? data?['msg'] ?? data?['error_description'];
+    if (raw is String) {
+      final text = raw.toLowerCase();
+      return text.contains('invalid_credentials') ||
+          text.contains('invalid credentials') ||
+          text.contains('invalid login credentials') ||
+          text.contains('неверный пароль');
+    }
+    return false;
+  }
+
+  /// Контракт Worker: `200 { "ok": true }` (либо структурированное
+  /// подтверждение при повторе). Неструктурированный 401 общего JWT-фильтра
+  /// подтверждением не считается.
+  bool _isStructuredDeleteConfirmation(Map<String, dynamic>? data) =>
+      data != null && data['ok'] == true;
+
+  /// Сбрасывает поля локальной сессии в памяти (без secure storage и notify).
+  void _resetSessionFields() {
     _sessionToken = null;
     _userEmail = null;
     _refreshToken = null;
@@ -647,10 +856,6 @@ class AuthService {
     _tokenExpiresAt = null;
     _offline = false;
     _rememberSession = false;
-    // auth_trial_started_at и auth_last_seen_at не удаляем:
-    // выход из аккаунта не должен сбрасывать триал и анти-чит часов.
-    await _clearStoredSession();
-    _emit();
   }
 
   /// Удаляет ключи сессии из secure storage. Каждый ключ удаляется независимо,

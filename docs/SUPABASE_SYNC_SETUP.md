@@ -346,3 +346,11 @@ update public.chef_sync_data set user_id = '<uuid>' where id = '123';
 - При выходе удаляются `auth_session_token`, `auth_refresh_token`,
   `auth_user_id`, `auth_token_expires_at` и `auth_user_email`;
   `auth_trial_started_at` и `auth_last_seen_at` сохраняются.
+
+## 5. Резервное копирование
+
+Серверные данные (`public.chef_sync_data`, `user_devices`,
+`user_entitlements`, `license_keys` и `auth.users`) резервируются отдельно от
+клиентского экспорта JSON. Настройка и проверка бэкапов Supabase (встроенные
+бэкапы, PITR, ручной дамп, восстановление в тестовый проект) описаны в
+[`BACKUP_SETUP.md`](BACKUP_SETUP.md).

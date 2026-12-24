@@ -210,6 +210,8 @@ class _AuthScreenState extends State<AuthScreen> {
             children: [
               const SizedBox(height: 8),
               const _AuthHeader(),
+              const SizedBox(height: 12),
+              const _CloudBackupHint(),
               const SizedBox(height: 16),
               if (_resetSentEmail != null)
                 ResetSentCard(
@@ -373,6 +375,45 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
+}
+
+/// Пояснение, зачем нужен аккаунт: облачная копия и перенос на устройство.
+class _CloudBackupHint extends StatelessWidget {
+  const _CloudBackupHint();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.badgeNewBg,
+        borderRadius: BorderRadius.circular(kRadiusCard),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            LucideIcons.uploadCloud,
+            size: 16,
+            color: AppColors.badgeNewText,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Аккаунт нужен для резервной копии в облаке и переноса '
+              'данных на новое устройство.',
+              style: theme.textTheme.bodySmall!.copyWith(
+                color: AppColors.badgeNewText,
+                fontSize: 12.5,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Постоянный блок ожидания подтверждения email после регистрации.

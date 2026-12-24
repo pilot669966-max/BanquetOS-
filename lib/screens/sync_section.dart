@@ -1,19 +1,13 @@
-import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../data/database_service.dart';
 import '../services/auth_service.dart';
 import '../services/sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/backup_export_controls.dart';
 
 /// Секция «Синхронизация» экрана «Настройки» (Этап 5):
 /// облачная синхронизация по аккаунту Supabase, загрузка/скачивание,
@@ -34,7 +28,6 @@ class _SyncSectionState extends State<SyncSection> {
 
   bool get _autoSync => DatabaseService.instance.getSettings().syncEnabled;
   bool _isSaving = false;
-  bool _isImporting = false;
 
   void _snack(String message) {
     if (!mounted) return;
@@ -91,80 +84,7 @@ class _SyncSectionState extends State<SyncSection> {
     }
   }
 
-  // ---------- Резервные копии JSON ----------
-
-  Future<void> _exportJson() async {
-    try {
-      final data = DatabaseService.instance.exportAll();
-      final dir = await getTemporaryDirectory();
-      final stamp = DateFormat('yyyy-MM-dd_HHmm').format(DateTime.now());
-      final file = File('${dir.path}/banquetos_backup_$stamp.json');
-      await file.writeAsString(jsonEncode(data), flush: true);
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          subject: 'Резервная копия BanquetOS',
-        ),
-      );
-    } catch (_) {
-      _snack('Не удалось создать резервную копию');
-    }
-  }
-
-  Future<void> _importJson() async {
-    if (_isImporting) return;
-    setState(() => _isImporting = true);
-    try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-      );
-      if (file == null || !mounted) return;
-      final Uint8List bytes;
-      try {
-        bytes = await file.readAsBytes();
-      } catch (_) {
-        _snack('Не удалось прочитать файл «${file.name}»');
-        return;
-      }
-      if (!mounted) return;
-      final Map<String, dynamic> data;
-      try {
-        data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      } catch (_) {
-        _snack('Файл поврежден: не удалось разобрать JSON');
-        return;
-      }
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Импорт резервной копии?'),
-          content: const Text(
-            'Записи из файла будут объединены с локальной базой: '
-            'применятся более новые версии продуктов, рецептов и заказов.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Отмена'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Импортировать'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-      final applied = await DatabaseService.instance.mergeAll(data);
-      if (!mounted) return;
-      _snack('Импорт завершен, применено записей: $applied');
-    } catch (_) {
-      _snack('Не удалось импортировать резервную копию');
-    } finally {
-      if (mounted) setState(() => _isImporting = false);
-    }
-  }
+  // ---------- JSON-бэкап ----------
 
   void _showSql() {
     showDialog<void>(
@@ -308,25 +228,7 @@ class _SyncSectionState extends State<SyncSection> {
                 ),
               ],
               const Divider(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: _exportJson,
-                      icon: const Icon(LucideIcons.download, size: 15),
-                      label: const Text('Экспорт JSON', style: TextStyle(fontSize: 13)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: _isImporting ? null : _importJson,
-                      icon: const Icon(LucideIcons.upload, size: 15),
-                      label: const Text('Импорт JSON', style: TextStyle(fontSize: 13)),
-                    ),
-                  ),
-                ],
-              ),
+              const BackupExportControls(),
             ],
           ),
         );

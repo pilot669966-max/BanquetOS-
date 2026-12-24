@@ -147,6 +147,44 @@ class DatabaseService extends ChangeNotifier {
     }
   }
 
+  /// Полностью очищает локальные пользовательские данные (после удаления
+  /// аккаунта): все коллекции и настройки. Настройки возвращаются к значениям
+  /// по умолчанию (`syncEnabled == false`). При ошибке частичной очистки
+  /// уведомляет слушателей и пробрасывает ошибку, чтобы UI сообщил пользователю.
+  Future<void> clearAllData() => _synchronized(() async {
+        final boxes = <String, Box<dynamic>>{
+          'products': _productsBox,
+          'recipes': _recipesBox,
+          'orders': _ordersBox,
+          'menu_templates': _menuTemplatesBox,
+          'ingredient_aliases': _ingredientAliasesBox,
+          'settings': _settingsBox,
+        };
+        final failed = <String>[];
+        Object? firstError;
+        StackTrace? firstStack;
+        for (final entry in boxes.entries) {
+          try {
+            await entry.value.clear();
+          } catch (e, st) {
+            failed.add(entry.key);
+            firstError ??= e;
+            firstStack ??= st;
+          }
+        }
+        if (failed.isNotEmpty) {
+          notifyListeners();
+          Error.throwWithStackTrace(
+            StateError(
+              'Не удалось очистить локальные данные '
+              '(${failed.join(', ')}): $firstError',
+            ),
+            firstStack ?? StackTrace.current,
+          );
+        }
+        notifyListeners();
+      });
+
   Map<String, dynamic>? _toStringMap(Object? raw) {
     if (raw is! Map) return null;
     final result = <String, dynamic>{};

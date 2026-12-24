@@ -30,6 +30,43 @@
 - Если таблица `public.user_devices` не создана → `502 {"error":"...","code":"DEVICE_STORE_MISSING"}`.
 - Ошибки `/auth/*`: `400 INVALID_REQUEST` — невалидный JSON/нет обязательных полей/короткий пароль; `401 INVALID_CREDENTIALS` / `INVALID_REFRESH_TOKEN`; `409 TRIAL_ALREADY_USED` — trial на этом устройстве уже использован (`/auth/register`); `429` — rate-limit или `REPLACE_DEVICE_LIMIT`; `502 WORKER_MISCONFIGURED` — не заданы ключи Supabase/`LICENSES_KV` или service role отклонён (для `/auth/register` без `LICENSES_KV` — `{"error":"LICENSES_KV is not configured","code":"WORKER_MISCONFIGURED"}`); `502 KV_WRITE_FAILED` / `SIGNUP_FAILED`; `504` — таймаут Supabase. Формат ошибок: `{"error":"<КОД>","message":"..."}`.
 
+## Удаление аккаунта
+
+### `POST /v1/account/delete`
+
+Необратимое удаление аккаунта текущего пользователя. Требует `Authorization: Bearer <Supabase JWT>` (как остальные `/v1/*`) и общего per-user rate-limit (`RATE_LIMIT_PER_MINUTE`). `userId` берётся **только из проверенного JWT**, поле `userId` в теле игнорируется.
+
+Тело запроса (JSON):
+
+```json
+{ "confirm": "DELETE", "password": "<текущий пароль>" }
+```
+
+- `confirm` обязан быть строкой `"DELETE"`, `password` — непустой строкой; иначе `400 INVALID_REQUEST` (в т.ч. битый/пустой JSON).
+- Пароль проверяется через Supabase Auth (`POST /auth/v1/token?grant_type=password` с email из `GET /auth/v1/user`). Полученная сессия сразу отзывается best-effort через `POST /auth/v1/logout`.
+- Требуется `SUPABASE_SERVICE_ROLE_KEY` и корректный `SUPABASE_URL`; без `SUPABASE_URL`/`SUPABASE_ANON_KEY` → `502 WORKER_MISCONFIGURED` до проверки JWT, без `SUPABASE_SERVICE_ROLE_KEY` → `502 WORKER_MISCONFIGURED` после успешной проверки пароля (неверный пароль при этом всё равно даёт `401`) без каких-либо удалений.
+- Очистка выполняется service-role запросами к Supabase REST (заголовки `apikey` и `Authorization: Bearer <service_role>`):
+  1. `PATCH /rest/v1/license_keys?bound_user_id=eq.<userId>` → `{ "bound_user_id": null, "bound_device_id": null }` — строки лицензий **не удаляются** (учёт/антифрод), ключ только отвязывается;
+  2. `DELETE /rest/v1/chef_sync_data?user_id=eq.<userId>`;
+  3. `DELETE /rest/v1/user_devices?user_id=eq.<userId>`;
+  4. `DELETE /rest/v1/user_entitlements?user_id=eq.<userId>`.
+  - `404` на любом шаге допустим (идемпотентность). Любая другая ошибка → `502 ACCOUNT_DELETE_FAILED` (или `502 WORKER_MISCONFIGURED` при `401` от Supabase); пользователь Supabase Auth при этом **не удаляется**, чтобы повтор был безопасен.
+- Пользователь Supabase Auth удаляется через `DELETE ${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}` с service-role ключом (admin API требует `service_role`, не anon). `200`/`204` — успех, `404` — уже удалён (идемпотентно), иная ошибка → `502`.
+- При наличии `LICENSES_KV` best-effort удаляется только `replace_device:<userId>`. `trial_used:<deviceId>` (анти-абуз, не привязан к аккаунту) и `aicache:*` (TTL 30 дней) **не удаляются**.
+- Ответ: `200 { "ok": true }`.
+- Повторный вызов после успешного удаления вернёт неструктурированный `401` от общего JWT-фильтра (пользователь удалён) — это штатно и безопасно; клиент трактует такой ответ как истёкшую сессию (требует войти заново), а не как подтверждение удаления. Подтверждением считается только структурированный `200 { "ok": true }` (либо `{ "ok": true }` при повторе).
+
+| Код | Ответ | Причина |
+| --- | --- | --- |
+| `200` | `{"ok":true}` | аккаунт и данные удалены (или уже были удалены) |
+| `400` | `{"error":"INVALID_REQUEST","message":"..."}` | невалидный/пустой JSON, `confirm !== "DELETE"`, пустой/пробельный `password` |
+| `401` | `{"error":"Missing authorization token"}` / `{"error":"Invalid or expired token"}` | нет/невалидный JWT, либо аккаунт уже удалён |
+| `401` | `{"error":"Invalid login credentials","code":"INVALID_CREDENTIALS"}` | неверный пароль |
+| `405` | `{"error":"Method not allowed"}` | метод не `POST` |
+| `429` | `{"error":"Too many requests"}` | превышен `RATE_LIMIT_PER_MINUTE` |
+| `502` | `{"error":"...","code":"WORKER_MISCONFIGURED"}` | нет/некорректен `SUPABASE_SERVICE_ROLE_KEY` или `SUPABASE_URL`, либо Supabase отклонил service-role (`401`) |
+| `502` | `{"error":"...","code":"ACCOUNT_DELETE_FAILED"}` | ошибка очистки или admin API; пользователь Auth не удалён, повтор безопасен |
+
 ## Права доступа и AI-квоты (монетизация)
 
 Контракт и тарифы: `docs/MONETIZATION.md`. Настройка Supabase/KV/деплоя: `docs/SUPABASE_ENTITLEMENT_SETUP.md`.
@@ -99,7 +136,7 @@ Worker вызывает RPC `POST /rest/v1/rpc/chef_sync_merge` с `{ p_user_id,
 | --- | --- | --- |
 | `SUPABASE_URL` | да | URL проекта Supabase, например `https://xxxx.supabase.co` |
 | `SUPABASE_ANON_KEY` | да | anon-ключ Supabase для `/auth/v1/user` и `/auth/*` (token grant) |
-| `SUPABASE_SERVICE_ROLE_KEY` | да (для `/v1/sync`, `/auth/*` и entitlement) | service-role ключ Supabase для RPC `chef_sync_merge`, чтения `chef_sync_data` и таблиц `public.user_devices`, `public.user_entitlements`, `public.license_keys`; без него `/v1/sync`, `/auth/*` и `/v1/entitlement*` отвечают `502` |
+| `SUPABASE_SERVICE_ROLE_KEY` | да (для `/v1/sync`, `/v1/account/delete`, `/auth/*` и entitlement) | service-role ключ Supabase для RPC `chef_sync_merge`, чтения `chef_sync_data` и таблиц `public.user_devices`, `public.user_entitlements`, `public.license_keys`, а также очистки при удалении аккаунта и `DELETE /auth/v1/admin/users/{id}`; без него `/v1/sync`, `/v1/account/delete`, `/auth/*` и `/v1/entitlement*` отвечают `502` |
 | `LICENSES_KV` | да (для `/auth/register`, AI-квот и лимита замен) | KV namespace (binding), хранит `trial_used:*`, `aicache:*`, `replace_device:*`; при отсутствии `/auth/register` → `502 WORKER_MISCONFIGURED`, AI-маршруты идут без проверки entitlement/квоты |
 | `GEMINI_API_KEY` | да (для ИИ-маршрутов) | ключ Gemini API для `/v1beta/normalize-ingredients` и `/ai/generate`; для `/v1beta/models...` и `/v1/sync` не требуется (клиент может передать `x-goog-api-key`) |
 | `GEMINI_MODEL` | нет | модель нормализации (по умолчанию `gemini-3.5-flash-lite`) |

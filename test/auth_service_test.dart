@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:chef_book/models/auth_models.dart';
@@ -1731,6 +1732,317 @@ void main() {
       expect(await service.ensureFreshAccessToken(), isTrue);
       expect(service.subscription, isNull);
       expect(await storage.read(key: AuthService.kSubscriptionKey), isNull);
+    });
+  });
+
+  group('Удаление аккаунта', () {
+    Map<String, String> fullSession() => {
+          AuthService.kTrialStartedAtKey: fixedNow.toIso8601String(),
+          AuthService.kLastSeenAtKey: fixedNow.toIso8601String(),
+          AuthService.kDeviceIdKey: 'device-abc',
+          AuthService.kSessionTokenKey: 'access-1',
+          AuthService.kUserEmailKey: 'chef@example.com',
+          AuthService.kRefreshTokenKey: 'refresh-1',
+          AuthService.kUserIdKey: 'user-1',
+          AuthService.kTokenExpiresAtKey:
+              fixedNow.add(const Duration(hours: 1)).toIso8601String(),
+          AuthService.kSubscriptionKey: jsonEncode({
+            'plan': 'pro',
+            'status': 'active',
+          }),
+        };
+
+    test('успешное удаление: запрос, очистка сессии, сохранение триала',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        return http.Response(jsonEncode({'ok': true}), 200);
+      });
+      final service = makeService(client: client);
+      await service.init();
+      expect(service.isLoggedIn, isTrue);
+      expect(service.statusNotifier.value.state, AuthAccessState.authenticated);
+
+      final result = await service.deleteAccount(password: 'secret');
+
+      expect(result.success, isTrue);
+      expect(requests, hasLength(1));
+      final request = requests.single;
+      expect(request.method, 'POST');
+      expect(
+        request.url.toString(),
+        'https://worker.test/v1/account/delete',
+      );
+      expect(request.headers['Authorization'], 'Bearer access-1');
+      expect(request.headers['Content-Type'], startsWith('application/json'));
+      expect(
+        jsonDecode(request.body),
+        {'confirm': 'DELETE', 'password': 'secret'},
+      );
+
+      expect(service.isLoggedIn, isFalse);
+      expect(service.accessToken, isNull);
+      expect(service.userEmail, isNull);
+      expect(service.userId, isNull);
+      expect(service.subscription, isNull);
+      expect(service.statusNotifier.value.state, AuthAccessState.trialActive);
+      expect(service.statusNotifier.value.isOffline, isFalse);
+      for (final key in const [
+        AuthService.kSessionTokenKey,
+        AuthService.kUserEmailKey,
+        AuthService.kRefreshTokenKey,
+        AuthService.kUserIdKey,
+        AuthService.kTokenExpiresAtKey,
+        AuthService.kSubscriptionKey,
+      ]) {
+        expect(await storage.read(key: key), isNull, reason: key);
+      }
+      expect(await storage.read(key: AuthService.kTrialStartedAtKey),
+          fixedNow.toIso8601String());
+      expect(await storage.read(key: AuthService.kLastSeenAtKey),
+          fixedNow.toIso8601String());
+      expect(await storage.read(key: AuthService.kDeviceIdKey), 'device-abc');
+    });
+
+    test('истёкший access-токен обновляется перед удалением', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        ...storedSession(
+          expiresAt: fixedNow
+              .subtract(const Duration(minutes: 1))
+              .toIso8601String(),
+        ),
+      });
+      final paths = <String>[];
+      final authHeaders = <String?>[];
+      final client = MockClient((request) async {
+        paths.add(request.url.path);
+        authHeaders.add(request.headers['Authorization']);
+        if (request.url.path == '/auth/refresh') {
+          return refreshOkResponse(
+            accessToken: 'access-new',
+            expiresAt: fixedNow.add(const Duration(hours: 1)),
+          );
+        }
+        return http.Response(jsonEncode({'ok': true}), 200);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: 'secret');
+
+      expect(result.success, isTrue);
+      expect(paths, ['/auth/refresh', '/v1/account/delete']);
+      expect(authHeaders.last, 'Bearer access-new');
+      expect(service.isLoggedIn, isFalse);
+    });
+
+    test('неверный пароль (401 INVALID_CREDENTIALS) не очищает сессию',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({
+              'code': 'INVALID_CREDENTIALS',
+              'message': 'Invalid credentials',
+            }),
+            401,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: 'wrong');
+
+      expect(result.success, isFalse);
+      expect(result.errorCode, 'INVALID_CREDENTIALS');
+      expect(result.errorMessage, contains('Неверный пароль'));
+      expect(service.isLoggedIn, isTrue);
+      expect(service.statusNotifier.value.state, AuthAccessState.authenticated);
+      expect(await storage.read(key: AuthService.kSessionTokenKey), 'access-1');
+      expect(await storage.read(key: AuthService.kRefreshTokenKey),
+          'refresh-1');
+      expect(await storage.read(key: AuthService.kUserEmailKey),
+          'chef@example.com');
+    });
+
+    test('403 INVALID_CREDENTIALS не очищает сессию', () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({'error': 'INVALID_CREDENTIALS'}),
+            403,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: 'wrong');
+
+      expect(result.success, isFalse);
+      expect(result.errorCode, 'INVALID_CREDENTIALS');
+      expect(service.isLoggedIn, isTrue);
+      expect(await storage.read(key: AuthService.kSessionTokenKey), 'access-1');
+    });
+
+    test('401 истёкшей сессии без подтверждения не очищает сессию',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({'message': 'JWT expired'}),
+            401,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: 'secret');
+
+      expect(result.success, isFalse);
+      expect(result.errorCode, 'SESSION_EXPIRED');
+      expect(result.errorMessage, contains('Сессия истекла'));
+      expect(service.isLoggedIn, isTrue);
+      expect(await storage.read(key: AuthService.kSessionTokenKey), 'access-1');
+    });
+
+    test('401 со структурированным {ok:true} завершает удаление', () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      final client = MockClient((request) async => http.Response(
+            jsonEncode({'ok': true}),
+            401,
+          ));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: 'secret');
+
+      expect(result.success, isTrue);
+      expect(service.isLoggedIn, isFalse);
+      expect(await storage.read(key: AuthService.kSessionTokenKey), isNull);
+    });
+
+    test('200 без структурированного подтверждения не считается успехом',
+        () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      final client = MockClient((request) async => http.Response('<html>ok</html>', 200));
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: 'secret');
+
+      expect(result.success, isFalse);
+      expect(result.errorCode, 'UNEXPECTED_RESPONSE');
+      expect(service.isLoggedIn, isTrue);
+      expect(await storage.read(key: AuthService.kSessionTokenKey), 'access-1');
+    });
+
+    test('502/5xx не очищают сессию', () async {
+      for (final (status, body, expectedCode) in [
+        (502, {'code': 'ACCOUNT_DELETE_FAILED'}, 'ACCOUNT_DELETE_FAILED'),
+        (502, {'code': 'WORKER_MISCONFIGURED'}, 'WORKER_MISCONFIGURED'),
+        (503, <String, dynamic>{}, 'SERVER_ERROR'),
+      ]) {
+        FlutterSecureStorage.setMockInitialValues(fullSession());
+        final client = MockClient(
+          (request) async => http.Response(jsonEncode(body), status),
+        );
+        final service = makeService(client: client);
+        await service.init();
+
+        final result = await service.deleteAccount(password: 'secret');
+
+        expect(result.success, isFalse, reason: '$status $body');
+        expect(result.errorCode, expectedCode);
+        expect(result.errorMessage, isNotEmpty);
+        expect(service.isLoggedIn, isTrue);
+        expect(service.statusNotifier.value.state,
+            AuthAccessState.authenticated);
+        expect(
+          await storage.read(key: AuthService.kSessionTokenKey),
+          'access-1',
+        );
+      }
+    });
+
+    test('сетевая ошибка и таймаут не очищают сессию', () async {
+      for (final error in <Object>[
+        http.ClientException('network down'),
+        TimeoutException('timeout'),
+      ]) {
+        FlutterSecureStorage.setMockInitialValues(fullSession());
+        final client = MockClient((request) async => throw error);
+        final service = makeService(client: client);
+        await service.init();
+
+        final result = await service.deleteAccount(password: 'secret');
+
+        expect(result.success, isFalse);
+        expect(result.errorCode, 'NETWORK_ERROR');
+        expect(result.errorMessage, isNotEmpty);
+        expect(service.isLoggedIn, isTrue);
+        expect(
+          await storage.read(key: AuthService.kSessionTokenKey),
+          'access-1',
+        );
+      }
+    });
+
+    test('без сессии запрос не отправляется', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        AuthService.kTrialStartedAtKey: fixedNow.toIso8601String(),
+      });
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response(jsonEncode({'ok': true}), 200);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: 'secret');
+
+      expect(result.success, isFalse);
+      expect(result.errorCode, 'NO_SESSION');
+      expect(requests, 0);
+      expect(await storage.read(key: AuthService.kTrialStartedAtKey),
+          fixedNow.toIso8601String());
+      expect(service.statusNotifier.value.state, AuthAccessState.trialActive);
+    });
+
+    test('пустой пароль отклоняется до запроса', () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        return http.Response(jsonEncode({'ok': true}), 200);
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final result = await service.deleteAccount(password: '   ');
+
+      expect(result.success, isFalse);
+      expect(result.errorCode, 'PASSWORD_REQUIRED');
+      expect(requests, 0);
+      expect(service.isLoggedIn, isTrue);
+    });
+
+    test('повторные одновременные вызовы делают один HTTP-запрос', () async {
+      FlutterSecureStorage.setMockInitialValues(fullSession());
+      final completer = Completer<http.Response>();
+      var requests = 0;
+      final client = MockClient((request) {
+        requests++;
+        return completer.future;
+      });
+      final service = makeService(client: client);
+      await service.init();
+
+      final first = service.deleteAccount(password: 'secret');
+      final second = service.deleteAccount(password: 'secret');
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, 1);
+      completer.complete(http.Response(jsonEncode({'ok': true}), 200));
+
+      final results = await Future.wait([first, second]);
+      expect(results.every((r) => r.success), isTrue);
+      expect(requests, 1);
     });
   });
 }

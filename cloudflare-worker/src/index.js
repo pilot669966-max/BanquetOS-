@@ -1808,6 +1808,160 @@ async function handleAuthRoute(request, env, cors, pathname) {
   return errorResponse(404, 'Not found', cors);
 }
 
+// ---------- Account deletion: POST /v1/account/delete ----------
+
+function accountDeleteFailed(cors) {
+  return jsonResponse(
+    502,
+    { error: 'Failed to delete account data', code: 'ACCOUNT_DELETE_FAILED' },
+    cors,
+  );
+}
+
+function serviceRoleRejected(cors) {
+  return jsonResponse(
+    502,
+    {
+      error: 'SUPABASE_SERVICE_ROLE_KEY is rejected by Supabase (401)',
+      code: 'WORKER_MISCONFIGURED',
+    },
+    cors,
+  );
+}
+
+function isHttpUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * POST /v1/account/delete — необратимое удаление аккаунта.
+ * userId берётся только из проверенного JWT; пароль подтверждается отдельным
+ * password grant, затем данные очищаются service-role запросами и удаляется
+ * пользователь Supabase Auth. При ошибке очистки Auth-пользователь остаётся,
+ * чтобы повтор был безопасен.
+ */
+async function handleAccountDelete(request, env, cors, user) {
+  const body = await readLimitedBody(request, env, cors);
+  if (body.response) return body.response;
+  let payload;
+  try {
+    payload = JSON.parse(body.text);
+  } catch (_) {
+    return entitlementError(400, 'INVALID_REQUEST', 'Invalid JSON body', cors);
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return entitlementError(400, 'INVALID_REQUEST', 'Invalid JSON body', cors);
+  }
+  const password = typeof payload.password === 'string' ? payload.password : '';
+  if (payload.confirm !== 'DELETE' || !password.trim()) {
+    return entitlementError(
+      400,
+      'INVALID_REQUEST',
+      'confirm must be "DELETE" and password is required',
+      cors,
+    );
+  }
+
+  const userId = user?.id || user?.sub;
+  const email = typeof user?.email === 'string' ? user.email.trim() : '';
+  if (!userId || !email) {
+    return entitlementError(400, 'INVALID_REQUEST', 'Account email is required', cors);
+  }
+
+  // Подтверждение пароля текущей сессией Supabase; сессия сразу отзывается.
+  const grant = await supabaseTokenGrant(env, 'password', { email, password }, cors);
+  if (grant.response) return grant.response;
+  await revokeSupabaseSession(env, grant.data?.access_token);
+
+  const serviceKey =
+    typeof env?.SUPABASE_SERVICE_ROLE_KEY === 'string'
+      ? env.SUPABASE_SERVICE_ROLE_KEY.trim()
+      : '';
+  const base = supabaseBase(env);
+  if (!serviceKey || !isHttpUrl(base)) {
+    return jsonResponse(
+      502,
+      { error: 'Supabase service configuration is missing or invalid', code: 'WORKER_MISCONFIGURED' },
+      cors,
+    );
+  }
+
+  const uid = encodeURIComponent(userId);
+  const cleanupSteps = [
+    {
+      method: 'PATCH',
+      path: `${LICENSE_KEYS_TABLE}?bound_user_id=eq.${uid}`,
+      body: { bound_user_id: null, bound_device_id: null },
+    },
+    {
+      method: 'DELETE',
+      path: `chef_sync_data?user_id=eq.${uid}`,
+    },
+    {
+      method: 'DELETE',
+      path: `${DEVICES_TABLE}?user_id=eq.${uid}`,
+    },
+    {
+      method: 'DELETE',
+      path: `${ENTITLEMENTS_TABLE}?user_id=eq.${uid}`,
+    },
+  ];
+
+  for (const step of cleanupSteps) {
+    const headers = { ...serviceRoleHeaders(serviceKey), Prefer: 'return=minimal' };
+    if (step.body !== undefined) headers['Content-Type'] = 'application/json';
+    let upstream;
+    try {
+      upstream = await fetchWithTimeout(
+        `${base}/rest/v1/${step.path}`,
+        {
+          method: step.method,
+          headers,
+          body: step.body !== undefined ? JSON.stringify(step.body) : undefined,
+        },
+        env,
+      );
+    } catch (_) {
+      return accountDeleteFailed(cors);
+    }
+    if (upstream.status === 404) continue;
+    if (!upstream.ok) {
+      if (upstream.status === 401) return serviceRoleRejected(cors);
+      return accountDeleteFailed(cors);
+    }
+  }
+
+  let adminDelete;
+  try {
+    adminDelete = await fetchWithTimeout(
+      `${base}/auth/v1/admin/users/${uid}`,
+      { method: 'DELETE', headers: serviceRoleHeaders(serviceKey) },
+      env,
+    );
+  } catch (_) {
+    return accountDeleteFailed(cors);
+  }
+  if (adminDelete.status !== 200 && adminDelete.status !== 204 && adminDelete.status !== 404) {
+    if (adminDelete.status === 401) return serviceRoleRejected(cors);
+    return accountDeleteFailed(cors);
+  }
+
+  // Best-effort: сбрасываем только историю замен устройств. trial_used:* и
+  // aicache:* не привязаны к аккаунту и сохраняются.
+  if (hasLicensesKv(env)) {
+    try {
+      await env.LICENSES_KV.delete(`replace_device:${userId}`);
+    } catch (_) {}
+  }
+
+  return jsonResponse(200, { ok: true }, cors);
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
@@ -1831,6 +1985,17 @@ export default {
       return errorResponse(401, 'Missing authorization token', cors);
     }
 
+    // Без SUPABASE_URL/ANON_KEY невозможна проверка JWT, но для удаления
+    // аккаунта по контракту это ошибка конфигурации Worker, а не 401.
+    if (pathname === '/v1/account/delete' &&
+        (!isHttpUrl(supabaseBase(env)) || !env.SUPABASE_ANON_KEY)) {
+      return jsonResponse(
+        502,
+        { error: 'Supabase URL is missing or invalid', code: 'WORKER_MISCONFIGURED' },
+        cors,
+      );
+    }
+
     const user = await validateSupabaseToken(token, env);
     if (!user) {
       return errorResponse(401, 'Invalid or expired token', cors);
@@ -1846,6 +2011,10 @@ export default {
       return errorResponse(429, 'Too many requests', cors, { 'Retry-After': '60' });
     }
 
+    if (pathname === '/v1/account/delete') {
+      if (request.method !== 'POST') return errorResponse(405, 'Method not allowed', cors);
+      return handleAccountDelete(request, env, cors, user);
+    }
     if (pathname === '/v1/entitlement') {
       if (request.method !== 'GET') return errorResponse(405, 'Method not allowed', cors);
       return handleGetEntitlement(env, cors, userId);

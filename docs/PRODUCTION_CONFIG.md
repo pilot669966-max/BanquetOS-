@@ -146,6 +146,11 @@ URL нормализуется: добавляется `https://`, убираю�
       «Серверный merge») выполняются и дают ожидаемый результат. — проверено 23.12.2026 в SQL Editor: `RLS = true` у `chef_sync_data` и `user_devices`, уникальный индекс `chef_sync_data_user_id_key`, политика только `owner full access`.
 - [x] В production-сборке приложения и на страницах GitHub Pages не
       используется `service_role` — в `docs/reset-password.html` и `docs/confirm.html` не найден; в `lib/` и `.env` — не найден (в `.env` только 3 публичных ключа).
+- [ ] **Резервное копирование Supabase настроено и проверено**: ежедневные бэкапы
+      в **Database → Backups**, вторая копия вне провайдера, учебное
+      восстановление в тестовый проект (проверка `chef_sync_data` и RPC
+      `chef_sync_merge`). Инструкция и чек-лист — в
+      [`BACKUP_SETUP.md`](BACKUP_SETUP.md). — требуется проверка в Dashboard.
 
 ## 3. Cloudflare Worker (production checklist)
 
