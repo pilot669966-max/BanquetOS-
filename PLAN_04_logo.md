@@ -12,4 +12,4 @@ STATUS: COMPLETED
 - [x] [D2] `auth_screen.dart` — `_AuthHeader` использует `AppLogo`. Критерий: логотип на входе как прежде, но через общий виджет.
 - [x] [D3] `about_screen.dart` — заменить заглушку `LucideIcons.info` на `AppLogo`. Критерий: в «О приложении» логотип приложения.
 
-Примечание: код D1–D3 внесён, ожидает проверки `flutter analyze --no-pub` и ревью.
+Примечание: код D1–D3 внесён; `flutter analyze --no-pub` и code-review пройдены, изменения в коммите `169d450`.
