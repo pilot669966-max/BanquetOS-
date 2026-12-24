@@ -1,23 +1,75 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../models/app_settings.dart';
 import '../models/banquet_order.dart';
 import 'formatters.dart';
 import 'kitchen_task.dart';
+
+bool _isSupportedImageSignature(Uint8List bytes) {
+  bool startsWith(List<int> sig) {
+    if (bytes.length < sig.length) return false;
+    for (var i = 0; i < sig.length; i++) {
+      if (bytes[i] != sig[i]) return false;
+    }
+    return true;
+  }
+
+  if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+    return true;
+  }
+  if (startsWith(const [0xFF, 0xD8, 0xFF])) return true;
+  if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return true;
+  if (bytes.length >= 12 &&
+      startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return true;
+  }
+  return false;
+}
+
+pw.MemoryImage? _decodeCompanyLogo(AppSettings? settings) {
+  final sanitized = AppSettings.sanitizeCompanyLogo(settings?.companyLogoBase64);
+  if (sanitized == null) return null;
+  try {
+    final bytes = base64Decode(sanitized);
+    if (bytes.isEmpty || !_isSupportedImageSignature(bytes)) return null;
+    return pw.MemoryImage(bytes);
+  } catch (_) {
+    return null;
+  }
+}
 
 /// PDF задания для кухни с кириллическим шрифтом Roboto.
 /// В документе нет цен, наценок и контактов заказчика.
 Future<Uint8List> buildKitchenTaskPdf(
   BanquetOrder order, {
   KitchenTaskSummary? summary,
+  AppSettings? settings,
 }) async {
   final regular = pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Regular.ttf'));
   final bold = pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Bold.ttf'));
   final base = pw.TextStyle(font: regular, fontSize: 11, color: PdfColors.blueGrey900);
   final secondary = base.copyWith(color: PdfColors.blueGrey600, fontSize: 10);
+  final companyName = settings?.companyName.trim() ?? '';
+  final companyAddress = settings?.companyAddress.trim() ?? '';
+  final companyPhone = settings?.companyPhone.trim() ?? '';
+  final companyEmail = settings?.companyEmail.trim() ?? '';
+  final companyContacts = [companyPhone, companyEmail]
+      .where((part) => part.isNotEmpty)
+      .join(' · ');
+  final companyLogo = _decodeCompanyLogo(settings);
+  final hasCompanyHeader = companyLogo != null ||
+      companyName.isNotEmpty ||
+      companyAddress.isNotEmpty ||
+      companyContacts.isNotEmpty;
 
   pw.Widget cell(
     String text, {
@@ -91,6 +143,56 @@ Future<Uint8List> buildKitchenTaskPdf(
       pageFormat: PdfPageFormat.a4,
       margin: const pw.EdgeInsets.all(32),
       build: (context) => [
+        if (hasCompanyHeader)
+          pw.Container(
+            padding: const pw.EdgeInsets.only(bottom: 10),
+            margin: const pw.EdgeInsets.only(bottom: 10),
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(
+                bottom: pw.BorderSide(color: PdfColors.blueGrey200, width: 0.5),
+              ),
+            ),
+            child: pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
+              children: [
+                if (companyLogo != null) ...[
+                  pw.Image(
+                    companyLogo,
+                    width: 120,
+                    height: 48,
+                    fit: pw.BoxFit.contain,
+                  ),
+                  pw.SizedBox(width: 12),
+                ],
+                if (companyName.isNotEmpty ||
+                    companyAddress.isNotEmpty ||
+                    companyContacts.isNotEmpty)
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      mainAxisSize: pw.MainAxisSize.min,
+                      children: [
+                        if (companyName.isNotEmpty)
+                          pw.Text(
+                            companyName,
+                            style: base.copyWith(font: bold, fontSize: 14),
+                          ),
+                        if (companyAddress.isNotEmpty)
+                          pw.Text(
+                            companyAddress,
+                            style: secondary.copyWith(fontSize: 9.5),
+                          ),
+                        if (companyContacts.isNotEmpty)
+                          pw.Text(
+                            companyContacts,
+                            style: secondary.copyWith(fontSize: 9.5),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
         pw.Text('Задание для кухни', style: base.copyWith(font: bold, fontSize: 18)),
         pw.SizedBox(height: 6),
         pw.Text(

@@ -5,15 +5,38 @@ import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/app_settings.dart';
+import '../models/audit_log_entry.dart';
 import '../models/banquet_order.dart';
+import '../models/inventory_item.dart';
 import '../models/menu_template.dart';
 import '../models/price_history_entry.dart';
 import '../models/product.dart';
 import '../models/recipe.dart';
+import '../models/stock_movement.dart';
+import '../services/audit_log_service.dart';
 import '../utils/product_dedupe.dart' as dedupe;
 import '../utils/recipe_resolver.dart';
 import 'reference_products.dart';
 import 'waste_norms.dart';
+
+/// Исключение при попытке расхода/списания больше текущего остатка.
+/// Отрицательные остатки не допускаются: операция отклоняется целиком.
+class InsufficientStockException implements Exception {
+  const InsufficientStockException({
+    required this.itemId,
+    required this.available,
+    required this.requested,
+  });
+
+  final String itemId;
+  final double available;
+  final double requested;
+
+  @override
+  String toString() =>
+      'Недостаточно остатка для позиции "$itemId": '
+      'доступно $available, запрошено $requested';
+}
 
 /// Локальная офлайн-база данных на Hive (файловое хранилище).
 /// Модели хранятся как JSON-карты, ключ записи — id модели.
@@ -30,6 +53,9 @@ class DatabaseService extends ChangeNotifier {
   static const String settingsBox = 'settings';
   static const String ingredientAliasesBox = 'ingredient_aliases';
   static const String priceHistoryBox = 'price_history';
+  static const String inventoryItemsBox = 'inventory_items';
+  static const String stockMovementsBox = 'stock_movements';
+  static const String auditLogBox = 'audit_log';
   static const String _settingsKey = 'app_settings';
   static const String _syncCursorKey = 'sync_cursor_v1';
   static const String _purgedTombstonesKey = 'purged_tombstones_v1';
@@ -43,6 +69,9 @@ class DatabaseService extends ChangeNotifier {
   Box<Map>? _settings;
   Box<String>? _ingredientAliases;
   Box<Map>? _priceHistory;
+  Box<Map>? _inventoryItems;
+  Box<Map>? _stockMovements;
+  Box<Map>? _auditLog;
 
   Box<Map> get _productsBox =>
       _products ?? (throw StateError('Локальная база данных не инициализирована'));
@@ -58,6 +87,12 @@ class DatabaseService extends ChangeNotifier {
       (throw StateError('Локальная база данных не инициализирована'));
   Box<Map> get _priceHistoryBox => _priceHistory ??
       (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _inventoryItemsBox => _inventoryItems ??
+      (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _stockMovementsBox => _stockMovements ??
+      (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _auditLogBox =>
+      _auditLog ?? (throw StateError('Локальная база данных не инициализирована'));
 
   bool _initialized = false;
   bool get isInitialized => _initialized;
@@ -103,6 +138,17 @@ class DatabaseService extends ChangeNotifier {
       final priceHistory = await _openBox<Map>(priceHistoryBox, inMemory);
       opened.add(priceHistory);
       _priceHistory = priceHistory;
+      final inventoryItems =
+          await _openBox<Map>(inventoryItemsBox, inMemory);
+      opened.add(inventoryItems);
+      _inventoryItems = inventoryItems;
+      final stockMovements =
+          await _openBox<Map>(stockMovementsBox, inMemory);
+      opened.add(stockMovements);
+      _stockMovements = stockMovements;
+      final auditLog = await _openBox<Map>(auditLogBox, inMemory);
+      opened.add(auditLog);
+      _auditLog = auditLog;
       // Сезонные нормы отходов из ассета: загружаем один раз до первого
       // обращения Product.wastePercentFor / wasteFactorFor.
       await WasteNorms().init();
@@ -122,6 +168,9 @@ class DatabaseService extends ChangeNotifier {
       _settings = null;
       _ingredientAliases = null;
       _priceHistory = null;
+      _inventoryItems = null;
+      _stockMovements = null;
+      _auditLog = null;
       await _closeBoxes(opened);
       rethrow;
     }
@@ -138,6 +187,9 @@ class DatabaseService extends ChangeNotifier {
       ?_settings,
       ?_ingredientAliases,
       ?_priceHistory,
+      ?_inventoryItems,
+      ?_stockMovements,
+      ?_auditLog,
     ];
     _initialized = false;
     _products = null;
@@ -147,6 +199,9 @@ class DatabaseService extends ChangeNotifier {
     _settings = null;
     _ingredientAliases = null;
     _priceHistory = null;
+    _inventoryItems = null;
+    _stockMovements = null;
+    _auditLog = null;
     await _closeBoxes(boxes);
   }
 
@@ -172,6 +227,9 @@ class DatabaseService extends ChangeNotifier {
           'menu_templates': _menuTemplatesBox,
           'ingredient_aliases': _ingredientAliasesBox,
           'price_history': _priceHistoryBox,
+          'inventory_items': _inventoryItemsBox,
+          'stock_movements': _stockMovementsBox,
+          'audit_log': _auditLogBox,
           'settings': _settingsBox,
         };
         final failed = <String>[];
@@ -503,7 +561,9 @@ class DatabaseService extends ChangeNotifier {
         hasLive(_recipesBox) ||
         hasLive(_ordersBox) ||
         hasLive(_menuTemplatesBox) ||
-        hasLive(_priceHistoryBox)) {
+        hasLive(_priceHistoryBox) ||
+        hasLive(_inventoryItemsBox) ||
+        hasLive(_stockMovementsBox)) {
       return true;
     }
     for (final key in _ingredientAliasesBox.keys) {
@@ -553,6 +613,9 @@ class DatabaseService extends ChangeNotifier {
     await normalizeBox(_ordersBox);
     await normalizeBox(_menuTemplatesBox);
     await normalizeBox(_priceHistoryBox);
+    await normalizeBox(_inventoryItemsBox);
+    await normalizeBox(_stockMovementsBox);
+    await normalizeBox(_auditLogBox);
     final settingsRaw = _toStringMap(_settingsBox.get(_settingsKey));
     if (settingsRaw != null) {
       final updated = parseUtcDate(settingsRaw['updatedAt']);
@@ -631,6 +694,9 @@ class DatabaseService extends ChangeNotifier {
         await cleanBox(_ordersBox, ordersBox);
         await cleanBox(_menuTemplatesBox, menuTemplatesBox);
         await cleanBox(_priceHistoryBox, priceHistoryBox);
+        await cleanBox(_inventoryItemsBox, inventoryItemsBox);
+        await cleanBox(_stockMovementsBox, stockMovementsBox);
+        await cleanBox(_auditLogBox, auditLogBox);
         final aliasKeys = <String>[];
         for (final key in _ingredientAliasesBox.keys) {
           final raw = _ingredientAliasesBox.get(key);
@@ -713,6 +779,90 @@ class DatabaseService extends ChangeNotifier {
     await _settingsBox.put(_waterPurchaseMigrationKey, {'done': true});
   }
 
+  // ---------- Журнал аудита ----------
+
+  /// Записывает запись журнала и применяет жёсткий лимит [maxEntries].
+  /// Не использует `_synchronized`, чтобы безопасно вызываться из уже
+  /// захваченных критических секций (saveProduct, deleteOrder и т.д.).
+  Future<void> appendAuditLogEntry(
+    AuditLogEntry entry, {
+    int maxEntries = AuditLogService.maxEntries,
+  }) async {
+    final box = _auditLogBox;
+    await box.put(entry.id, _touch(entry.toJson()));
+    if (maxEntries <= 0 || box.length <= maxEntries) return;
+
+    final records = <({String key, DateTime date, bool deleted})>[];
+    for (final key in box.keys) {
+      if (key is! String) continue;
+      final parsed = _tryParse(box.get(key), AuditLogEntry.fromJson);
+      records.add((
+        key: key,
+        date: parsed?.date ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        deleted: parsed?.isDeleted ?? true,
+      ));
+    }
+    // Сначала вытесняем старые tombstone-ы, затем самые старые живые записи.
+    records.sort((a, b) {
+      if (a.deleted != b.deleted) return a.deleted ? -1 : 1;
+      return a.date.compareTo(b.date);
+    });
+    var overflow = box.length - maxEntries;
+    final toDelete = <String>[];
+    for (final record in records) {
+      if (overflow <= 0) break;
+      toDelete.add(record.key);
+      overflow--;
+    }
+    if (toDelete.isNotEmpty) await box.deleteAll(toDelete);
+  }
+
+  /// Все записи журнала (включая tombstone-ы), новые сверху.
+  List<AuditLogEntry> loadAuditLogEntries() {
+    final result = <AuditLogEntry>[];
+    for (final raw in _auditLogBox.values) {
+      final entry = _tryParse(raw, AuditLogEntry.fromJson);
+      if (entry != null) result.add(entry);
+    }
+    result.sort((a, b) {
+      final byDate = b.date.compareTo(a.date);
+      if (byDate != 0) return byDate;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return result;
+  }
+
+  /// Мягкое удаление записи журнала (tombstone).
+  Future<void> tombstoneAuditLogEntry(String id) async {
+    final box = _auditLogBox;
+    if (!box.containsKey(id)) return;
+    await box.put(id, _tombstone(id));
+  }
+
+  /// Полная очистка локального журнала аудита.
+  Future<void> clearAuditLog() => _synchronized(() async {
+        await _auditLogBox.clear();
+        notifyListeners();
+      });
+
+  /// Безопасная запись в журнал: ошибки аудита не прерывают основную операцию.
+  Future<void> _logAudit({
+    required AuditActionType type,
+    required String description,
+    Map<String, String>? metadata,
+  }) async {
+    try {
+      await AuditLogService.instance.log(
+        type: type,
+        description: description,
+        metadata: metadata,
+      );
+    } catch (_) {
+      // Журнал вспомогательный — игнорируем любые ошибки логирования.
+    }
+  }
+
   // ---------- История цен ----------
 
   /// История изменений цены продукта (без tombstone), новые сверху.
@@ -721,7 +871,11 @@ class DatabaseService extends ChangeNotifier {
     final result = <PriceHistoryEntry>[];
     for (final raw in _priceHistoryBox.values) {
       final entry = _tryParse(raw, PriceHistoryEntry.fromJson);
-      if (entry != null && entry.productId == normalizedId) result.add(entry);
+      if (entry != null &&
+          !entry.isDeleted &&
+          entry.productId == normalizedId) {
+        result.add(entry);
+      }
     }
     result.sort((a, b) {
       final byDate = b.date.compareTo(a.date);
@@ -780,6 +934,330 @@ class DatabaseService extends ChangeNotifier {
         return tombstones.length;
       });
 
+  /// Прямая запись записей истории цен в бокс без повторного захвата
+  /// критической секции и без `notifyListeners`. Используется внутри уже
+  /// захваченной секции `_synchronized` (saveProduct/saveProducts), чтобы
+  /// избежать deadlock при повторном входе в блокировку.
+  Future<void> _writePriceHistoryEntries(
+    Iterable<PriceHistoryEntry> entries,
+  ) async {
+    final toPut = <String, Map>{};
+    for (final entry in entries) {
+      final json = _touch(entry.toJson());
+      json.remove('deletedAt');
+      toPut[entry.id] = json;
+    }
+    if (toPut.isEmpty) return;
+    await _priceHistoryBox.putAll(toPut);
+  }
+
+  /// Точность сравнения цен: разница меньше 0.001 BYN (0,1 копейки)
+  /// считается шумом и не порождает запись истории.
+  static bool _pricesDiffer(double a, double b) {
+    final delta = (a - b).abs();
+    return delta.isFinite && delta > 0.001;
+  }
+
+  /// Собирает запись истории цены для сохранённого продукта, если цена
+  /// реально изменилась. Возвращает null, когда запись не нужна: продукт
+  /// новый (нет старой записи), новая цена нулевая/некорректная либо цена
+  /// и база не изменились.
+  PriceHistoryEntry? _buildPriceHistoryEntry(
+    Product? old,
+    Product next, {
+    required String source,
+    String? supplier,
+  }) {
+    if (old == null) return null;
+    final newPrice = next.price;
+    if (!newPrice.isFinite || newPrice <= 0) return null;
+    final oldPrice = old.price;
+    final baseChanged = old.priceBase != next.priceBase;
+    if (!baseChanged && !_pricesDiffer(oldPrice, newPrice)) return null;
+    return PriceHistoryEntry(
+      productId: next.id,
+      date: DateTime.now().toUtc(),
+      oldPrice: oldPrice,
+      newPrice: newPrice,
+      priceBase: next.priceBase,
+      unit: next.unit,
+      source: source,
+      supplier: supplier,
+    );
+  }
+
+  // ---------- Склад ----------
+
+  List<InventoryItem> getInventoryItems() {
+    final result = <InventoryItem>[];
+    for (final raw in _inventoryItemsBox.values) {
+      final item = _tryParse(raw, InventoryItem.fromJson);
+      if (item != null && !item.isDeleted) result.add(item);
+    }
+    return result
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  }
+
+  /// Живая позиция склада по id; tombstone возвращает null, чтобы UI
+  /// создавал/восстанавливал позицию, а не работал с удалённой записью.
+  InventoryItem? getInventoryItem(String id) => _findLiveInventoryItemOrNull(id);
+
+  /// Создаёт или обновляет позицию склада. Tombstone с тем же id
+  /// перезаписывается живой записью (восстановление).
+  Future<void> saveInventoryItem(InventoryItem item) => _synchronized(() async {
+        final json = _touch(item.toJson());
+        json.remove('deletedAt');
+        await _inventoryItemsBox.put(item.id, json);
+        notifyListeners();
+      });
+
+  /// Мягкое удаление позиции склада (tombstone для синхронизации).
+  Future<void> deleteInventoryItem(String id) => _synchronized(() async {
+        if (!_inventoryItemsBox.containsKey(id)) return;
+        await _inventoryItemsBox.put(id, _tombstone(id));
+        notifyListeners();
+      });
+
+  /// Живые движения склада (опционально по позиции), новые сверху.
+  List<StockMovement> getStockMovements({String? itemId}) {
+    final target = itemId?.trim();
+    final result = <StockMovement>[];
+    for (final raw in _stockMovementsBox.values) {
+      final movement = _tryParse(raw, StockMovement.fromJson);
+      if (movement == null || movement.isDeleted) continue;
+      if (target != null && movement.itemId != target) continue;
+      result.add(movement);
+    }
+    result.sort((a, b) {
+      final byDate = b.date.compareTo(a.date);
+      if (byDate != 0) return byDate;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return result;
+  }
+
+  /// Атомарно сохраняет движение и пересчитывает остаток позиции в одной
+  /// критической секции. Отрицательный остаток не допускается: при нехватке
+  /// выбрасывается [InsufficientStockException], ни движение, ни остаток
+  /// не изменяются. Возвращает обновлённую позицию склада.
+  Future<InventoryItem> saveStockMovement(StockMovement movement) =>
+      _synchronized(() async {
+        if (!movement.quantity.isFinite || movement.quantity <= 0) {
+          throw ArgumentError.value(
+            movement.quantity,
+            'quantity',
+            'Количество движения должно быть больше нуля',
+          );
+        }
+        if (_stockMovementsBox.containsKey(movement.id)) {
+          throw StateError('Движение склада с id "${movement.id}" уже существует');
+        }
+        final item = _findLiveInventoryItem(movement.itemId);
+        final double nextQuantity;
+        switch (movement.type) {
+          case StockMovementType.income:
+            nextQuantity = item.quantity + movement.quantity;
+          case StockMovementType.expense:
+          case StockMovementType.writeOff:
+            if (movement.quantity > item.quantity + 1e-9) {
+              throw InsufficientStockException(
+                itemId: item.id,
+                available: item.quantity,
+                requested: movement.quantity,
+              );
+            }
+            nextQuantity =
+                (item.quantity - movement.quantity).clamp(0.0, double.infinity).toDouble();
+        }
+        final nextItem = item.copyWith(
+          quantity: nextQuantity,
+          updatedAt: DateTime.now().toUtc(),
+        );
+        final movementJson = _touch(movement.toJson());
+        movementJson.remove('deletedAt');
+        final nextItemJson = _touch(nextItem.toJson());
+        final previousMovement = _stockMovementsBox.get(movement.id);
+        final previousItem = _inventoryItemsBox.get(nextItem.id);
+        try {
+          await _stockMovementsBox.put(movement.id, movementJson);
+          await _inventoryItemsBox.put(nextItem.id, nextItemJson);
+        } catch (writeError, stackTrace) {
+          // Откатываем оба бокса, чтобы не оставить движение без остатка
+          // или остаток без движения.
+          final rollbackErrors = <String>[];
+          rollbackErrors.addAll(await _restore(
+            _stockMovementsBox,
+            <String, Map?>{movement.id: previousMovement},
+          ));
+          rollbackErrors.addAll(await _restore(
+            _inventoryItemsBox,
+            <String, Map?>{nextItem.id: previousItem},
+          ));
+          if (rollbackErrors.isEmpty) {
+            Error.throwWithStackTrace(writeError, stackTrace);
+          }
+          for (final error in rollbackErrors) {
+            debugPrint('DatabaseService.saveStockMovement: ошибка отката: $error');
+          }
+          Error.throwWithStackTrace(
+            StateError(
+              'Ошибка записи движения склада: $writeError. '
+              'Частичный откат не выполнен: ${rollbackErrors.join('; ')}',
+            ),
+            stackTrace,
+          );
+        }
+        final itemName = item.name.trim().isEmpty ? item.id : item.name.trim();
+        await _logAudit(
+          type: AuditActionType.stockMovement,
+          description:
+              '${movement.type.label}: «$itemName» ${movement.quantity} '
+              '(остаток ${nextQuantity.toStringAsFixed(2)})',
+          metadata: {
+            'movementId': movement.id,
+            'itemId': item.id,
+            'type': movement.type.name,
+            'quantity': '${movement.quantity}',
+            'remaining': nextQuantity.toStringAsFixed(2),
+          },
+        );
+        notifyListeners();
+        return nextItem;
+      });
+
+  /// Мягко удаляет движение (tombstone) и атомарно откатывает его влияние
+  /// на остаток позиции. Приход нельзя удалить, если остаток уже израсходован
+  /// (иначе остаток стал бы отрицательным).
+  Future<void> deleteStockMovement(String id) => _synchronized(() async {
+        final raw = _stockMovementsBox.get(id);
+        if (raw == null) return;
+        final movement = _tryParse(raw, StockMovement.fromJson);
+        if (movement == null || movement.isDeleted) return;
+        InventoryItem? nextItem;
+        final item = _findLiveInventoryItemOrNull(movement.itemId);
+        if (item != null) {
+          final double nextQuantity;
+          switch (movement.type) {
+            case StockMovementType.income:
+              if (movement.quantity > item.quantity + 1e-9) {
+                throw InsufficientStockException(
+                  itemId: item.id,
+                  available: item.quantity,
+                  requested: movement.quantity,
+                );
+              }
+              nextQuantity = (item.quantity - movement.quantity)
+                  .clamp(0.0, double.infinity)
+                  .toDouble();
+            case StockMovementType.expense:
+            case StockMovementType.writeOff:
+              nextQuantity = item.quantity + movement.quantity;
+          }
+          nextItem = item.copyWith(
+            quantity: nextQuantity,
+            updatedAt: DateTime.now().toUtc(),
+          );
+        }
+        final previousMovement = _stockMovementsBox.get(id);
+        final previousItem =
+            nextItem == null ? null : _inventoryItemsBox.get(nextItem.id);
+        try {
+          await _stockMovementsBox.put(id, _tombstone(id));
+          if (nextItem != null) {
+            await _inventoryItemsBox.put(
+              nextItem.id,
+              _touch(nextItem.toJson()),
+            );
+          }
+        } catch (writeError, stackTrace) {
+          // Откатываем tombstone и остаток вместе, чтобы не осталось
+          // частичного состояния.
+          final rollbackErrors = <String>[];
+          rollbackErrors.addAll(await _restore(
+            _stockMovementsBox,
+            <String, Map?>{id: previousMovement},
+          ));
+          if (nextItem != null) {
+            rollbackErrors.addAll(await _restore(
+              _inventoryItemsBox,
+              <String, Map?>{nextItem.id: previousItem},
+            ));
+          }
+          if (rollbackErrors.isEmpty) {
+            Error.throwWithStackTrace(writeError, stackTrace);
+          }
+          for (final error in rollbackErrors) {
+            debugPrint(
+              'DatabaseService.deleteStockMovement: ошибка отката: $error',
+            );
+          }
+          Error.throwWithStackTrace(
+            StateError(
+              'Ошибка удаления движения склада: $writeError. '
+              'Частичный откат не выполнен: ${rollbackErrors.join('; ')}',
+            ),
+            stackTrace,
+          );
+        }
+        final itemName =
+            (item?.name.trim().isNotEmpty ?? false) ? item!.name.trim() : movement.itemId;
+        await _logAudit(
+          type: AuditActionType.stockDelete,
+          description:
+              'Удалено движение (${movement.type.label}) по «$itemName» '
+              '${movement.quantity}',
+          metadata: {
+            'movementId': id,
+            'itemId': movement.itemId,
+            'type': movement.type.name,
+          },
+        );
+        notifyListeners();
+      });
+
+  /// Мягко очищает все позиции склада и движения (tombstone-ы для синхронизации).
+  /// Возвращает число затронутых записей.
+  Future<int> clearInventoryData() => _synchronized(() async {
+        final tombstones = <String, Map>{};
+        for (final key in _inventoryItemsBox.keys) {
+          if (key is! String) continue;
+          final raw = _toStringMap(_inventoryItemsBox.get(key));
+          if (raw == null || _isDeletedJson(raw)) continue;
+          tombstones[key] = _tombstone(key);
+        }
+        if (tombstones.isNotEmpty) {
+          await _inventoryItemsBox.putAll(tombstones);
+        }
+        final movementTombstones = <String, Map>{};
+        for (final key in _stockMovementsBox.keys) {
+          if (key is! String) continue;
+          final raw = _toStringMap(_stockMovementsBox.get(key));
+          if (raw == null || _isDeletedJson(raw)) continue;
+          movementTombstones[key] = _tombstone(key);
+        }
+        if (movementTombstones.isNotEmpty) {
+          await _stockMovementsBox.putAll(movementTombstones);
+        }
+        final count = tombstones.length + movementTombstones.length;
+        if (count > 0) notifyListeners();
+        return count;
+      });
+
+  InventoryItem _findLiveInventoryItem(String id) {
+    final item = _findLiveInventoryItemOrNull(id);
+    if (item == null) {
+      throw StateError('Позиция склада "$id" не найдена');
+    }
+    return item;
+  }
+
+  InventoryItem? _findLiveInventoryItemOrNull(String id) {
+    final raw = _inventoryItemsBox.get(id);
+    if (raw == null) return null;
+    final item = _tryParse(raw, InventoryItem.fromJson);
+    return item != null && !item.isDeleted ? item : null;
+  }
+
   // ---------- Продукты ----------
 
   List<Product> getProducts() {
@@ -813,29 +1291,127 @@ class DatabaseService extends ChangeNotifier {
     };
   }
 
-  Future<void> saveProduct(Product product) => _synchronized(() async {
-        final oldPrice = getProduct(product.id)?.pricePerKgGross;
+  Future<void> saveProduct(
+    Product product, {
+    String source = 'manual',
+    String? supplier,
+  }) =>
+      _synchronized(() async {
+        final old = getProduct(product.id);
+        final oldPrice = old?.pricePerKgGross;
         await _productsBox.put(product.id, _touch(product.toJson()));
         if (oldPrice != null) {
           await _flagRecipesForPriceReview({product.id: oldPrice});
         }
+        final history = _buildPriceHistoryEntry(
+          old,
+          product,
+          source: source,
+          supplier: supplier,
+        );
+        if (history != null) {
+          await _writePriceHistoryEntries([history]);
+        }
+        await _logProductSave(old, product, history);
         notifyListeners();
       });
 
+  /// Логирует создание/изменение продукта и изменение цены в журнал аудита.
+  Future<void> _logProductSave(
+    Product? old,
+    Product next,
+    PriceHistoryEntry? history,
+  ) async {
+    final name = next.name.trim().isEmpty ? next.id : next.name.trim();
+    if (old == null) {
+      await _logAudit(
+        type: AuditActionType.productCreate,
+        description: 'Добавлен продукт «$name»',
+        metadata: {'productId': next.id},
+      );
+      return;
+    }
+    if (history != null) {
+      final oldPrice = history.oldPrice.toStringAsFixed(2);
+      final newPrice = history.newPrice.toStringAsFixed(2);
+      await _logAudit(
+        type: AuditActionType.priceChange,
+        description:
+            'Изменена цена «$name»: $oldPrice → $newPrice BYN/кг',
+        metadata: {
+          'productId': next.id,
+          'oldPrice': oldPrice,
+          'newPrice': newPrice,
+        },
+      );
+      return;
+    }
+    await _logAudit(
+      type: AuditActionType.productUpdate,
+      description: 'Изменён продукт «$name»',
+      metadata: {'productId': next.id},
+    );
+  }
+
   /// Пакетное сохранение продуктов одним `putAll` (быстро для сотен позиций).
-  Future<void> saveProducts(List<Product> products) async {
+  Future<void> saveProducts(
+    List<Product> products, {
+    String source = 'manual',
+    String? supplier,
+  }) async {
     if (products.isEmpty) return;
     await _synchronized(() async {
       final oldPrices = <String, double>{};
+      final oldProducts = <String, Product>{};
       final toPut = <String, Map>{};
       for (final product in products) {
         final old = getProduct(product.id);
-        if (old != null) oldPrices[product.id] = old.pricePerKgGross;
+        if (old != null) {
+          oldPrices[product.id] = old.pricePerKgGross;
+          oldProducts[product.id] = old;
+        }
         toPut[product.id] = _touch(product.toJson());
       }
       await _productsBox.putAll(toPut);
       if (oldPrices.isNotEmpty) {
         await _flagRecipesForPriceReview(oldPrices);
+      }
+      final history = <PriceHistoryEntry>[];
+      for (final product in products) {
+        final entry = _buildPriceHistoryEntry(
+          oldProducts[product.id],
+          product,
+          source: source,
+          supplier: supplier,
+        );
+        if (entry != null) history.add(entry);
+      }
+      await _writePriceHistoryEntries(history);
+      if (products.length == 1) {
+        final product = products.first;
+        final entry = history.isEmpty ? null : history.first;
+        await _logProductSave(oldProducts[product.id], product, entry);
+      } else {
+        final createdCount = products
+            .where((product) => !oldProducts.containsKey(product.id))
+            .length;
+        final updatedCount = products.length - createdCount;
+        await _logAudit(
+          type: history.isNotEmpty
+              ? AuditActionType.priceChange
+              : AuditActionType.productUpdate,
+          description: history.isNotEmpty
+              ? 'Массовое сохранение продуктов: ${products.length}, '
+                  'изменено цен: ${history.length}'
+              : 'Массовое сохранение продуктов: ${products.length} '
+                  '(новых: $createdCount, изменено: $updatedCount)',
+          metadata: {
+            'total': '${products.length}',
+            'created': '$createdCount',
+            'priceChanges': '${history.length}',
+            'source': source,
+          },
+        );
       }
       notifyListeners();
     });
@@ -964,7 +1540,16 @@ class DatabaseService extends ChangeNotifier {
 
   Future<void> deleteProduct(String id) => _synchronized(() async {
         if (!_productsBox.containsKey(id)) return;
+        final product = getProduct(id);
         await _productsBox.put(id, _tombstone(id));
+        final name = (product?.name.trim().isNotEmpty ?? false)
+            ? product!.name.trim()
+            : id;
+        await _logAudit(
+          type: AuditActionType.productDelete,
+          description: 'Удалён продукт «$name»',
+          metadata: {'productId': id},
+        );
         notifyListeners();
       });
 
@@ -1065,6 +1650,20 @@ class DatabaseService extends ChangeNotifier {
         if (oldPrice.isFinite) {
           await _flagRecipesForPriceReview({primaryId: oldPrice});
         }
+        final absorbedNames = absorbed
+            .map((item) => item.name.trim().isEmpty ? item.id : item.name.trim())
+            .take(5)
+            .join(', ');
+        await _logAudit(
+          type: AuditActionType.productMerge,
+          description:
+              'Объединены дубли в «${merged.name.trim()}»: $absorbedNames',
+          metadata: {
+            'primaryId': primaryId,
+            'duplicates': '${dupIds.length}',
+            'duplicateIds': dupIds.join(','),
+          },
+        );
         notifyListeners();
         return dupIds.length;
       });
@@ -1236,7 +1835,15 @@ class DatabaseService extends ChangeNotifier {
 
   Future<void> deleteOrder(String id) => _synchronized(() async {
         if (!_ordersBox.containsKey(id)) return;
+        final order = getOrder(id);
         await _ordersBox.put(id, _tombstone(id));
+        final customer = order?.customer.trim() ?? '';
+        final label = customer.isNotEmpty ? '«$customer»' : '№$id';
+        await _logAudit(
+          type: AuditActionType.orderDelete,
+          description: 'Удалён заказ $label',
+          metadata: {'orderId': id, if (customer.isNotEmpty) 'customer': customer},
+        );
         notifyListeners();
       });
 
@@ -1301,6 +1908,14 @@ class DatabaseService extends ChangeNotifier {
         'ingredient_aliases': _exportAliasRecords(),
         'priceHistory':
             _exportBoxRecords(_priceHistoryBox, PriceHistoryEntry.fromJson),
+        'inventoryItems': _exportBoxRecords(
+          _inventoryItemsBox,
+          InventoryItem.fromJson,
+        ),
+        'stockMovements': _exportBoxRecords(
+          _stockMovementsBox,
+          StockMovement.fromJson,
+        ),
         'settings': getSettings().toJson(includeLocalOnly: includeLocalOnly),
       };
 
@@ -1325,6 +1940,16 @@ class DatabaseService extends ChangeNotifier {
       'ingredient_aliases': _exportAliasDelta(cutoff),
       'priceHistory':
           _exportBoxDelta(_priceHistoryBox, PriceHistoryEntry.fromJson, cutoff),
+      'inventoryItems': _exportBoxDelta(
+        _inventoryItemsBox,
+        InventoryItem.fromJson,
+        cutoff,
+      ),
+      'stockMovements': _exportBoxDelta(
+        _stockMovementsBox,
+        StockMovement.fromJson,
+        cutoff,
+      ),
       if (settingsChanged)
         'settings': settings.toJson(includeLocalOnly: includeLocalOnly),
     };
@@ -1455,6 +2080,8 @@ class DatabaseService extends ChangeNotifier {
     final settingsBox = _settingsBox;
     final aliasesBox = _ingredientAliasesBox;
     final priceHistoryBox = _priceHistoryBox;
+    final inventoryItemsBox = _inventoryItemsBox;
+    final stockMovementsBox = _stockMovementsBox;
     final productPuts = _collectMerges<Product>(
       productsBox,
       productsBox.name,
@@ -1500,6 +2127,22 @@ class DatabaseService extends ChangeNotifier {
       (entry) => entry.toJson(),
       respectPurgeMarkers: checkPurgedMarkers,
     );
+    final inventoryItemPuts = _collectMerges<InventoryItem>(
+      inventoryItemsBox,
+      inventoryItemsBox.name,
+      data['inventoryItems'] ?? data['inventory_items'],
+      InventoryItem.fromJson,
+      (item) => item.toJson(),
+      respectPurgeMarkers: checkPurgedMarkers,
+    );
+    final stockMovementPuts = _collectMerges<StockMovement>(
+      stockMovementsBox,
+      stockMovementsBox.name,
+      data['stockMovements'] ?? data['stock_movements'],
+      StockMovement.fromJson,
+      (movement) => movement.toJson(),
+      respectPurgeMarkers: checkPurgedMarkers,
+    );
 
     Map<String, dynamic>? settingsPut;
     final remoteSettings = data['settings'];
@@ -1542,6 +2185,23 @@ class DatabaseService extends ChangeNotifier {
             if (remoteJson['productCategories'] is List) {
               merged.productCategories = List.of(remote.productCategories);
             }
+            // Поля брендирования из старых бэкапов без этих ключей
+            // не затирают локальные данные компании.
+            if (remoteJson.containsKey('companyName')) {
+              merged.companyName = remote.companyName;
+            }
+            if (remoteJson.containsKey('companyAddress')) {
+              merged.companyAddress = remote.companyAddress;
+            }
+            if (remoteJson.containsKey('companyPhone')) {
+              merged.companyPhone = remote.companyPhone;
+            }
+            if (remoteJson.containsKey('companyEmail')) {
+              merged.companyEmail = remote.companyEmail;
+            }
+            if (remoteJson.containsKey('companyLogoBase64')) {
+              merged.companyLogoBase64 = remote.companyLogoBase64;
+            }
             // Совпадающие настройки не считаем применённой записью.
             if (jsonEncode(merged.toJson()) != jsonEncode(local.toJson())) {
               settingsPut = merged.toJson();
@@ -1559,6 +2219,8 @@ class DatabaseService extends ChangeNotifier {
         menuTemplatePuts.length +
         aliasPuts.length +
         priceHistoryPuts.length +
+        inventoryItemPuts.length +
+        stockMovementPuts.length +
         (settingsPut != null ? 1 : 0);
     if (applied == 0) return 0;
 
@@ -1570,6 +2232,10 @@ class DatabaseService extends ChangeNotifier {
     final aliasSnapshots = _snapshotAliases(aliasesBox, aliasPuts.keys);
     final priceHistorySnapshots =
         _snapshot(priceHistoryBox, priceHistoryPuts.keys);
+    final inventoryItemSnapshots =
+        _snapshot(inventoryItemsBox, inventoryItemPuts.keys);
+    final stockMovementSnapshots =
+        _snapshot(stockMovementsBox, stockMovementPuts.keys);
     final settingsSnapshots = settingsPut == null
         ? const <String, Map?>{}
         : _snapshot(settingsBox, const [_settingsKey]);
@@ -1583,6 +2249,12 @@ class DatabaseService extends ChangeNotifier {
       if (aliasPuts.isNotEmpty) await aliasesBox.putAll(aliasPuts);
       if (priceHistoryPuts.isNotEmpty) {
         await priceHistoryBox.putAll(priceHistoryPuts);
+      }
+      if (inventoryItemPuts.isNotEmpty) {
+        await inventoryItemsBox.putAll(inventoryItemPuts);
+      }
+      if (stockMovementPuts.isNotEmpty) {
+        await stockMovementsBox.putAll(stockMovementPuts);
       }
       if (settingsPut != null) {
         await settingsBox.put(_settingsKey, settingsPut);
@@ -1600,6 +2272,12 @@ class DatabaseService extends ChangeNotifier {
       rollbackErrors.addAll(await _restoreAliases(aliasesBox, aliasSnapshots));
       rollbackErrors.addAll(
         await _restore(priceHistoryBox, priceHistorySnapshots),
+      );
+      rollbackErrors.addAll(
+        await _restore(inventoryItemsBox, inventoryItemSnapshots),
+      );
+      rollbackErrors.addAll(
+        await _restore(stockMovementsBox, stockMovementSnapshots),
       );
       rollbackErrors.addAll(await _restore(settingsBox, settingsSnapshots));
       if (rollbackErrors.isEmpty) {

@@ -1,3 +1,4 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/widgets/nav_icons.dart';
@@ -6,8 +7,9 @@ import 'cookbook_screen.dart';
 import 'orders_screen.dart';
 import 'products_screen.dart';
 import 'settings_screen.dart';
+import 'warehouse_screen.dart';
 
-/// Главный экран: нижняя навигация из 4 вкладок + плавный свайп (PageView).
+/// Главный экран: нижняя навигация из 5 вкладок + плавный свайп (PageView).
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
 
@@ -23,6 +25,7 @@ class _MainScreenState extends State<MainScreen> {
     OrdersScreen(),
     CookbookScreen(),
     ProductsScreen(),
+    WarehouseScreen(),
     SettingsScreen(),
   ];
 
@@ -96,9 +99,22 @@ class _MainScreenState extends State<MainScreen> {
               label: 'Продукты',
             ),
             BottomNavigationBarItem(
+              icon: Icon(
+                LucideIcons.warehouse,
+                size: 24,
+                color: _currentIndex == 3 ? c.accent : c.textSecondary,
+              ),
+              activeIcon: Icon(
+                LucideIcons.warehouse,
+                size: 24,
+                color: c.accent,
+              ),
+              label: 'Склад',
+            ),
+            BottomNavigationBarItem(
               icon: BanquetNavIcon(
                 type: BanquetTabIconType.settings,
-                isActive: _currentIndex == 3,
+                isActive: _currentIndex == 4,
               ),
               activeIcon: const BanquetNavIcon(
                 type: BanquetTabIconType.settings,

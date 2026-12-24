@@ -52,6 +52,9 @@ void main() {
           'orders': 3,
           'menu_templates': 0,
           'ingredient_aliases': 1,
+          'priceHistory': 0,
+          'inventoryItems': 0,
+          'stockMovements': 0,
         },
         'includesLocalOnly': false,
       });

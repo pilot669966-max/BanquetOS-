@@ -135,6 +135,7 @@ class _DuplicateOrderSheetState extends State<_DuplicateOrderSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final source = widget.source;
     return Padding(
       padding: EdgeInsets.only(
@@ -169,7 +170,7 @@ class _DuplicateOrderSheetState extends State<_DuplicateOrderSheet> {
                       : AppFormats.date(_date!),
                   style: _date == null
                       ? theme.textTheme.bodyMedium
-                          ?.copyWith(color: AppColors.textSecondary)
+                          ?.copyWith(color: c.textSecondary)
                       : theme.textTheme.bodyMedium,
                 ),
               ),

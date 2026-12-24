@@ -1,17 +1,35 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/price_history_entry.dart';
 import '../models/product.dart';
 import '../theme/app_theme.dart';
 import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
+import 'price_growth_badge.dart';
 
 /// Компактная строка продукта: слева название, категория, вес и КБЖУ,
 /// справа — цена, единица измерения и цена за нетто-кг.
 class ProductRow extends StatelessWidget {
-  const ProductRow({super.key, required this.product, required this.onTap});
+  const ProductRow({
+    super.key,
+    required this.product,
+    required this.onTap,
+    this.priceHistory,
+    this.onHistoryTap,
+  });
 
   final Product product;
   final VoidCallback onTap;
+
+  /// История цены продукта (новые сверху); из неё берётся последний рост.
+  final List<PriceHistoryEntry>? priceHistory;
+
+  /// Открытие истории цены; null — кнопка истории не показывается.
+  final VoidCallback? onHistoryTap;
+
+  PriceHistoryEntry? get _latestHistoryEntry =>
+      PriceGrowthBadge.latestEntry(priceHistory);
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +51,7 @@ class ProductRow extends StatelessWidget {
         ? '$gross г'
         : 'Брутто $gross г → Нетто ${AppFormats.number(netto)} г '
             '(-${AppFormats.percent(wastePercent)})';
+    final latestHistory = _latestHistoryEntry;
     return Container(
       decoration: cardShadowDecoration(),
       child: Material(
@@ -165,6 +184,39 @@ class ProductRow extends StatelessWidget {
                             color: c.accent,
                           ),
                         ),
+                        if (latestHistory != null || onHistoryTap != null) ...[
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (latestHistory != null)
+                                PriceGrowthBadge(
+                                  entry: latestHistory,
+                                  onTap: onHistoryTap,
+                                ),
+                              if (latestHistory != null &&
+                                  onHistoryTap != null)
+                                const SizedBox(width: 4),
+                              if (onHistoryTap != null)
+                                Tooltip(
+                                  message: 'История цены',
+                                  child: InkWell(
+                                    onTap: onHistoryTap,
+                                    borderRadius:
+                                        BorderRadius.circular(kRadiusBadge),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(3),
+                                      child: Icon(
+                                        LucideIcons.history,
+                                        size: 16,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

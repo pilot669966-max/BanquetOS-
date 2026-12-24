@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:lucide_icons/lucide_icons.dart';
@@ -5,7 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../data/database_service.dart';
 import '../models/banquet_order.dart';
+import '../models/inventory_item.dart';
+import '../models/stock_movement.dart';
+import '../services/role_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../utils/purchase_list.dart';
@@ -25,6 +30,12 @@ class PurchaseListScreen extends StatefulWidget {
 
 class _PurchaseListScreenState extends State<PurchaseListScreen> {
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(RoleService.instance.init());
+  }
 
   /// Отправка списка текстом в WhatsApp / Telegram.
   Future<void> _shareText(PurchaseList list) async {
@@ -54,7 +65,8 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
     setState(() => _busy = true);
     try {
       final order = widget.order;
-      final bytes = await buildPurchasePdf(order, list);
+      final settings = DatabaseService.instance.getSettings();
+      final bytes = await buildPurchasePdf(order, list, settings: settings);
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/zakupka_${order.id}.pdf');
       await file.writeAsBytes(bytes, flush: true);
@@ -73,6 +85,117 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Оприходует позиции закупки на склад: создаёт/обновляет остатки
+  /// и фиксирует приходы, связанные с заказом.
+  Future<void> _receiveStock(PurchaseList list) async {
+    if (_busy) return;
+    if (!RoleService.instance.canEditWarehouse) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Недостаточно прав для оприходования на склад'),
+        ),
+      );
+      return;
+    }
+    final actionable = list.items
+        .where((item) => item.quantity.isFinite && item.quantity > 0)
+        .toList();
+    if (actionable.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('В закупке нет позиций с количеством для оприходования'),
+        ),
+      );
+      return;
+    }
+    final order = widget.order;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Оприходовать на склад?'),
+        content: Text(
+          'Остатки будут увеличены по ${actionable.length} поз. закупки. '
+          'Движения привяжутся к заказу'
+          '${order.customer.trim().isEmpty ? '' : ' (${order.customer.trim()})'}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Оприходовать'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    final db = DatabaseService.instance;
+    final customer = order.customer.trim();
+    final comment = customer.isEmpty
+        ? 'Оприходование по закупке'
+        : 'Оприходование по закупке · $customer';
+    var received = 0;
+    final failed = <String>[];
+    for (final item in actionable) {
+      var created = false;
+      try {
+        var stockItem = db.getInventoryItem(item.productId);
+        if (stockItem == null || stockItem.isDeleted) {
+          // Нет живой позиции (или это tombstone после удаления) — создаём
+          // живую запись с тем же id; saveInventoryItem перезаписывает tombstone.
+          stockItem = stockItem == null
+              ? InventoryItem(
+                  id: item.productId,
+                  productId: item.productId,
+                  name: item.name,
+                  unit: item.unit,
+                  quantity: 0,
+                )
+              : stockItem.copyWith(
+                  name: item.name,
+                  unit: item.unit,
+                  quantity: 0,
+                  clearDeletedAt: true,
+                );
+          await db.saveInventoryItem(stockItem);
+          created = true;
+        }
+        await db.saveStockMovement(
+          StockMovement(
+            itemId: stockItem.id,
+            type: StockMovementType.income,
+            quantity: item.quantity,
+            unit: stockItem.unit,
+            purchaseId: order.id,
+            comment: comment,
+          ),
+        );
+        received++;
+      } catch (_) {
+        if (created) {
+          try {
+            await db.deleteInventoryItem(item.productId);
+          } catch (_) {}
+        }
+        failed.add(item.displayName);
+      }
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final message = failed.isEmpty
+        ? 'Оприходовано на склад: $received поз.'
+        : received == 0
+            ? 'Не удалось оприходовать позиции: ${failed.length}'
+            : 'Оприходовано: $received, ошибок: ${failed.length}';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   /// Строки закупки по группам категорий со сквозной нумерацией.
@@ -105,8 +228,16 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: RoleService.instance,
+      builder: (context, _) => _buildScreen(context),
+    );
+  }
+
+  Widget _buildScreen(BuildContext context) {
     final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
+    final canReceive = RoleService.instance.canEditWarehouse;
     final order = widget.order;
     final list = buildPurchaseList(order);
     final isEmpty = list.items.isEmpty && list.excludedItems.isEmpty;
@@ -266,6 +397,25 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (!canReceive) ...[
+                const _ReadOnlyNotice(
+                  message:
+                      'Недостаточно прав для оприходования на склад.',
+                ),
+                const SizedBox(height: 8),
+              ],
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  key: const Key('purchase-receive-stock'),
+                  onPressed: isEmpty || _busy || !canReceive
+                      ? null
+                      : () => _receiveStock(list),
+                  icon: const Icon(LucideIcons.packagePlus, size: 18),
+                  label: const Text('Оприходовать на склад', maxLines: 1),
+                ),
+              ),
+              const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -293,6 +443,40 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
           ),
         ),
       ),
+      ),
+    );
+  }
+}
+
+/// Предупреждение о режиме только для чтения из-за роли пользователя.
+class _ReadOnlyNotice extends StatelessWidget {
+  const _ReadOnlyNotice({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: c.accentWarm.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.accentWarm.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Icon(LucideIcons.lock, size: 16, color: c.accentWarm),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: theme.textTheme.bodySmall?.copyWith(color: c.textPrimary),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -6,6 +6,7 @@ import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/app_links.dart';
 import '../../widgets/app_logo.dart';
+import '../../widgets/banquet_pattern_background.dart';
 import 'replace_device_dialog.dart';
 import 'reset_sent_card.dart';
 
@@ -202,7 +203,9 @@ class _AuthScreenState extends State<AuthScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final c = AppThemeColors.of(context);
-    return Scaffold(
+    return BanquetPatternBackground(
+      child: Scaffold(
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
@@ -228,6 +231,7 @@ class _AuthScreenState extends State<AuthScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

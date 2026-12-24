@@ -26,20 +26,28 @@ String? _validateBackupPayload(Map<String, dynamic> data) {
   for (final key in backupCollectionKeys) {
     if (data[key] is! List) return 'Некорректная структура резервной копии';
   }
+  // `priceHistory` — опциональная коллекция (старые бэкапы без неё читаются),
+  // поэтому обязательной проверкой не является; при наличии она передаётся в
+  // mergeAll как есть.
   if (data['settings'] is! Map) {
     return 'Некорректная структура резервной копии';
   }
   return null;
 }
 
-/// Копия данных бэкапа без служебного `settings.lastSyncAt`: время последней
-/// синхронизации привязано к устройству и не должно приходить из файла.
+/// Копия данных бэкапа без служебных полей синхронизации, привязанных к
+/// устройству: `settings.lastSyncAt` (время последней синхронизации) и
+/// `settings.syncEnabled` (локальный переключатель). Эти значения не должны
+/// приходить из чужого файла, чтобы не сбить локальное состояние синка.
+/// Пользовательские настройки и коллекции (products, priceHistory и т.д.)
+/// при этом сохраняются целиком.
 Map<String, dynamic> _stripBackupServiceSettings(Map<String, dynamic> data) {
   final result = Map<String, dynamic>.of(data);
   final settings = data['settings'];
   if (settings is Map) {
-    result['settings'] =
-        Map<String, dynamic>.from(settings)..remove('lastSyncAt');
+    result['settings'] = Map<String, dynamic>.from(settings)
+      ..remove('lastSyncAt')
+      ..remove('syncEnabled');
   }
   return result;
 }

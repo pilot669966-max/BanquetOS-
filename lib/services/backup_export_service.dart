@@ -3,12 +3,23 @@
 const String backupAppName = 'BanquetOS';
 const int backupFormatVersion = 1;
 
+/// Обязательные коллекции бэкапа. Валидация импорта проверяет именно этот
+/// список, поэтому он остаётся неизменным для совместимости со старыми
+/// копиями, в которых ещё не было склада.
 const List<String> backupCollectionKeys = [
   'products',
   'recipes',
   'orders',
   'menu_templates',
   'ingredient_aliases',
+];
+
+/// Коллекции, которые попадают в `_meta.counts` наравне с обязательными,
+/// но могут отсутствовать в старых бэкапах (склад, история цен).
+const List<String> backupOptionalCollectionKeys = [
+  'priceHistory',
+  'inventoryItems',
+  'stockMovements',
 ];
 
 /// Имя файла резервной копии по локальному времени устройства (с секундами).
@@ -30,6 +41,8 @@ Map<String, dynamic> buildBackupPayload(
   final exportedAt = (now ?? DateTime.now()).toUtc().toIso8601String();
   final counts = <String, int>{
     for (final key in backupCollectionKeys) key: _collectionCount(data[key]),
+    for (final key in backupOptionalCollectionKeys)
+      key: _collectionCount(data[key]),
   };
   return <String, dynamic>{
     ...data,

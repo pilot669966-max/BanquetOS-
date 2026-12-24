@@ -1,12 +1,38 @@
+import '../models/app_settings.dart';
 import '../models/banquet_order.dart';
 import 'formatters.dart';
+
+/// Шапка компании для текстовых документов: название, адрес, контакты.
+/// Пустые поля пропускаются; если данных нет — возвращает пустой список.
+List<String> buildCompanyTextHeader(AppSettings? settings) {
+  if (settings == null) return const [];
+  final lines = <String>[];
+  final name = settings.companyName.trim();
+  final address = settings.companyAddress.trim();
+  final phone = settings.companyPhone.trim();
+  final email = settings.companyEmail.trim();
+  final contacts = [phone, email].where((part) => part.isNotEmpty).join(' · ');
+
+  if (name.isNotEmpty) lines.add(name);
+  if (address.isNotEmpty) lines.add(address);
+  if (contacts.isNotEmpty) lines.add(contacts);
+  if (lines.isNotEmpty) lines.add('');
+  return lines;
+}
 
 /// Аккуратный текст сметы банкета для заказчика (WhatsApp / Telegram).
 ///
 /// Перечень блюд с порциями, ценой за порцию и суммой позиции,
 /// итоговая стоимость банкета и общий вес.
-String buildBanquetEstimateText(BanquetOrder order) {
-  final b = StringBuffer()
+String buildBanquetEstimateText(
+  BanquetOrder order, {
+  AppSettings? settings,
+}) {
+  final b = StringBuffer();
+  for (final line in buildCompanyTextHeader(settings)) {
+    b.writeln(line);
+  }
+  b
     ..writeln('КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ (СМЕТА БАНКЕТА)')
     ..writeln('Заказчик: ${order.customer}')
     ..writeln('Дата: ${AppFormats.date(order.eventDate)} · ${AppFormats.guests(order.guestCount)}')

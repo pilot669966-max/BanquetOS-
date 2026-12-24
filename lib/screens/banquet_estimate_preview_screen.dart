@@ -129,9 +129,10 @@ class _BanquetEstimatePreviewScreenState
     try {
       if (!await _flushPendingSave()) return;
       if (!mounted) return;
+      final settings = DatabaseService.instance.getSettings();
       await SharePlus.instance.share(
         ShareParams(
-          text: buildBanquetEstimateText(order),
+          text: buildBanquetEstimateText(order, settings: settings),
           subject: 'Смета банкета — ${order.customer}',
         ),
       );
@@ -150,7 +151,8 @@ class _BanquetEstimatePreviewScreenState
     try {
       if (!await _flushPendingSave()) return;
       if (!mounted) return;
-      final bytes = await buildBanquetEstimatePdf(order);
+      final settings = DatabaseService.instance.getSettings();
+      final bytes = await buildBanquetEstimatePdf(order, settings: settings);
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/smeta_banketa_${order.id}.pdf');
       await file.writeAsBytes(bytes, flush: true);

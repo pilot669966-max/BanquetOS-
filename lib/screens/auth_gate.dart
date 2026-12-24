@@ -6,6 +6,7 @@ import '../services/auth_service.dart';
 import '../services/entitlement_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_logo.dart';
+import '../widgets/banquet_pattern_background.dart';
 import '../widgets/clock_tampered_banner.dart';
 import '../widgets/trial_banner.dart';
 import 'auth/auth_screen.dart';
@@ -269,7 +270,9 @@ class _AuthSplash extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppThemeColors.of(context);
-    return Scaffold(
+    return BanquetPatternBackground(
+      child: Scaffold(
+      backgroundColor: Colors.transparent,
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -286,6 +289,7 @@ class _AuthSplash extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

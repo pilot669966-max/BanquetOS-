@@ -5,10 +5,12 @@ import '../data/database_service.dart';
 import '../data/waste_norms.dart';
 import '../models/product.dart';
 import '../models/scan_results.dart';
+import '../services/role_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/banquet_pattern_background.dart';
 import '../widgets/category_manager_sheet.dart';
+import '../widgets/price_history_sheet.dart';
 import '../widgets/product_save_bar.dart';
 import '../widgets/scan_items_preview.dart';
 import 'scanner/kbju_scan.dart';
@@ -55,6 +57,9 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   String? _processingVariant;
 
   bool get _isEditing => widget.product != null;
+  double get _initialPrice => widget.product?.price ?? 0;
+  PriceBase get _initialPriceBase =>
+      widget.product?.priceBase ?? PriceBase.perKg;
 
   @override
   void initState() {
@@ -355,6 +360,20 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
+    // Без права редактирования цен изменение цены/базы не сохраняем.
+    final priceChanged = (_price - _initialPrice).abs() > 0.0001 ||
+        _priceBase != _initialPriceBase;
+    if (priceChanged && !RoleService.instance.canEditPrices) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Недостаточно прав для изменения цены'),
+          ),
+        );
+      }
+      return;
+    }
+
     final norm = _seasonalNorm();
     final wastePercent = norm ?? _manualWastePercentFor(_gross, _netto);
     final netto = norm != null
@@ -439,6 +458,18 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     Navigator.of(context).pop('deleted');
   }
 
+  /// Шторка истории цены для сохранённого продукта.
+  void _openPriceHistory() {
+    final existing = widget.product;
+    if (existing == null) return;
+    final editedName = _nameCtrl.text.trim();
+    showPriceHistorySheet(
+      context,
+      productId: existing.id,
+      productName: editedName.isEmpty ? existing.name : editedName,
+    );
+  }
+
   /// Шторка управления категориями продуктов.
   Future<void> _openCategoryManager() async {
     final c = AppThemeColors.of(context);
@@ -519,6 +550,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   Widget build(BuildContext context) {
     final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
+    final canEditPrices = RoleService.instance.canEditPrices;
     final preview = _preview;
     final seasonalNorm = _seasonalNorm();
     final effectiveWaste = _effectiveWastePercent();
@@ -722,10 +754,14 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: _priceCtrl,
+                          enabled: canEditPrices,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Цена',
                             suffixText: 'BYN',
+                            helperText: canEditPrices
+                                ? null
+                                : 'Нет прав на изменение цены',
                           ),
                           validator: _validateNonNegative,
                         ),
@@ -746,13 +782,35 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                                 ),
                               ),
                           ],
-                          onChanged: (value) {
-                            if (value != null) setState(() => _priceBase = value);
-                          },
+                          onChanged: canEditPrices
+                              ? (value) {
+                                  if (value != null) {
+                                    setState(() => _priceBase = value);
+                                  }
+                                }
+                              : null,
                         ),
                       ),
                     ],
                   ),
+                  if (_isEditing) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          textStyle: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        onPressed: _openPriceHistory,
+                        icon: const Icon(LucideIcons.history, size: 16),
+                        label: const Text('История цены'),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

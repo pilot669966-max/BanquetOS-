@@ -57,34 +57,37 @@ class FileBatchFailuresCard extends StatelessWidget {
                 ),
             ],
           ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 168),
-            child: ListView.separated(
-              shrinkWrap: true,
-              padding: const EdgeInsets.only(top: 4, bottom: 4),
-              itemCount: failures.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (context, index) {
-                final failure = failures[index];
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      failure.fileName,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < failures.length && i < 3; i++) ...[
+                  if (i > 0) const SizedBox(height: 8),
+                  Text(
+                    failures[i].fileName,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      failure.reason,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: c.textSecondary,
-                      ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    failures[i].reason,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: c.textSecondary,
                     ),
-                  ],
-                );
-              },
+                  ),
+                ],
+                if (failures.length > 3) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Ещё файлов: ${failures.length - 3}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: c.textSecondary,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           if (note != null) ...[

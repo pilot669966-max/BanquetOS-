@@ -1,5 +1,7 @@
 import '../data/database_service.dart';
+import '../models/app_settings.dart';
 import '../models/banquet_order.dart';
+import 'banquet_estimate.dart' show buildCompanyTextHeader;
 import 'formatters.dart';
 import 'recipe_resolver.dart';
 
@@ -90,9 +92,14 @@ KitchenTaskSummary buildKitchenTaskSummary(BanquetOrder order) {
 String buildKitchenTaskText(
   BanquetOrder order, {
   KitchenTaskSummary? summary,
+  AppSettings? settings,
 }) {
   final data = summary ?? buildKitchenTaskSummary(order);
-  final b = StringBuffer()
+  final b = StringBuffer();
+  for (final line in buildCompanyTextHeader(settings)) {
+    b.writeln(line);
+  }
+  b
     ..writeln('ЗАДАНИЕ ДЛЯ КУХНИ')
     ..writeln('Дата: ${AppFormats.date(order.eventDate)} · ${AppFormats.guests(order.guestCount)}')
     ..writeln();

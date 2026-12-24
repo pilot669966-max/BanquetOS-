@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
 import '../models/banquet_order.dart';
+import '../services/role_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
@@ -44,7 +45,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Проверка права на изменение заказов с понятным сообщением.
+  bool _canEditOrders() {
+    if (RoleService.instance.canEditOrders) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Недостаточно прав для изменения заказов'),
+      ),
+    );
+    return false;
+  }
+
   Future<void> _duplicateOrder(BanquetOrder order) async {
+    if (!_canEditOrders()) return;
     final copy = await showDuplicateOrderSheet(context, source: order);
     if (!mounted || copy == null) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -65,6 +78,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> _openOrderForm([BanquetOrder? order]) async {
+    if (!_canEditOrders()) return;
     final saved = await showOrderFormSheet(context, order: order);
     if (!mounted || !saved) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -73,6 +87,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> _openOrderImport() async {
+    if (!_canEditOrders()) return;
     final orderId = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const OrderImportScreen()),
     );
@@ -85,6 +100,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void _openBanquet(BanquetOrder order) {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => BanquetScreen(orderId: order.id)),
+    );
+  }
+
+  void _openCalendar() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const CalendarScreen()),
     );
   }
 
@@ -188,6 +209,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 orders: allOrders,
                 loading: _dashboardLoading,
                 onOpenOrder: _openBanquet,
+                onOpenCalendar: _openCalendar,
               ),
             ),
           ),
@@ -245,6 +267,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           orders: allOrders,
           loading: _dashboardLoading,
           onOpenOrder: _openBanquet,
+          onOpenCalendar: _openCalendar,
         ),
       ),
     );
@@ -301,13 +324,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             IconButton(
               tooltip: 'Календарь событий',
               icon: const Icon(LucideIcons.calendarDays, size: 18),
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const CalendarScreen(),
-                  ),
-                );
-              },
+              onPressed: _openCalendar,
             ),
             IconButton(
               tooltip: 'Быстрый калькулятор сметы',

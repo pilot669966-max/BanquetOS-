@@ -705,7 +705,8 @@ class _FileImportScreenState extends State<FileImportScreen> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final (updated, added) = await saveScannedItems(rows);
+      final (updated, added) =
+          await saveScannedItems(rows, source: 'import');
       if (!mounted) return;
       final recalculated = await offerFoodCostRecalcAfterPriceUpdate(context);
       if (!mounted) return;

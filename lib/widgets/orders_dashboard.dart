@@ -13,11 +13,15 @@ class OrdersDashboard extends StatelessWidget {
     super.key,
     required this.orders,
     this.onOpenOrder,
+    this.onOpenCalendar,
     this.loading = false,
   });
 
   final List<BanquetOrder> orders;
   final ValueChanged<BanquetOrder>? onOpenOrder;
+
+  /// Переход к экрану календаря событий; если null — плашка недели не кликабельна.
+  final VoidCallback? onOpenCalendar;
 
   /// Показывает skeleton-заглушку, пока данные первого кадра ещё не готовы.
   final bool loading;
@@ -33,6 +37,7 @@ class OrdersDashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     if (loading) return const _DashboardSkeleton();
 
     final active = orders
@@ -42,13 +47,13 @@ class OrdersDashboard extends StatelessWidget {
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: cardDecoration(),
+        decoration: cardDecoration(context: context),
         child: Row(
           children: [
-            const Icon(
+            Icon(
               LucideIcons.calendarDays,
               size: 18,
-              color: AppColors.textSecondary,
+              color: c.textSecondary,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -81,7 +86,7 @@ class OrdersDashboard extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -108,31 +113,44 @@ class OrdersDashboard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.background,
+          Material(
+            color: c.background,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(kRadiusBadge + 2),
-              border: Border.fromBorderSide(kCardBorderSide),
+              side: BorderSide(color: c.cardBorder, width: 1),
             ),
-            child: Row(
-              children: [
-                const Icon(
-                  LucideIcons.calendarRange,
-                  size: 16,
-                  color: AppColors.accent,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onOpenCalendar,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.calendarRange,
+                      size: 16,
+                      color: c.accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Ближайшая неделя: ${weekOrders.length} '
+                        '${_ordersWord(weekOrders.length)} · $weekGuests '
+                        '${_guestsWord(weekGuests)} · ${AppFormats.money(weekAmount)}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    if (onOpenCalendar != null) ...[
+                      const SizedBox(width: 8),
+                      Icon(
+                        LucideIcons.chevronRight,
+                        size: 16,
+                        color: c.textSecondary,
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Ближайшая неделя: ${weekOrders.length} '
-                    '${_ordersWord(weekOrders.length)} · $weekGuests '
-                    '${_guestsWord(weekGuests)} · ${AppFormats.money(weekAmount)}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -192,6 +210,7 @@ class _MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -206,7 +225,10 @@ class _MetricTile extends StatelessWidget {
           value,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AppTextStyles.priceLarge.copyWith(fontSize: 13),
+          style: AppTextStyles.priceLarge.copyWith(
+            fontSize: 13,
+            color: c.textPrimary,
+          ),
         ),
       ],
     );
@@ -222,11 +244,12 @@ class _UpcomingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Material(
-      color: AppColors.background,
+      color: c.background,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(kRadiusBadge + 2),
-        side: kCardBorderSide,
+        side: BorderSide(color: c.cardBorder, width: 1),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(kRadiusBadge + 2),
@@ -251,7 +274,7 @@ class _UpcomingCard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppColors.textPrimary,
+                  color: c.textPrimary,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -274,11 +297,12 @@ class _UpcomingCard extends StatelessWidget {
 class _DashboardSkeleton extends StatelessWidget {
   const _DashboardSkeleton();
 
-  Widget _bar(double width, double height) => Container(
+  Widget _bar(BuildContext context, double width, double height) =>
+      Container(
         width: width,
         height: height,
         decoration: BoxDecoration(
-          color: AppColors.cardBorder,
+          color: AppThemeColors.of(context).cardBorder,
           borderRadius: BorderRadius.circular(kRadiusBadge),
         ),
       );
@@ -288,29 +312,29 @@ class _DashboardSkeleton extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Expanded(child: _bar(double.infinity, 14)),
+              Expanded(child: _bar(context, double.infinity, 14)),
               const SizedBox(width: 12),
-              Expanded(child: _bar(double.infinity, 14)),
+              Expanded(child: _bar(context, double.infinity, 14)),
               const SizedBox(width: 12),
-              Expanded(child: _bar(double.infinity, 14)),
+              Expanded(child: _bar(context, double.infinity, 14)),
             ],
           ),
           const SizedBox(height: 10),
-          _bar(double.infinity, 32),
+          _bar(context, double.infinity, 32),
           const SizedBox(height: 10),
-          _bar(120, 10),
+          _bar(context, 120, 10),
           const SizedBox(height: 8),
           Row(
             children: [
               for (var i = 0; i < 3; i++) ...[
                 if (i > 0) const SizedBox(width: 8),
-                Expanded(child: _bar(double.infinity, 66)),
+                Expanded(child: _bar(context, double.infinity, 66)),
               ],
             ],
           ),

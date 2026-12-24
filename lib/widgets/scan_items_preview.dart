@@ -59,7 +59,11 @@ String resolveProductCategory(String raw, List<String> productCategories) {
 /// существующим обновляется цена, отсутствующие создаются.
 /// Запись в Hive выполняется пакетно одним `putAll`.
 /// Возвращает (обновлено цен, добавлено продуктов).
-Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
+Future<(int, int)> saveScannedItems(
+  List<EditedScanItem> rows, {
+  String source = 'scan',
+  String? supplier,
+}) async {
   final db = DatabaseService.instance;
   final productCategories = db.getSettings().productCategories;
 
@@ -168,7 +172,7 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
       added++;
     }
   }
-  await db.saveProducts(toSave);
+  await db.saveProducts(toSave, source: source, supplier: supplier);
   return (updated, added);
 }
 

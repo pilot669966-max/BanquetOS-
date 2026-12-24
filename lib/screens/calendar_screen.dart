@@ -1,3 +1,4 @@
+import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
@@ -6,6 +7,7 @@ import '../theme/app_theme.dart';
 import '../utils/calendar_events.dart';
 import '../utils/formatters.dart';
 import '../utils/prep_list.dart';
+import '../widgets/banquet_pattern_background.dart';
 import '../widgets/event_calendar.dart';
 import 'banquet_screen.dart';
 
@@ -53,6 +55,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
     });
   }
 
+  void _shiftWeek(int delta) {
+    _onDaySelected(DateTime(
+      _selectedDay.year,
+      _selectedDay.month,
+      _selectedDay.day + delta * 7,
+    ));
+  }
+
   void _openOrder(BanquetOrder order) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => BanquetScreen(orderId: order.id)),
@@ -61,7 +71,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return BanquetPatternBackground(
+      child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Календарь событий'),
         actions: [
@@ -111,6 +123,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 onOpenOrder: _openOrder,
               ),
               const SizedBox(height: 16),
+              _WeekSection(
+                weekStart: startOfWeek(_selectedDay),
+                orders: weekOrders,
+                onOpenOrder: _openOrder,
+                onShiftWeek: _shiftWeek,
+              ),
+              const SizedBox(height: 16),
               _UpcomingSection(orders: upcoming, onOpenOrder: _openOrder),
               const SizedBox(height: 16),
               _PrepLoadSection(
@@ -122,6 +141,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ],
           );
         },
+      ),
       ),
     );
   }
@@ -246,6 +266,96 @@ class _DaySection extends StatelessWidget {
                 onTap: () => onOpenOrder(orders[i]),
               ),
             ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Список событий выбранной недели (пн–вс) с переходом к заказу.
+class _WeekSection extends StatelessWidget {
+  const _WeekSection({
+    required this.weekStart,
+    required this.orders,
+    required this.onOpenOrder,
+    required this.onShiftWeek,
+  });
+
+  final DateTime weekStart;
+  final List<BanquetOrder> orders;
+  final ValueChanged<BanquetOrder> onOpenOrder;
+  final ValueChanged<int> onShiftWeek;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
+    final weekEnd = DateTime(
+      weekStart.year,
+      weekStart.month,
+      weekStart.day + 6,
+    );
+    final weekGuests =
+        orders.fold<int>(0, (sum, order) => sum + order.guestCount);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: cardDecoration(context: context, radius: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('События недели', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${AppFormats.date(weekStart)} — '
+                      '${AppFormats.date(weekEnd)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: c.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Предыдущая неделя',
+                icon: const Icon(LucideIcons.chevronLeft, size: 20),
+                onPressed: () => onShiftWeek(-1),
+              ),
+              IconButton(
+                tooltip: 'Следующая неделя',
+                icon: const Icon(LucideIcons.chevronRight, size: 20),
+                onPressed: () => onShiftWeek(1),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (orders.isEmpty)
+            Text(
+              'На выбранной неделе событий нет.',
+              style: theme.textTheme.bodySmall,
+            )
+          else ...[
+            Text(
+              'Событий: ${orders.length} · ${AppFormats.guests(weekGuests)}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: c.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (var i = 0; i < orders.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              CalendarEventTile(
+                order: orders[i],
+                onTap: () => onOpenOrder(orders[i]),
+              ),
+            ],
+          ],
         ],
       ),
     );

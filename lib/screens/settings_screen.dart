@@ -10,9 +10,11 @@ import '../widgets/banquet_pattern_background.dart';
 import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
 import '../widgets/auth_status_card.dart';
+import '../widgets/branding_settings_section.dart';
 import '../widgets/sync_onboarding_card.dart';
 import 'about_screen.dart';
 import 'sync_section.dart';
+import 'team_screen.dart';
 
 /// Экран 4: «Настройки» — наценки, автопересчёт цен и калькулятор маржи.
 class SettingsScreen extends StatefulWidget {
@@ -725,6 +727,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 8),
+              const TeamSettingsTile(),
+              const SizedBox(height: 8),
+              const BrandingSettingsSection(),
               const SizedBox(height: 8),
               _SettingsCard(
                 title: 'База данных',

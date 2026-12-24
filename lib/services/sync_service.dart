@@ -90,7 +90,27 @@ class SyncService extends ChangeNotifier {
     'orders',
     'menu_templates',
     'ingredient_aliases',
+    'priceHistory',
+    'inventoryItems',
+    'stockMovements',
   ];
+
+  /// Ключи коллекций, которые синхронизируются и присутствуют в payload.
+  @visibleForTesting
+  static List<String> get syncListKeysForTest => _listKeys;
+
+  /// Тестовый доступ к проверке наличия изменений в дельте.
+  @visibleForTesting
+  static bool deltaHasChangesForTest(Map<String, dynamic> delta) =>
+      _deltaHasChanges(delta);
+
+  /// Тестовый доступ к LWW-слиянию payload.
+  @visibleForTesting
+  static Map<String, dynamic> mergePayloadsForTest(
+    Map<String, dynamic> server,
+    Map<String, dynamic> localDelta,
+  ) =>
+      _mergePayloads(server, localDelta);
 
   /// SQL для создания/миграции таблицы (показывается в настройках).
   static const createTableSql = '''
@@ -337,7 +357,8 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       }
 
       // 3. Серверное состояние + дельта сливаются построчно (LWW).
-      final merged = _mergePayloads(serverPayload, delta);
+      var merged = _mergePayloads(serverPayload, delta);
+      merged = _limitSyncPayload(merged);
       merged['syncedAt'] = DateTime.now().toUtc().toIso8601String();
       final writeError =
           await _writePayload(url, key, userId, merged);
@@ -488,7 +509,7 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
           );
         }
         // B9: первичная выгрузка локальных данных в пустое облако.
-        final payload = db.exportAll(includeLocalOnly: false);
+        final payload = _limitSyncPayload(db.exportAll(includeLocalOnly: false));
         payload['syncedAt'] = DateTime.now().toUtc().toIso8601String();
         final writeError = await _writePayload(url, key, userId, payload);
         if (writeError != null) return _fail(writeError);
@@ -528,9 +549,10 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
     // При первичной выгрузке в пустое облако шлём полный экспорт и нулевой
     // курсор, иначе записи старше сохранённого курсора не попадут в облако.
     final cursor = fullUpload ? null : db.getSyncCursor();
-    final delta = fullUpload
+    final rawDelta = fullUpload
         ? db.exportDelta(includeLocalOnly: false)
         : db.exportDelta(since: cursor, includeLocalOnly: false);
+    final delta = _limitSyncPayload(rawDelta);
     final body = jsonEncode({
       'delta': delta,
       'cursor': cursor?.toUtc().toIso8601String(),
@@ -822,6 +844,160 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       chosen.remove('syncEnabled');
       result['settings'] = chosen;
     }
+    return result;
+  }
+
+  // ---------- Лимит размера sync-payload (~2 МБ) ----------
+
+  /// Максимальный размер исходящего payload синхронизации в байтах.
+  static const _maxSyncPayloadBytes = 2 * 1024 * 1024;
+
+  /// Тестовый доступ к лимиту payload.
+  @visibleForTesting
+  static int get maxSyncPayloadBytesForTest => _maxSyncPayloadBytes;
+
+  /// Тестовый доступ к усечению payload.
+  @visibleForTesting
+  static Map<String, dynamic> limitSyncPayloadForTest(
+    Map<String, dynamic> delta,
+  ) =>
+      _limitSyncPayload(delta);
+
+  static int _utf8Size(String value) => utf8.encode(value).length;
+
+  /// Коллекции, которые можно безопасно усечь при переполнении payload:
+  /// оставляем самые свежие записи, не блокируя остальные данные.
+  static const _trimmableSyncKeys = [
+    'priceHistory',
+    'inventoryItems',
+    'stockMovements',
+  ];
+
+  /// Записи коллекции отсортированы от новых к старым; при равной метке
+  /// tombstone (удаление) приоритетнее, чтобы удаления не потерялись.
+  static List<Map<String, dynamic>> _sortedEntriesForSync(Object? raw) {
+    final entries = <Map<String, dynamic>>[];
+    if (raw is! List) return entries;
+    for (final item in raw) {
+      final entry = _toStringMap(item);
+      if (entry == null) continue;
+      entries.add(entry);
+    }
+    entries.sort((a, b) {
+      final aTs = _entryTimestamp(a);
+      final bTs = _entryTimestamp(b);
+      if (aTs != null && bTs != null) {
+        final byTime = bTs.compareTo(aTs);
+        if (byTime != 0) return byTime;
+      } else if (aTs != null) {
+        return -1;
+      } else if (bTs != null) {
+        return 1;
+      }
+      final aDeleted = _isEntryDeleted(a);
+      final bDeleted = _isEntryDeleted(b);
+      if (aDeleted != bDeleted) return aDeleted ? -1 : 1;
+      return 0;
+    });
+    return entries;
+  }
+
+  /// Усекает большие синхронизируемые коллекции (`priceHistory`,
+  /// `inventoryItems`, `stockMovements`) в [delta], чтобы сериализованный JSON
+  /// не превышал [_maxSyncPayloadBytes]. Оставляет самые свежие записи (по
+  /// updatedAt/date, tombstone приоритетнее) и распределяет бюджет между
+  /// коллекциями, чтобы переполнение одной не блокировало остальные данные.
+  static Map<String, dynamic> _limitSyncPayload(Map<String, dynamic> delta) {
+    if (_utf8Size(jsonEncode(delta)) <= _maxSyncPayloadBytes) return delta;
+
+    final lists = <String, List<Map<String, dynamic>>>{};
+    final base = Map<String, dynamic>.of(delta);
+    for (final key in _trimmableSyncKeys) {
+      final raw = delta[key];
+      if (raw is List && raw.isNotEmpty) {
+        lists[key] = _sortedEntriesForSync(raw);
+        base.remove(key);
+      }
+    }
+    if (lists.isEmpty) {
+      debugPrint(
+        'SyncService: данные превышают лимит синхронизации '
+        '($_maxSyncPayloadBytes байт) — усекаемых коллекций нет',
+      );
+      return delta;
+    }
+    final baseSize = _utf8Size(jsonEncode(base));
+    if (baseSize > _maxSyncPayloadBytes) {
+      debugPrint(
+        'SyncService: остальные данные превышают лимит синхронизации '
+        '($_maxSyncPayloadBytes байт) — большие коллекции не отправляются',
+      );
+      return base;
+    }
+
+    Map<String, dynamic> build(Map<String, int> counts) {
+      final result = Map<String, dynamic>.of(base);
+      for (final key in _trimmableSyncKeys) {
+        final sorted = lists[key];
+        if (sorted == null) continue;
+        result[key] = sorted.take(counts[key] ?? 0).toList();
+      }
+      return result;
+    }
+
+    int sizeWith(Map<String, int> counts) =>
+        _utf8Size(jsonEncode(build(counts)));
+
+    // 1. Находим максимальный общий лимит записей на коллекцию, помещающийся
+    // в бюджет: так ни одна коллекция не съедает бюджет целиком.
+    var maxLength = 0;
+    for (final sorted in lists.values) {
+      if (sorted.length > maxLength) maxLength = sorted.length;
+    }
+    Map<String, int> countsAtCap(int cap) => {
+          for (final entry in lists.entries)
+            entry.key:
+                entry.value.length < cap ? entry.value.length : cap,
+        };
+    var lo = 0;
+    var hi = maxLength;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) ~/ 2;
+      if (sizeWith(countsAtCap(mid)) <= _maxSyncPayloadBytes) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    final counts = countsAtCap(lo);
+
+    // 2. Оставшийся бюджет добираем по коллекциям (снова с свежих записей).
+    for (final key in _trimmableSyncKeys) {
+      final sorted = lists[key];
+      if (sorted == null) continue;
+      var low = counts[key] ?? 0;
+      var high = sorted.length;
+      if (low >= high) continue;
+      while (low < high) {
+        final mid = (low + high + 1) ~/ 2;
+        final candidate = Map<String, int>.of(counts)..[key] = mid;
+        if (sizeWith(candidate) <= _maxSyncPayloadBytes) {
+          low = mid;
+        } else {
+          high = mid - 1;
+        }
+      }
+      counts[key] = low;
+    }
+
+    final result = build(counts);
+    final details = counts.entries
+        .map((e) => '${e.key}: ${lists[e.key]!.length} -> ${e.value}')
+        .join(', ');
+    debugPrint(
+      'SyncService: большие коллекции усечены ($details), '
+      'лимит $_maxSyncPayloadBytes байт',
+    );
     return result;
   }
 

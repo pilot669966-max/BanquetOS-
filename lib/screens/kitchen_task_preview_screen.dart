@@ -48,9 +48,14 @@ class _KitchenTaskPreviewScreenState extends State<KitchenTaskPreviewScreen> {
     if (order == null) return;
     setState(() => _sharing = true);
     try {
+      final settings = DatabaseService.instance.getSettings();
       await SharePlus.instance.share(
         ShareParams(
-          text: buildKitchenTaskText(order, summary: _summary),
+          text: buildKitchenTaskText(
+            order,
+            summary: _summary,
+            settings: settings,
+          ),
           subject: 'Задание для кухни — ${AppFormats.date(order.eventDate)}',
         ),
       );
@@ -67,7 +72,12 @@ class _KitchenTaskPreviewScreenState extends State<KitchenTaskPreviewScreen> {
     if (order == null) return;
     setState(() => _sharing = true);
     try {
-      final bytes = await buildKitchenTaskPdf(order, summary: _summary);
+      final settings = DatabaseService.instance.getSettings();
+      final bytes = await buildKitchenTaskPdf(
+        order,
+        summary: _summary,
+        settings: settings,
+      );
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/zadanie_kuhnya_${order.id}.pdf');
       await file.writeAsBytes(bytes, flush: true);

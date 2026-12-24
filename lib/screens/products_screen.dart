@@ -2,10 +2,13 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/database_service.dart';
+import '../models/price_history_entry.dart';
 import '../models/product.dart';
+import '../services/role_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/banquet_pattern_background.dart';
 import '../widgets/empty_state_cta.dart';
+import '../widgets/price_history_sheet.dart';
 import '../widgets/product_row.dart';
 import 'import/file_import_screen.dart';
 import 'product_edit_screen.dart';
@@ -44,8 +47,20 @@ class _ProductsScreenState extends State<ProductsScreen> {
     );
   }
 
+  /// Проверка права на изменение цен с понятным сообщением.
+  bool _canEditPrices() {
+    if (RoleService.instance.canEditPrices) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Недостаточно прав для изменения цен'),
+      ),
+    );
+    return false;
+  }
+
   /// Сканер чеков/накладных: фото -> ИИ -> предпросмотр -> база продуктов.
   Future<void> _openReceiptScanner() async {
+    if (!_canEditPrices()) return;
     final result = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const ReceiptScanScreen()),
     );
@@ -63,6 +78,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   /// Экран разбора и подтверждаемого слияния накопленных дублей.
   Future<void> _openProductMerge() async {
+    if (!_canEditPrices()) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => const ProductMergeScreen()),
     );
@@ -70,6 +86,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   /// Импорт прайсов из PDF/Excel/TXT/CSV с предпросмотром.
   Future<void> _openFileImport() async {
+    if (!_canEditPrices()) return;
     final result = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const FileImportScreen()),
     );
@@ -206,6 +223,12 @@ class _ProductsScreenState extends State<ProductsScreen> {
                   if (_query.isEmpty) return true;
                   return p.name.toLowerCase().contains(_query);
                 }).toList();
+                // История читается один раз на перестройку списка, а не в
+                // itemBuilder на каждую строку.
+                final histories = <String, List<PriceHistoryEntry>>{
+                  for (final product in products)
+                    product.id: db.getPriceHistory(product.id),
+                };
                 if (products.isEmpty) {
                   final hasFilter =
                       _query.isNotEmpty || filterCategory != null;
@@ -241,10 +264,22 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
                         itemCount: products.length,
                         separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (context, index) => ProductRow(
-                          product: products[index],
-                          onTap: () => _openProductForm(products[index]),
-                        ),
+                        itemBuilder: (context, index) {
+                          final product = products[index];
+                          final history =
+                              histories[product.id] ?? const <PriceHistoryEntry>[];
+                          return ProductRow(
+                            product: product,
+                            onTap: () => _openProductForm(product),
+                            priceHistory: history,
+                            onHistoryTap: () => showPriceHistorySheet(
+                              context,
+                              productId: product.id,
+                              productName: product.name,
+                              entries: history,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],

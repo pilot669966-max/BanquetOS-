@@ -5,6 +5,7 @@ import '../data/database_service.dart';
 import '../models/banquet_order.dart';
 import '../models/menu_template.dart';
 import '../models/recipe.dart';
+import '../services/role_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
@@ -42,7 +43,19 @@ class _BanquetScreenState extends State<BanquetScreen> {
     _order = DatabaseService.instance.getOrder(widget.orderId);
   }
 
+  /// Проверка права на изменение заказов с понятным сообщением.
+  bool _canEditOrders() {
+    if (RoleService.instance.canEditOrders) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Недостаточно прав для изменения заказов'),
+      ),
+    );
+    return false;
+  }
+
   Future<void> _save() async {
+    if (!_canEditOrders()) return;
     final order = _order;
     if (order != null) await DatabaseService.instance.saveOrder(order);
   }
@@ -50,6 +63,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   Future<void> _changeStatus(OrderStatus status) async {
     final order = _order;
     if (order == null || _statusSaving) return;
+    if (!_canEditOrders()) return;
     final previous = order.status;
     if (previous == status) return;
     setState(() {
@@ -71,6 +85,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   }
 
   Future<void> _editOrder() async {
+    if (!_canEditOrders()) return;
     final saved = await showOrderFormSheet(context, order: _order);
     if (saved && mounted) setState(_reload);
   }
@@ -79,6 +94,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   Future<void> _duplicateOrder() async {
     final order = _order;
     if (order == null) return;
+    if (!_canEditOrders()) return;
     final copy = await showDuplicateOrderSheet(context, source: order);
     if (!mounted || copy == null) return;
     Navigator.of(context).push(
@@ -112,6 +128,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   }
 
   Future<void> _deleteOrder() async {
+    if (!_canEditOrders()) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) {
@@ -182,6 +199,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   }
 
   void _addDish(Recipe recipe, double portions) {
+    if (!_canEditOrders()) return;
     final order = _order!;
     final dish = OrderDish(
       recipeId: recipe.id,
@@ -195,11 +213,13 @@ class _BanquetScreenState extends State<BanquetScreen> {
   }
 
   void _removeDish(OrderDish dish) {
+    if (!_canEditOrders()) return;
     setState(() => _order!.dishes.remove(dish));
     _save();
   }
 
   Future<void> _addExtraExpense() async {
+    if (!_canEditOrders()) return;
     final expense = await showOrderExtraExpenseSheet(context);
     if (expense == null || !mounted) return;
     setState(() => _order!.extraExpenses.add(expense));
@@ -207,6 +227,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   }
 
   Future<void> _editExtraExpense(OrderExtraExpense expense) async {
+    if (!_canEditOrders()) return;
     final updated = await showOrderExtraExpenseSheet(
       context,
       expense: expense,
@@ -220,6 +241,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   }
 
   Future<void> _deleteExtraExpense(OrderExtraExpense expense) async {
+    if (!_canEditOrders()) return;
     setState(() => _order!.extraExpenses.removeWhere((e) => e.id == expense.id));
     await _save();
   }
@@ -227,6 +249,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   /// Контекстное меню блюда: количество порций, правка выхода/цены
   /// или удаление блюда из сметы.
   Future<void> _openDishMenu(OrderDish dish) async {
+    if (!_canEditOrders()) return;
     final remove = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -245,6 +268,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   /// Выбор блюда из «Кулинарной книги» (bottom-sheet), затем выбор
   /// количества блюд (порций) во втором контекстном меню.
   Future<void> _pickDish() async {
+    if (!_canEditOrders()) return;
     final recipe = await showModalBottomSheet<Recipe>(
       context: context,
       isScrollControlled: true,

@@ -1,4 +1,10 @@
+import 'dart:convert';
+
 import 'recipe.dart';
+
+/// Максимальный размер логотипа компании (в байтах исходного изображения).
+/// Ограничение не даёт раздувать Hive, экспорт бэкапа и payload синхронизации.
+const int kCompanyLogoMaxBytes = 200 * 1024;
 
 /// Режим реакции на рост цен: только подсветка в Кулинарной книге.
 const String kFoodCostAlertModeHighlight = 'highlight';
@@ -31,7 +37,13 @@ class AppSettings {
     this.syncEnabled = false,
     this.lastSyncAt,
     this.updatedAt,
-  })  : categoryMarkups = categoryMarkups ?? {},
+    this.companyName = '',
+    this.companyAddress = '',
+    this.companyPhone = '',
+    this.companyEmail = '',
+    String? companyLogoBase64,
+  })  : companyLogoBase64 = sanitizeCompanyLogo(companyLogoBase64),
+        categoryMarkups = categoryMarkups ?? {},
         recipeCategories = recipeCategories == null
             ? List.of(kDefaultRecipeCategories)
             : _sanitizeCategories(recipeCategories, kDefaultRecipeCategories),
@@ -109,6 +121,39 @@ class AppSettings {
   /// Время последнего пользовательского изменения настроек (для слияния).
   DateTime? updatedAt;
 
+  /// Название компании для шапки документов.
+  String companyName;
+
+  /// Адрес компании для шапки документов.
+  String companyAddress;
+
+  /// Телефон компании для шапки документов.
+  String companyPhone;
+
+  /// Email компании для шапки документов.
+  String companyEmail;
+
+  /// Логотип компании в base64 (с ограничением размера см. [kCompanyLogoMaxBytes]).
+  String? companyLogoBase64;
+
+  /// Проверяет и нормализует base64-логотип: некорректные данные и файлы
+  /// больше лимита отбрасываются (graceful fallback без логотипа).
+  static String? sanitizeCompanyLogo(dynamic raw) {
+    if (raw is! String) return null;
+    final value = raw.trim();
+    if (value.isEmpty) return null;
+    final maxBase64Length = ((kCompanyLogoMaxBytes * 4) ~/ 3) + 4;
+    if (value.length > maxBase64Length) return null;
+    try {
+      final normalized = base64.normalize(value);
+      final bytes = base64Decode(normalized);
+      if (bytes.isEmpty || bytes.length > kCompanyLogoMaxBytes) return null;
+      return normalized;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Наценка (%) для категории: индивидуальная или базовая.
   double markupFor(String category) {
     final value = categoryMarkups[category] ?? baseMarkupPercent;
@@ -152,6 +197,12 @@ class AppSettings {
     bool? syncEnabled,
     DateTime? lastSyncAt,
     DateTime? updatedAt,
+    String? companyName,
+    String? companyAddress,
+    String? companyPhone,
+    String? companyEmail,
+    String? companyLogoBase64,
+    bool clearCompanyLogo = false,
   }) {
     return AppSettings(
       baseMarkupPercent: baseMarkupPercent ?? this.baseMarkupPercent,
@@ -169,6 +220,13 @@ class AppSettings {
       syncEnabled: syncEnabled ?? this.syncEnabled,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      companyName: companyName ?? this.companyName,
+      companyAddress: companyAddress ?? this.companyAddress,
+      companyPhone: companyPhone ?? this.companyPhone,
+      companyEmail: companyEmail ?? this.companyEmail,
+      companyLogoBase64: clearCompanyLogo
+          ? null
+          : (companyLogoBase64 ?? this.companyLogoBase64),
     );
   }
 
@@ -188,6 +246,13 @@ class AppSettings {
         if (includeLocalOnly) 'syncEnabled': syncEnabled,
         'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
         'updatedAt': updatedAt?.toUtc().toIso8601String(),
+        'companyName': companyName,
+        'companyAddress': companyAddress,
+        'companyPhone': companyPhone,
+        'companyEmail': companyEmail,
+        // Ключ присутствует всегда (null при очистке), чтобы удаление логотипа
+        // синхронизировалось; старые бэкапы без ключа его не затирают.
+        'companyLogoBase64': sanitizeCompanyLogo(companyLogoBase64),
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -212,6 +277,11 @@ class AppSettings {
     final rawSyncEnabled = json['syncEnabled'];
     final rawLastSyncAt = json['lastSyncAt'];
     final rawUpdatedAt = json['updatedAt'];
+    final rawCompanyName = json['companyName'];
+    final rawCompanyAddress = json['companyAddress'];
+    final rawCompanyPhone = json['companyPhone'];
+    final rawCompanyEmail = json['companyEmail'];
+    final rawCompanyLogo = json['companyLogoBase64'];
     return AppSettings(
       baseMarkupPercent:
           rawBaseMarkup is num ? rawBaseMarkup.toDouble() : 250,
@@ -247,6 +317,12 @@ class AppSettings {
       updatedAt: rawUpdatedAt is String
           ? DateTime.tryParse(rawUpdatedAt)?.toUtc()
           : null,
+      // Старые настройки/бэкапы без полей компании читаются с пустыми значениями.
+      companyName: rawCompanyName is String ? rawCompanyName.trim() : '',
+      companyAddress: rawCompanyAddress is String ? rawCompanyAddress.trim() : '',
+      companyPhone: rawCompanyPhone is String ? rawCompanyPhone.trim() : '',
+      companyEmail: rawCompanyEmail is String ? rawCompanyEmail.trim() : '',
+      companyLogoBase64: sanitizeCompanyLogo(rawCompanyLogo),
     );
   }
 }
