@@ -9,6 +9,7 @@ import '../models/banquet_order.dart';
 import '../models/menu_template.dart';
 import '../models/product.dart';
 import '../models/recipe.dart';
+import '../utils/product_dedupe.dart' as dedupe;
 import '../utils/recipe_resolver.dart';
 import 'reference_products.dart';
 import 'waste_norms.dart';
@@ -885,6 +886,107 @@ class DatabaseService extends ChangeNotifier {
         notifyListeners();
       });
 
+  /// Слияние накопленных дублей продуктов в [primaryId].
+  /// Ссылки рецептов и алиасов переназначаются на основную запись,
+  /// поглощённые продукты помечаются tombstone. Возвращает число слияний.
+  Future<int> mergeDuplicateProducts(
+    String primaryId,
+    Iterable<String> duplicateIds,
+  ) =>
+      _synchronized(() async {
+        final primary = getProduct(primaryId);
+        if (primary == null) return 0;
+        final dupIds = <String>{
+          for (final id in duplicateIds)
+            if (id != primaryId && getProduct(id) != null) id,
+        };
+        if (dupIds.isEmpty) return 0;
+
+        final absorbed = <Product>[
+          for (final id in dupIds) getProduct(id)!,
+        ];
+        absorbed.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+
+        // Основная запись сохраняет id и ручные брутто/нетто.
+        // Цену берём у основной, либо у первого поглощённого с валидной ценой.
+        var merged = primary;
+        if (!(merged.price.isFinite && merged.price > 0)) {
+          for (final dup in absorbed) {
+            if (dup.price.isFinite && dup.price > 0) {
+              merged = merged.copyWith(
+                price: dup.price,
+                priceBase: dup.priceBase,
+              );
+              break;
+            }
+          }
+        }
+
+        final oldPrice = <double>[
+          if (primary.pricePerKgGross > 0) primary.pricePerKgGross,
+          for (final dup in absorbed)
+            if (dup.pricePerKgGross > 0) dup.pricePerKgGross,
+        ].fold<double>(double.infinity, (min, v) => v < min ? v : min);
+
+        // Переназначаем ингредиенты рецептов.
+        final recipePuts = <String, Map>{};
+        for (final recipe in getRecipes()) {
+          var changed = false;
+          final ingredients = <RecipeIngredient>[];
+          for (final ing in recipe.ingredients) {
+            final productId = ing.productId;
+            if (productId != null && dupIds.contains(productId)) {
+              changed = true;
+              ingredients.add(RecipeIngredient(
+                productId: primaryId,
+                subRecipeId: ing.subRecipeId,
+                productName: merged.name,
+                nettoGrams: ing.nettoGrams,
+                rawName: ing.rawName,
+                needsClarification: ing.needsClarification,
+                candidates: ing.candidates,
+              ));
+            } else {
+              ingredients.add(ing);
+            }
+          }
+          if (changed) {
+            final updated = recipe.copyWith(ingredients: ingredients);
+            recipePuts[updated.id] = _touch(updated.toJson());
+          }
+        }
+
+        // Переназначаем алиасы ингредиентов.
+        final aliasPuts = <String, String>{};
+        final now = _nowUtcIso();
+        for (final key in _ingredientAliasesBox.keys) {
+          final entry = _parseAliasEntry(
+            key.toString(),
+            _ingredientAliasesBox.get(key),
+          );
+          if (_isAliasDeleted(entry)) continue;
+          final productId = entry['productId'];
+          if (productId is String && dupIds.contains(productId)) {
+            aliasPuts[key.toString()] = _encodeAliasEntry({
+              'productId': primaryId,
+              'updatedAt': now,
+            });
+          }
+        }
+
+        await _productsBox.put(primaryId, _touch(merged.toJson()));
+        if (recipePuts.isNotEmpty) await _recipesBox.putAll(recipePuts);
+        if (aliasPuts.isNotEmpty) await _ingredientAliasesBox.putAll(aliasPuts);
+        for (final id in dupIds) {
+          await _productsBox.put(id, _tombstone(id));
+        }
+        if (oldPrice.isFinite) {
+          await _flagRecipesForPriceReview({primaryId: oldPrice});
+        }
+        notifyListeners();
+        return dupIds.length;
+      });
+
   // ---------- Управление категориями ----------
 
   /// Добавляет категорию продуктов (без дубликатов).
@@ -1143,35 +1245,13 @@ class DatabaseService extends ChangeNotifier {
   }
 
   /// Нормализация названия для сопоставления продуктов (регистр, ё/е, пробелы).
-  static String normalizeName(String name) => name
-      .toLowerCase()
-      .replaceAll('ё', 'е')
-      .trim()
-      .replaceAll(RegExp(r'\s+'), ' ');
-
-  /// Шумовые эпитеты состояния, которые очищаются при сопоставлении
-  /// ингредиентов с каноническими названиями (сырые/вареные/свежие/…).
-  static const Set<String> _noiseEpithets = {
-    'сырой', 'сырая', 'сырое', 'сырые',
-    'вареный', 'вареная', 'вареное', 'вареные',
-    'варёный', 'варёная', 'варёное', 'варёные',
-    'свежий', 'свежая', 'свежее', 'свежие',
-    'просеянный', 'просеянная', 'просеянное', 'просеянные',
-    'охлажденный', 'охлажденная', 'охлажденное', 'охлажденные',
-    'охлаждённый', 'охлаждённая', 'охлаждённое', 'охлаждённые',
-    'крупный', 'крупная', 'крупное', 'крупные',
-    'очищенный', 'очищенная', 'очищенное', 'очищенные',
-  };
+  static String normalizeName(String name) =>
+      dedupe.normalizeProductDedupeName(name);
 
   /// Нормализация для сопоставления ингредиентов: регистр, ё/е, пробелы,
   /// снятие скобочных уточнений «(охлажд.)» и шумовых эпитетов состояния.
-  static String normalizeForMatch(String name) {
-    var text = name.toLowerCase().replaceAll('ё', 'е').trim();
-    text = text.replaceAll(RegExp(r'\([^)]*\)'), ' ');
-    text = text.replaceAll(RegExp(r'\s+'), ' ');
-    final words = text.split(' ').where((w) => !_noiseEpithets.contains(w));
-    return words.join(' ').trim();
-  }
+  static String normalizeForMatch(String name) =>
+      dedupe.normalizeProductCanonicalName(name);
 
   /// Поиск продукта по названию (точное совпадение после нормализации).
   Product? findProductByName(String name) {
@@ -1185,6 +1265,21 @@ class DatabaseService extends ChangeNotifier {
     }
     return null;
   }
+
+  /// Единый каскад идентичности продукта: точное имя → каноническое имя →
+  /// fuzzy (`score >= 0.85` и однозначный отрыв). Цена — не часть ключа.
+  dedupe.ProductIdentityMatch? matchProductByIdentity(
+    String name, {
+    Iterable<Product>? products,
+  }) =>
+      dedupe.findProductByIdentity(name, products ?? getProducts());
+
+  /// Продукт базы, соответствующий [name] по единому каскаду идентичности.
+  Product? findProductByIdentity(
+    String name, {
+    Iterable<Product>? products,
+  }) =>
+      matchProductByIdentity(name, products: products)?.product;
 
   /// Поиск продукта по каноническому названию ингредиента:
   /// с очисткой шумовых эпитетов и скобочных уточнений.

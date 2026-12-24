@@ -7,6 +7,9 @@ import '../theme/app_theme.dart';
 import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
 import '../widgets/banquet_pattern_background.dart';
+import '../widgets/duplicate_order_sheet.dart';
+import '../widgets/empty_state_cta.dart';
+import '../widgets/orders_dashboard.dart';
 import 'banquet_screen.dart';
 import 'estimates/quick_estimate_screen.dart';
 import 'menu_templates_screen.dart';
@@ -26,11 +29,46 @@ class _OrdersScreenState extends State<OrdersScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   OrderStatus? _statusFilter;
+  bool _dashboardLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Короткий skeleton на первом кадре, чтобы не мигал пустой дашборд.
+    Future<void>.delayed(const Duration(milliseconds: 180), () {
+      if (mounted) setState(() => _dashboardLoading = false);
+    });
+  }
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _duplicateOrder(BanquetOrder order) async {
+    final copy = await showDuplicateOrderSheet(context, source: order);
+    if (!mounted || copy == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Копия заказа создана на ${AppFormats.date(copy.eventDate)}',
+        ),
+      ),
+    );
+  }
+
+  void _resetFilters() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _statusFilter = null;
+    });
   }
 
   Future<void> _openOrderForm([BanquetOrder? order]) async {
@@ -142,34 +180,62 @@ class _OrdersScreenState extends State<OrdersScreen> {
     BuildContext context,
     List<BanquetOrder> orders,
     bool hasFilter,
+    List<BanquetOrder> allOrders,
   ) {
-    if (orders.isEmpty) return _EmptyOrders(hasFilter: hasFilter);
     final theme = Theme.of(context);
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-          child: Row(
-            children: [
-              Text(
-                'Найдено: ${orders.length}',
-                style: theme.textTheme.bodySmall,
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: OrdersDashboard(
+                orders: allOrders,
+                loading: _dashboardLoading,
+                onOpenOrder: _openBanquet,
               ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-            itemCount: orders.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 6),
-            itemBuilder: (context, index) => _OrderRow(
-              order: orders[index],
-              onTap: () => _openBanquet(orders[index]),
             ),
           ),
-        ),
-      ],
+          if (orders.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: _EmptyOrders(
+                hasFilter: hasFilter,
+                onAction: hasFilter ? _resetFilters : () => _openOrderForm(),
+                actionLabel: hasFilter ? 'Сбросить фильтр' : 'Создать заказ',
+              ),
+            )
+          else ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                child: Text(
+                  'Найдено: ${orders.length}',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+              sliver: SliverList.builder(
+                itemCount: orders.length,
+                itemBuilder: (context, index) => Padding(
+                  padding: EdgeInsets.only(
+                    bottom: index == orders.length - 1 ? 0 : 6,
+                  ),
+                  child: _OrderRow(
+                    order: orders[index],
+                    onTap: () => _openBanquet(orders[index]),
+                    onDuplicate: () => _duplicateOrder(orders[index]),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -177,17 +243,34 @@ class _OrdersScreenState extends State<OrdersScreen> {
     BuildContext context,
     List<BanquetOrder> orders,
     bool hasFilter,
+    List<BanquetOrder> allOrders,
   ) {
+    final dashboard = SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: OrdersDashboard(
+          orders: allOrders,
+          loading: _dashboardLoading,
+          onOpenOrder: _openBanquet,
+        ),
+      ),
+    );
     if (orders.isEmpty) {
       return [
+        dashboard,
         SliverFillRemaining(
           hasScrollBody: false,
-          child: _EmptyOrders(hasFilter: hasFilter),
+          child: _EmptyOrders(
+            hasFilter: hasFilter,
+            onAction: hasFilter ? _resetFilters : () => _openOrderForm(),
+            actionLabel: hasFilter ? 'Сбросить фильтр' : 'Создать заказ',
+          ),
         ),
       ];
     }
     final theme = Theme.of(context);
     return [
+      dashboard,
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
@@ -206,6 +289,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             child: _OrderRow(
               order: orders[index],
               onTap: () => _openBanquet(orders[index]),
+              onDuplicate: () => _duplicateOrder(orders[index]),
             ),
           ),
         ),
@@ -261,13 +345,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
               listenable: DatabaseService.instance,
               builder: (context, _) {
                 final orders = _visibleOrders();
+                final allOrders = DatabaseService.instance.getOrders();
                 if (!compact) {
                   return Column(
                     children: [
                       _buildHeader(context),
                       const Divider(height: 1),
                       Expanded(
-                        child: _buildOrdersPanel(context, orders, _hasFilter),
+                        child: _buildOrdersPanel(
+                          context,
+                          orders,
+                          _hasFilter,
+                          allOrders,
+                        ),
                       ),
                     ],
                   );
@@ -287,17 +377,31 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ),
                       const VerticalDivider(width: 1, thickness: 1),
                       Expanded(
-                        child: _buildOrdersPanel(context, orders, _hasFilter),
+                        child: _buildOrdersPanel(
+                          context,
+                          orders,
+                          _hasFilter,
+                          allOrders,
+                        ),
                       ),
                     ],
                   );
                 }
-                return CustomScrollView(
-                  slivers: [
-                    SliverToBoxAdapter(child: _buildHeader(context)),
-                    const SliverToBoxAdapter(child: Divider(height: 1)),
-                    ..._buildOrderSlivers(context, orders, _hasFilter),
-                  ],
+                return RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverToBoxAdapter(child: _buildHeader(context)),
+                      const SliverToBoxAdapter(child: Divider(height: 1)),
+                      ..._buildOrderSlivers(
+                        context,
+                        orders,
+                        _hasFilter,
+                        allOrders,
+                      ),
+                    ],
+                  ),
                 );
               },
             );
@@ -342,43 +446,27 @@ class _StatusChip extends StatelessWidget {
 }
 
 class _EmptyOrders extends StatelessWidget {
-  const _EmptyOrders({required this.hasFilter});
+  const _EmptyOrders({
+    required this.hasFilter,
+    required this.actionLabel,
+    required this.onAction,
+  });
 
   final bool hasFilter;
+  final String actionLabel;
+  final VoidCallback onAction;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final dense = constraints.maxHeight < 180;
-        return Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(dense ? 8 : 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!dense) ...[
-                  const Icon(LucideIcons.receipt, size: 40, color: AppColors.textSecondary),
-                  const SizedBox(height: 8),
-                ],
-                Text(
-                  hasFilter ? 'Ничего не найдено' : 'Заказов пока нет',
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  hasFilter
-                      ? 'Проверьте запрос или сбросьте фильтр статусов.'
-                      : 'Нажмите «Новый заказ», чтобы создать первый банкет.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    return EmptyStateCta(
+      icon: hasFilter ? LucideIcons.searchX : LucideIcons.receipt,
+      title: hasFilter ? 'Ничего не найдено' : 'Заказов пока нет',
+      message: hasFilter
+          ? 'Проверьте запрос или сбросьте фильтр статусов.'
+          : 'Создайте первый банкет — блюда, смета и закупка будут в одном месте.',
+      actionLabel: actionLabel,
+      actionIcon: hasFilter ? LucideIcons.x : LucideIcons.plus,
+      onAction: onAction,
     );
   }
 }
@@ -386,10 +474,15 @@ class _EmptyOrders extends StatelessWidget {
 /// Компактная строка заказа: заказчик, гости, дата, бейдж статуса
 /// и итоговая сумма BYN справа.
 class _OrderRow extends StatelessWidget {
-  const _OrderRow({required this.order, required this.onTap});
+  const _OrderRow({
+    required this.order,
+    required this.onTap,
+    required this.onDuplicate,
+  });
 
   final BanquetOrder order;
   final VoidCallback onTap;
+  final VoidCallback onDuplicate;
 
   @override
   Widget build(BuildContext context) {
@@ -446,13 +539,34 @@ class _OrderRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  AppFormats.money(order.totalAmount),
-                  textAlign: TextAlign.right,
-                  style: AppTextStyles.priceLarge.copyWith(fontSize: 15),
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      AppFormats.money(order.totalAmount),
+                      textAlign: TextAlign.right,
+                      style: AppTextStyles.priceLarge.copyWith(fontSize: 15),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  IconButton(
+                    tooltip: 'Повторить банкет',
+                    onPressed: onDuplicate,
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    icon: const Icon(
+                      LucideIcons.copy,
+                      size: 16,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

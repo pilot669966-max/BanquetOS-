@@ -1,6 +1,8 @@
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../theme/app_theme.dart';
+
 enum BanquetTabIconType { orders, recipes, products, settings }
 
 /// Обёртка над иконками Lucide для нижней панели навигации.
@@ -16,8 +18,9 @@ class BanquetNavIcon extends StatelessWidget {
   final bool isActive;
   final double size;
 
-  static const Color activeColor = Color(0xFF118A5D);
-  static const Color inactiveColor = Color(0xFF5C6B64);
+  // Цвета навигации берутся из семантических токенов темы.
+  static const Color activeColor = AppColors.accent;
+  static const Color inactiveColor = AppColors.textSecondary;
 
   IconData get _icon => switch (type) {
         BanquetTabIconType.orders => LucideIcons.clipboardList,

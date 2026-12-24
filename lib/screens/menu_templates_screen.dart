@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import '../data/database_service.dart';
 import '../models/menu_template.dart';
 import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
 import '../widgets/banquet_pattern_background.dart';
+import '../widgets/empty_state_cta.dart';
 import 'estimates/quick_estimate_screen.dart';
 import 'widgets/menu_template_card.dart';
 
@@ -15,12 +17,41 @@ class MenuTemplatesScreen extends StatelessWidget {
   Future<void> _rename(BuildContext context, MenuTemplate template) async {
     final result = await showDialog<({String name, String tag})>(
       context: context,
-      builder: (_) => _TemplateEditDialog(template: template),
+      builder: (_) => _TemplateEditDialog(
+        title: 'Редактировать шаблон',
+        initialName: template.name,
+        initialTag: template.tag,
+      ),
     );
     if (result == null) return;
     final updated = template.copyWith(name: result.name, tag: result.tag);
     try {
       await DatabaseService.instance.saveMenuTemplate(updated);
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить шаблон')),
+      );
+    }
+  }
+
+  Future<void> _create(BuildContext context) async {
+    final result = await showDialog<({String name, String tag})>(
+      context: context,
+      builder: (_) => _TemplateEditDialog(
+        title: 'Новый шаблон',
+        initialName: '',
+        initialTag: kMenuTemplateTags.first,
+      ),
+    );
+    if (result == null) return;
+    final template = MenuTemplate(
+      id: newId(),
+      name: result.name,
+      tag: result.tag,
+    );
+    try {
+      await DatabaseService.instance.saveMenuTemplate(template);
     } catch (_) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -84,7 +115,9 @@ class MenuTemplatesScreen extends StatelessWidget {
           listenable: DatabaseService.instance,
           builder: (context, _) {
             final templates = DatabaseService.instance.getMenuTemplates();
-            if (templates.isEmpty) return const _EmptyTemplates();
+            if (templates.isEmpty) {
+              return _EmptyTemplates(onCreate: () => _create(context));
+            }
             return ListView.separated(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
               itemCount: templates.length,
@@ -112,42 +145,34 @@ class MenuTemplatesScreen extends StatelessWidget {
 }
 
 class _EmptyTemplates extends StatelessWidget {
-  const _EmptyTemplates();
+  const _EmptyTemplates({required this.onCreate});
+
+  final VoidCallback onCreate;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              LucideIcons.layoutTemplate,
-              size: 40,
-              color: AppColors.textSecondary,
-            ),
-            const SizedBox(height: 8),
-            Text('Шаблонов пока нет', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              'Откройте заказ и выберите «Сохранить как шаблон» '
-              'в меню действий.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-        ),
-      ),
+    return EmptyStateCta(
+      icon: LucideIcons.layoutTemplate,
+      title: 'Шаблонов пока нет',
+      message: 'Создайте шаблон меню здесь или сохраните готовый заказ '
+          'как шаблон в меню действий заказа.',
+      actionLabel: 'Создать шаблон',
+      actionIcon: LucideIcons.plus,
+      onAction: onCreate,
     );
   }
 }
 
 class _TemplateEditDialog extends StatefulWidget {
-  const _TemplateEditDialog({required this.template});
+  const _TemplateEditDialog({
+    required this.title,
+    required this.initialName,
+    required this.initialTag,
+  });
 
-  final MenuTemplate template;
+  final String title;
+  final String initialName;
+  final String initialTag;
 
   @override
   State<_TemplateEditDialog> createState() => _TemplateEditDialogState();
@@ -161,8 +186,8 @@ class _TemplateEditDialogState extends State<_TemplateEditDialog> {
   @override
   void initState() {
     super.initState();
-    _nameCtrl = TextEditingController(text: widget.template.name);
-    _tag = widget.template.tag;
+    _nameCtrl = TextEditingController(text: widget.initialName);
+    _tag = widget.initialTag;
   }
 
   @override
@@ -184,7 +209,7 @@ class _TemplateEditDialogState extends State<_TemplateEditDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(
-      title: const Text('Редактировать шаблон'),
+      title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

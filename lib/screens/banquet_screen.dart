@@ -9,6 +9,7 @@ import '../theme/app_theme.dart';
 import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
 import '../widgets/banquet_pattern_background.dart';
+import '../widgets/duplicate_order_sheet.dart';
 import '../widgets/order_extra_expenses_section.dart';
 import 'banquet_estimate_preview_screen.dart';
 import 'kitchen_task_preview_screen.dart';
@@ -72,6 +73,19 @@ class _BanquetScreenState extends State<BanquetScreen> {
   Future<void> _editOrder() async {
     final saved = await showOrderFormSheet(context, order: _order);
     if (saved && mounted) setState(_reload);
+  }
+
+  /// Создаёт копию заказа с новой датой и числом гостей и открывает её.
+  Future<void> _duplicateOrder() async {
+    final order = _order;
+    if (order == null) return;
+    final copy = await showDuplicateOrderSheet(context, source: order);
+    if (!mounted || copy == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BanquetScreen(orderId: copy.id),
+      ),
+    );
   }
 
   /// Выбор формата экспорта: коммерческое предложение клиенту или задание кухне.
@@ -279,6 +293,8 @@ class _BanquetScreenState extends State<BanquetScreen> {
             onSelected: (value) {
               if (value == 'edit') {
                 _editOrder();
+              } else if (value == 'duplicate') {
+                _duplicateOrder();
               } else if (value == 'template') {
                 _saveAsTemplate();
               } else if (value == 'delete') {
@@ -289,6 +305,10 @@ class _BanquetScreenState extends State<BanquetScreen> {
               const PopupMenuItem(
                 value: 'edit',
                 child: Text('Параметры заказа'),
+              ),
+              const PopupMenuItem(
+                value: 'duplicate',
+                child: Text('Повторить банкет'),
               ),
               const PopupMenuItem(
                 value: 'template',

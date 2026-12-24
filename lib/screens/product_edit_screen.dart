@@ -50,8 +50,8 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   /// Защита от рекурсивного срабатывания слушателей при синхронизации полей.
   bool _syncing = false;
 
-  /// Вариант обработки для сезонной нормы (MVP: дефолтный очищенный/базовый).
-  /// TODO: добавить выбор «очищенный/неочищенный» в карточке продукта.
+  /// Вариант обработки для сезонной нормы: «очищенный» / «неочищенный».
+  /// null — вариант по умолчанию из справочника (очищенный/базовый).
   String? _processingVariant;
 
   bool get _isEditing => widget.product != null;
@@ -146,6 +146,39 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     } finally {
       _syncing = false;
     }
+  }
+
+  /// Ручной процент отхода из брутто/нетто в безопасном диапазоне.
+  double _manualWastePercentFor(double gross, double netto) {
+    if (!gross.isFinite || gross <= 0) return 0;
+    final safeNetto = netto.isFinite ? netto : 0;
+    final percent = (gross - safeNetto) / gross * 100;
+    if (!percent.isFinite || percent <= 0) return 0;
+    return percent.clamp(0.0, Product.maxWastePercent).toDouble();
+  }
+
+  /// Эффективный отход: норма выбранного варианта обработки приоритетнее
+  /// ручного расчёта из введённых брутто/нетто.
+  double _effectiveWastePercent() {
+    return _seasonalNorm() ?? _manualWastePercentFor(_gross, _netto);
+  }
+
+  /// Цена за кг нетто по цене брутто и проценту отхода (формула Product).
+  double _pricePerKgNetto(double pricePerKgGross, double wastePercent) {
+    final nettoShare = 1 - wastePercent / 100;
+    if (!nettoShare.isFinite || nettoShare <= 0) return 0;
+    final value = pricePerKgGross / nettoShare;
+    return value.isFinite ? value : 0;
+  }
+
+  /// Смена варианта обработки: пересчитать нетто и отход по норме варианта.
+  void _onVariantChanged(String? value) {
+    final next = value == null || value.isEmpty ? null : value;
+    if (next == _processingVariant) return;
+    setState(() => _processingVariant = next);
+    _syncNettoFromNorm();
+    _syncWasteFromWeights();
+    _recalc();
   }
 
   /// Синхронизировать поле «Отход, %» с эффективным процентом продукта
@@ -322,10 +355,11 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final now = DateTime.now();
-    final preview = _preview;
-    final wastePercent = preview.wastePercentFor(now);
-    final netto = preview.nettoFromGrossFor(_gross, now);
+    final norm = _seasonalNorm();
+    final wastePercent = norm ?? _manualWastePercentFor(_gross, _netto);
+    final netto = norm != null
+        ? _gross * (1 - norm / 100)
+        : _netto;
     final validWaste = wastePercent.isFinite &&
         wastePercent >= 0 &&
         wastePercent <= Product.maxWastePercent;
@@ -483,12 +517,8 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final preview = _preview;
-    final now = DateTime.now();
-    final seasonalNorm = WasteNorms().findWastePercent(
-      _nameCtrl.text.trim(),
-      now,
-      _processingVariant,
-    );
+    final seasonalNorm = _seasonalNorm();
+    final effectiveWaste = _effectiveWastePercent();
     final productCategories =
         DatabaseService.instance.getSettings().productCategories;
     final activeCategory = _activeCategory;
@@ -656,6 +686,21 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(_processingVariant ?? ''),
+                    initialValue: _processingVariant ?? '',
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Вариант обработки',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: '', child: Text('По умолчанию')),
+                      DropdownMenuItem(value: 'очищенный', child: Text('Очищенный')),
+                      DropdownMenuItem(value: 'неочищенный', child: Text('Неочищенный')),
+                    ],
+                    onChanged: _onVariantChanged,
+                  ),
+                  const SizedBox(height: 8),
                   TextFormField(
                     controller: _wasteCtrl,
                     readOnly: seasonalNorm != null,
@@ -715,7 +760,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                           child: _CalcCell(
                             label: 'Отход',
                             value: weightsValid
-                                ? AppFormats.percent(preview.wastePercentFor(now))
+                                ? AppFormats.percent(effectiveWaste)
                                 : '—',
                           ),
                         ),
@@ -731,7 +776,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                           child: _CalcCell(
                             label: 'Нетто за кг',
                             value: weightsValid
-                                ? AppFormats.money(preview.pricePerKgNettoFor(now))
+                                ? AppFormats.money(_pricePerKgNetto(
+                                    preview.pricePerKgGross,
+                                    effectiveWaste,
+                                  ))
                                 : '—',
                             accent: true,
                           ),

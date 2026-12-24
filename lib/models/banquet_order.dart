@@ -60,6 +60,7 @@ class OrderDish {
     this.yieldGrams = 0,
     this.portions = 0,
     this.pricePerPortion = 0,
+    this.note = '',
   });
 
   /// Ссылка на рецепт в «Кулинарной книге».
@@ -76,6 +77,9 @@ class OrderDish {
 
   /// Цена за 1 порцию (BYN) — ручная корректировка внутри заказа.
   double pricePerPortion;
+
+  /// Необязательный комментарий к блюду (например, из импорта заказа).
+  String note;
 
   /// Общий вес (кг) = (выход 1 порции * кол-во порций) / 1000.
   double get totalWeightKg {
@@ -95,6 +99,7 @@ class OrderDish {
         'yieldGrams': yieldGrams,
         'portions': portions,
         'pricePerPortion': pricePerPortion,
+        'note': note,
       };
 
   factory OrderDish.fromJson(Map<String, dynamic> json) => OrderDish(
@@ -103,6 +108,8 @@ class OrderDish {
         yieldGrams: _doubleOr(json, 'yieldGrams', 0),
         portions: _doubleOr(json, 'portions', 0),
         pricePerPortion: _doubleOr(json, 'pricePerPortion', 0),
+        // Старые записи без поля note читаются как пустой комментарий.
+        note: _stringOr(json, 'note'),
       );
 }
 
@@ -309,6 +316,7 @@ class BanquetOrder {
   }
 
   BanquetOrder copyWith({
+    String? id,
     String? customer,
     int? guestCount,
     DateTime? eventDate,
@@ -319,9 +327,10 @@ class BanquetOrder {
     List<OrderExtraExpense>? extraExpenses,
     List<String>? completedPrepItemIds,
     String? comment,
+    DateTime? createdAt,
   }) {
     return BanquetOrder(
-      id: id,
+      id: id ?? this.id,
       customer: customer ?? this.customer,
       guestCount: guestCount ?? this.guestCount,
       eventDate: eventDate ?? this.eventDate,
@@ -333,7 +342,7 @@ class BanquetOrder {
       completedPrepItemIds:
           completedPrepItemIds ?? this.completedPrepItemIds,
       comment: comment ?? this.comment,
-      createdAt: createdAt,
+      createdAt: createdAt ?? this.createdAt,
       updatedAt: DateTime.now(),
     );
   }

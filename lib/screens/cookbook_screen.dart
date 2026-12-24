@@ -9,6 +9,7 @@ import '../theme/app_text_styles.dart';
 import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
 import '../widgets/banquet_pattern_background.dart';
+import '../widgets/empty_state_cta.dart';
 import 'recipe_edit_screen.dart';
 import 'scanner/recipe_scan_screen.dart';
 
@@ -178,6 +179,7 @@ class _CookbookScreenState extends State<CookbookScreen> {
                     hasFilter: _query.isNotEmpty ||
                         filterCategory != null ||
                         _needsReviewOnly,
+                    onCreate: () => _openRecipeForm(),
                   );
                 }
                 return Column(
@@ -252,36 +254,22 @@ class _CategoryChip extends StatelessWidget {
 }
 
 class _EmptyCookbook extends StatelessWidget {
-  const _EmptyCookbook({required this.hasFilter});
+  const _EmptyCookbook({required this.hasFilter, required this.onCreate});
 
   final bool hasFilter;
+  final VoidCallback onCreate;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(LucideIcons.bookOpen, size: 40, color: AppColors.textSecondary),
-            const SizedBox(height: 8),
-            Text(
-              hasFilter ? 'Ничего не найдено' : 'Кулинарная книга пуста',
-              style: theme.textTheme.titleMedium,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              hasFilter
-                  ? 'Проверьте название или сбросьте фильтр категорий.'
-                  : 'Нажмите «Добавить рецепт», чтобы создать первую ТТК.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-        ),
-      ),
+    return EmptyStateCta(
+      icon: hasFilter ? LucideIcons.searchX : LucideIcons.bookOpen,
+      title: hasFilter ? 'Ничего не найдено' : 'Кулинарная книга пуста',
+      message: hasFilter
+          ? 'Проверьте название или сбросьте фильтр категорий.'
+          : 'Добавьте первый рецепт — из него можно собрать меню банкета.',
+      actionLabel: hasFilter ? null : 'Добавить рецепт',
+      actionIcon: LucideIcons.plus,
+      onAction: hasFilter ? null : onCreate,
     );
   }
 }

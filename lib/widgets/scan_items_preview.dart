@@ -7,6 +7,7 @@ import '../models/product.dart';
 import '../models/scan_results.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../utils/product_dedupe.dart';
 import '../utils/product_purchase_flags.dart';
 
 /// Позиция предпросмотра с правками пользователя: название, цена, флаг сохранения.
@@ -62,13 +63,8 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
   final db = DatabaseService.instance;
   final productCategories = db.getSettings().productCategories;
 
-  final existingByName = <String, Product>{};
-  final usedIds = <String>{};
-  for (final product in db.getProducts()) {
-    final key = DatabaseService.normalizeName(product.name);
-    existingByName.putIfAbsent(key, () => product);
-    usedIds.add(product.id);
-  }
+  final known = db.getProducts();
+  final usedIds = <String>{for (final product in known) product.id};
 
   String nextId() {
     var candidate = newId();
@@ -85,15 +81,15 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
   for (final row in rows) {
     if (!row.included || row.name.trim().isEmpty) continue;
     final name = row.name.trim();
-    final key = DatabaseService.normalizeName(name);
-    final existing = existingByName[key];
+    final existing = findProductByIdentity(name, known)?.product;
     final hasValidPrice = row.price.isFinite && row.price > 0;
     final safePrice = hasValidPrice ? row.price : 0.0;
     final category = resolveProductCategory(row.category, productCategories);
     if (existing != null) {
       // Нулевая/некорректная входящая цена не должна затирать цену товара.
-      var changed = existing.copyWith(
-        price: hasValidPrice ? safePrice : existing.price,
+      var changed = applyIncomingProductPrice(
+        existing,
+        price: safePrice,
         priceBase: row.priceBase,
       );
       // Категорию существующего продукта меняем только по явному выбору
@@ -103,13 +99,13 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
               category != Product.defaultCategory)) {
         changed = changed.copyWith(category: category);
       }
+      // Не затираем ручные брутто/нетто: базовые веса ставим только
+      // если у продукта нет собственного процента отхода.
+      final hasManualWaste = existing.grossWeight.isFinite &&
+          existing.nettoWeight.isFinite &&
+          existing.nettoWeight > 0 &&
+          existing.grossWeight > existing.nettoWeight;
       if (row.priceBase == PriceBase.perKg) {
-        // Не затираем ручные брутто/нетто: базовые 1000/1000 ставим только
-        // если у продукта нет собственного процента отхода.
-        final hasManualWaste = existing.grossWeight.isFinite &&
-            existing.nettoWeight.isFinite &&
-            existing.nettoWeight > 0 &&
-            existing.grossWeight > existing.nettoWeight;
         changed = changed.copyWith(
           unit: ProductUnit.kilogram,
           grossWeight: hasManualWaste ? existing.grossWeight : 1000,
@@ -117,7 +113,10 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
         );
       } else {
         final weight = row.unitWeightGrams;
-        if (weight != null && weight.isFinite && weight > 0) {
+        if (!hasManualWaste &&
+            weight != null &&
+            weight.isFinite &&
+            weight > 0) {
           changed = changed.copyWith(
             unit: ProductUnit.piece,
             grossWeight: weight,
@@ -125,7 +124,12 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
           );
         }
       }
-      existingByName[key] = changed;
+      final index = known.indexWhere((p) => p.id == existing.id);
+      if (index >= 0) {
+        known[index] = changed;
+      } else {
+        known.add(changed);
+      }
       toSave.add(changed);
       updated++;
     } else {
@@ -159,7 +163,7 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
         priceBase: row.priceBase,
         isExcludedFromPurchase: isWaterProductName(name),
       );
-      existingByName[key] = product;
+      known.add(product);
       toSave.add(product);
       added++;
     }
@@ -294,20 +298,45 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
     }
   }
 
-  /// Добавляет новые позиции пачками, отсекая дубли по нормализованному имени.
+  /// Добавляет новые позиции, отсекая дубли по единому каскаду идентичности.
+  /// При совпадении цена обновляется только валидным значением > 0,
+  /// ручной вес/брутто/нетто существующей строки не перезаписываются.
   void _appendItems(Iterable<ScannedItem> items) {
-    final knownKeys = <String>{
-      for (final row in _rows)
-        if (row.nameCtrl.text.trim().isNotEmpty)
-          DatabaseService.normalizeName(row.nameCtrl.text)
-        else
-          DatabaseService.normalizeName(row.item.name),
-    };
     for (final item in items) {
-      final key = DatabaseService.normalizeName(item.name);
-      if (key.isEmpty || !knownKeys.add(key)) continue;
+      final name = item.name.trim();
+      if (name.isEmpty) continue;
+      final rowProducts = <Product>[
+        for (var i = 0; i < _rows.length; i++)
+          Product(
+            id: '$i',
+            name: _rows[i].nameCtrl.text.trim().isNotEmpty
+                ? _rows[i].nameCtrl.text.trim()
+                : _rows[i].item.name,
+          ),
+      ];
+      final match = findProductByIdentity(name, rowProducts);
+      if (match != null) {
+        final index = int.tryParse(match.product.id);
+        if (index != null && index >= 0 && index < _rows.length) {
+          _mergeIncomingPriceIntoRow(_rows[index], item);
+        }
+        continue;
+      }
       _rows.add(_Row(item: item));
     }
+  }
+
+  void _mergeIncomingPriceIntoRow(_Row row, ScannedItem item) {
+    final incomingMode =
+        item.priceBase == PriceBase.perUnit ? PriceBase.perUnit : PriceBase.perKg;
+    if (row.mode != incomingMode) return;
+    final raw = item.priceBase == PriceBase.per100g
+        ? item.priceInBase * 10
+        : item.priceInBase;
+    if (!raw.isFinite || raw <= 0) return;
+    row.priceCtrl.text = _formatPrice(raw);
+    row.priceInvalid = false;
+    row.onPriceChanged();
   }
 
   @override
@@ -547,7 +576,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
   Widget _buildRow(ThemeData theme, _Row row) {
     final small = theme.textTheme.bodySmall!;
     final item = row.item;
-    final match = DatabaseService.instance.findProductByName(row.nameCtrl.text);
+    final match = DatabaseService.instance.findProductByIdentity(row.nameCtrl.text);
     final price = parseDecimal(row.priceCtrl.text) ?? 0;
     final unitLabel =
         row.mode == PriceBase.perKg ? 'за 1 кг' : _pieceUnitLabel(row.nameCtrl.text);

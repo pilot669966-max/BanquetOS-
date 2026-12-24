@@ -69,6 +69,7 @@ BanquetOrder buildOrderDraftFromImport({
       yieldGrams: yieldGrams.isFinite ? yieldGrams : 0,
       portions: portions,
       pricePerPortion: pricePerPortion.isFinite ? pricePerPortion : 0,
+      note: item.note.trim(),
     ));
   }
 

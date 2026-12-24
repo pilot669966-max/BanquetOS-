@@ -57,27 +57,18 @@ const double kRadiusBadge = 6.0;
 /// Тонкая обводка 1px.
 const BorderSide kCardBorderSide = BorderSide(color: AppColors.cardBorder, width: 1);
 
-/// Сверхлёгкая тень карточек.
-const List<BoxShadow> kCardShadow = [
-  BoxShadow(
-    color: Color(0x0A000000), // чёрный с прозрачностью 4%
-    blurRadius: 12,
-    offset: Offset(0, 4),
-  ),
-];
-
-/// Декорация только с тенью (для Material-карточек со скруглением).
+/// Правило теней: карточки плоские, без elevation и box-shadow,
+/// с тонкой рамкой 1px (kCardBorderSide).
+/// Декорация с рамкой/скруглением для обёртки Material-карточек без тени.
 BoxDecoration cardShadowDecoration({double radius = kRadiusCard}) => BoxDecoration(
       borderRadius: BorderRadius.circular(radius),
-      boxShadow: kCardShadow,
     );
 
-/// Стандартная декорация карточки: белый фон, обводка 1px, мягкая тень.
+/// Стандартная декорация карточки: белый фон, обводка 1px, без тени.
 BoxDecoration cardDecoration({double radius = kRadiusCard}) => BoxDecoration(
       color: AppColors.card,
       borderRadius: BorderRadius.circular(radius),
       border: Border.fromBorderSide(kCardBorderSide),
-      boxShadow: kCardShadow,
     );
 
 class AppTheme {
@@ -268,7 +259,7 @@ class AppTheme {
         outline: AppColors.cardBorder,
       ),
       textTheme: textTheme,
-      // Без теней: любые тени отключены на уровне темы.
+      // Без теней: единое правило — плоские поверхности с тонкой рамкой.
       shadowColor: const Color(0x00000000),
       dividerColor: AppColors.cardBorder,
       iconTheme: const IconThemeData(color: AppColors.textSecondary, size: 20),
@@ -294,13 +285,12 @@ class AppTheme {
           fontSize: 22,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
-          color: Color(0xFF18221E),
+          color: AppColors.textPrimary,
         ),
       ),
       cardTheme: CardThemeData(
         color: AppColors.card,
-        elevation: 2,
-        shadowColor: const Color(0x0A000000),
+        elevation: 0,
         surfaceTintColor: const Color(0x00000000),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(

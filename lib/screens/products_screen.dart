@@ -5,9 +5,11 @@ import '../data/database_service.dart';
 import '../models/product.dart';
 import '../theme/app_theme.dart';
 import '../widgets/banquet_pattern_background.dart';
+import '../widgets/empty_state_cta.dart';
 import '../widgets/product_row.dart';
 import 'import/file_import_screen.dart';
 import 'product_edit_screen.dart';
+import 'product_merge_screen.dart';
 import 'scanner/receipt_scan_screen.dart';
 
 /// Экран 3: «Продукты» — база сырья, цены BYN, брутто/нетто и КБЖУ.
@@ -51,6 +53,21 @@ class _ProductsScreenState extends State<ProductsScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result)));
   }
 
+  void _resetFilters() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _category = null;
+    });
+  }
+
+  /// Экран разбора и подтверждаемого слияния накопленных дублей.
+  Future<void> _openProductMerge() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const ProductMergeScreen()),
+    );
+  }
+
   /// Импорт прайсов из PDF/Excel/TXT/CSV с предпросмотром.
   Future<void> _openFileImport() async {
     final result = await Navigator.of(context).push<String>(
@@ -65,7 +82,16 @@ class _ProductsScreenState extends State<ProductsScreen> {
     return BanquetPatternBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('Продукты')),
+        appBar: AppBar(
+          title: const Text('Продукты'),
+          actions: [
+            IconButton(
+              tooltip: 'Объединить дубли',
+              icon: const Icon(LucideIcons.copy, size: 20),
+              onPressed: _openProductMerge,
+            ),
+          ],
+        ),
       body: Column(
         children: [
           Padding(
@@ -181,8 +207,20 @@ class _ProductsScreenState extends State<ProductsScreen> {
                   return p.name.toLowerCase().contains(_query);
                 }).toList();
                 if (products.isEmpty) {
-                  return _EmptyProducts(
-                    hasQuery: _query.isNotEmpty || filterCategory != null,
+                  final hasFilter =
+                      _query.isNotEmpty || filterCategory != null;
+                  return EmptyStateCta(
+                    icon: LucideIcons.packageOpen,
+                    title: hasFilter
+                        ? 'Ничего не найдено'
+                        : 'База продуктов пуста',
+                    message: hasFilter
+                        ? 'Проверьте название или очистите поиск.'
+                        : 'Добавьте первое сырьё вручную или импортируйте прайс.',
+                    actionLabel:
+                        hasFilter ? 'Сбросить фильтр' : 'Добавить продукт',
+                    actionIcon: hasFilter ? LucideIcons.x : LucideIcons.plus,
+                    onAction: hasFilter ? _resetFilters : _openProductForm,
                   );
                 }
                 return Column(
@@ -254,37 +292,3 @@ class _ProductCategoryChip extends StatelessWidget {
   }
 }
 
-class _EmptyProducts extends StatelessWidget {
-  const _EmptyProducts({required this.hasQuery});
-
-  final bool hasQuery;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(LucideIcons.packageOpen, size: 40, color: AppColors.textSecondary),
-            const SizedBox(height: 8),
-            Text(
-              hasQuery ? 'Ничего не найдено' : 'База продуктов пуста',
-              style: theme.textTheme.titleMedium,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              hasQuery
-                  ? 'Проверьте название или очистите поиск.'
-                  : 'Нажмите «Добавить вручную», чтобы внести первое сырьё.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
