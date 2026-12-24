@@ -162,6 +162,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
   }
 
   Widget _header(BuildContext context, String title) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
@@ -169,13 +170,14 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
         title,
         style: theme.textTheme.bodySmall!.copyWith(
           fontWeight: FontWeight.w700,
-          color: AppColors.accent,
+          color: c.accent,
         ),
       ),
     );
   }
 
   Widget _tile(BuildContext context, Product p) {
+    final c = AppThemeColors.of(context);
     final now = DateTime.now();
     final pricePerKgNetto = p.pricePerKgNettoFor(now);
     final wastePercent = p.wastePercentFor(now);
@@ -198,15 +200,15 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: AppColors.badgeContractBg,
+                color: c.badgeContractBg,
                 borderRadius: BorderRadius.circular(kRadiusBadge),
               ),
-              child: const Text(
+              child: Text(
                 'Не указана цена',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: AppColors.badgeContractText,
+                  color: c.badgeContractText,
                 ),
               ),
             )

@@ -104,7 +104,7 @@ class _KitchenTaskPreviewScreenState extends State<KitchenTaskPreviewScreen> {
               children: [
                 Container(
                   padding: const EdgeInsets.all(12),
-                  decoration: cardDecoration(),
+                  decoration: cardDecoration(context: context),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -140,7 +140,7 @@ class _KitchenTaskPreviewScreenState extends State<KitchenTaskPreviewScreen> {
                   const SizedBox(height: 6),
                   Container(
                     padding: const EdgeInsets.all(12),
-                    decoration: cardDecoration(),
+                    decoration: cardDecoration(context: context),
                     child: summary.ingredients.isEmpty
                         ? Text(
                             'Нет данных по ингредиентам.',
@@ -228,7 +228,7 @@ class _KitchenDishRow extends StatelessWidget {
         dish.dishName.trim().isEmpty ? 'Блюдо без названия' : dish.dishName.trim();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

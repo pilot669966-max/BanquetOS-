@@ -39,11 +39,12 @@ class _ScanLoadingState extends State<ScanLoading> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const CircularProgressIndicator(color: AppColors.accent),
+          CircularProgressIndicator(color: c.accent),
           const SizedBox(height: 16),
           Text(widget.text, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),

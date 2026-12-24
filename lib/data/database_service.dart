@@ -7,6 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/app_settings.dart';
 import '../models/banquet_order.dart';
 import '../models/menu_template.dart';
+import '../models/price_history_entry.dart';
 import '../models/product.dart';
 import '../models/recipe.dart';
 import '../utils/product_dedupe.dart' as dedupe;
@@ -28,6 +29,7 @@ class DatabaseService extends ChangeNotifier {
   static const String menuTemplatesBox = 'menu_templates';
   static const String settingsBox = 'settings';
   static const String ingredientAliasesBox = 'ingredient_aliases';
+  static const String priceHistoryBox = 'price_history';
   static const String _settingsKey = 'app_settings';
   static const String _syncCursorKey = 'sync_cursor_v1';
   static const String _purgedTombstonesKey = 'purged_tombstones_v1';
@@ -40,6 +42,7 @@ class DatabaseService extends ChangeNotifier {
   Box<Map>? _menuTemplates;
   Box<Map>? _settings;
   Box<String>? _ingredientAliases;
+  Box<Map>? _priceHistory;
 
   Box<Map> get _productsBox =>
       _products ?? (throw StateError('Локальная база данных не инициализирована'));
@@ -52,6 +55,8 @@ class DatabaseService extends ChangeNotifier {
   Box<Map> get _settingsBox =>
       _settings ?? (throw StateError('Локальная база данных не инициализирована'));
   Box<String> get _ingredientAliasesBox => _ingredientAliases ??
+      (throw StateError('Локальная база данных не инициализирована'));
+  Box<Map> get _priceHistoryBox => _priceHistory ??
       (throw StateError('Локальная база данных не инициализирована'));
 
   bool _initialized = false;
@@ -95,6 +100,9 @@ class DatabaseService extends ChangeNotifier {
           await _openBox<String>(ingredientAliasesBox, inMemory);
       opened.add(aliases);
       _ingredientAliases = aliases;
+      final priceHistory = await _openBox<Map>(priceHistoryBox, inMemory);
+      opened.add(priceHistory);
+      _priceHistory = priceHistory;
       // Сезонные нормы отходов из ассета: загружаем один раз до первого
       // обращения Product.wastePercentFor / wasteFactorFor.
       await WasteNorms().init();
@@ -113,6 +121,7 @@ class DatabaseService extends ChangeNotifier {
       _menuTemplates = null;
       _settings = null;
       _ingredientAliases = null;
+      _priceHistory = null;
       await _closeBoxes(opened);
       rethrow;
     }
@@ -128,6 +137,7 @@ class DatabaseService extends ChangeNotifier {
       ?_menuTemplates,
       ?_settings,
       ?_ingredientAliases,
+      ?_priceHistory,
     ];
     _initialized = false;
     _products = null;
@@ -136,6 +146,7 @@ class DatabaseService extends ChangeNotifier {
     _menuTemplates = null;
     _settings = null;
     _ingredientAliases = null;
+    _priceHistory = null;
     await _closeBoxes(boxes);
   }
 
@@ -160,6 +171,7 @@ class DatabaseService extends ChangeNotifier {
           'orders': _ordersBox,
           'menu_templates': _menuTemplatesBox,
           'ingredient_aliases': _ingredientAliasesBox,
+          'price_history': _priceHistoryBox,
           'settings': _settingsBox,
         };
         final failed = <String>[];
@@ -490,7 +502,8 @@ class DatabaseService extends ChangeNotifier {
     if (hasLive(_productsBox) ||
         hasLive(_recipesBox) ||
         hasLive(_ordersBox) ||
-        hasLive(_menuTemplatesBox)) {
+        hasLive(_menuTemplatesBox) ||
+        hasLive(_priceHistoryBox)) {
       return true;
     }
     for (final key in _ingredientAliasesBox.keys) {
@@ -539,6 +552,7 @@ class DatabaseService extends ChangeNotifier {
     await normalizeBox(_recipesBox);
     await normalizeBox(_ordersBox);
     await normalizeBox(_menuTemplatesBox);
+    await normalizeBox(_priceHistoryBox);
     final settingsRaw = _toStringMap(_settingsBox.get(_settingsKey));
     if (settingsRaw != null) {
       final updated = parseUtcDate(settingsRaw['updatedAt']);
@@ -616,6 +630,7 @@ class DatabaseService extends ChangeNotifier {
         await cleanBox(_recipesBox, recipesBox);
         await cleanBox(_ordersBox, ordersBox);
         await cleanBox(_menuTemplatesBox, menuTemplatesBox);
+        await cleanBox(_priceHistoryBox, priceHistoryBox);
         final aliasKeys = <String>[];
         for (final key in _ingredientAliasesBox.keys) {
           final raw = _ingredientAliasesBox.get(key);
@@ -697,6 +712,73 @@ class DatabaseService extends ChangeNotifier {
     if (updates.isNotEmpty) await _productsBox.putAll(updates);
     await _settingsBox.put(_waterPurchaseMigrationKey, {'done': true});
   }
+
+  // ---------- История цен ----------
+
+  /// История изменений цены продукта (без tombstone), новые сверху.
+  List<PriceHistoryEntry> getPriceHistory(String productId) {
+    final normalizedId = productId.trim();
+    final result = <PriceHistoryEntry>[];
+    for (final raw in _priceHistoryBox.values) {
+      final entry = _tryParse(raw, PriceHistoryEntry.fromJson);
+      if (entry != null && entry.productId == normalizedId) result.add(entry);
+    }
+    result.sort((a, b) {
+      final byDate = b.date.compareTo(a.date);
+      if (byDate != 0) return byDate;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return result;
+  }
+
+  Future<void> addPriceHistoryEntry(PriceHistoryEntry entry) =>
+      addPriceHistoryEntries([entry]);
+
+  /// Пакетное добавление записей истории одним `putAll`.
+  Future<void> addPriceHistoryEntries(
+    Iterable<PriceHistoryEntry> entries,
+  ) async {
+    final toPut = <String, Map>{};
+    for (final entry in entries) {
+      final json = _touch(entry.toJson());
+      json.remove('deletedAt');
+      toPut[entry.id] = json;
+    }
+    if (toPut.isEmpty) return;
+    await _synchronized(() async {
+      await _priceHistoryBox.putAll(toPut);
+      notifyListeners();
+    });
+  }
+
+  /// Мягкое удаление записи истории (tombstone для синхронизации).
+  Future<void> deletePriceHistoryEntry(String id) => _synchronized(() async {
+        if (!_priceHistoryBox.containsKey(id)) return;
+        await _priceHistoryBox.put(id, _tombstone(id));
+        notifyListeners();
+      });
+
+  /// Мягкая очистка истории цен (всей или по продукту) с tombstone-ами,
+  /// чтобы удаление распространилось на другие устройства. Возвращает число
+  /// затронутых записей.
+  Future<int> clearPriceHistory({String? productId}) => _synchronized(() async {
+        final targetProduct = productId?.trim();
+        final tombstones = <String, Map>{};
+        for (final key in _priceHistoryBox.keys) {
+          if (key is! String) continue;
+          final raw = _toStringMap(_priceHistoryBox.get(key));
+          if (raw == null || _isDeletedJson(raw)) continue;
+          if (targetProduct != null) {
+            final owner = raw['productId'];
+            if (owner is! String || owner.trim() != targetProduct) continue;
+          }
+          tombstones[key] = _tombstone(key);
+        }
+        if (tombstones.isEmpty) return 0;
+        await _priceHistoryBox.putAll(tombstones);
+        notifyListeners();
+        return tombstones.length;
+      });
 
   // ---------- Продукты ----------
 
@@ -1217,6 +1299,8 @@ class DatabaseService extends ChangeNotifier {
         'menu_templates':
             _exportBoxRecords(_menuTemplatesBox, MenuTemplate.fromJson),
         'ingredient_aliases': _exportAliasRecords(),
+        'priceHistory':
+            _exportBoxRecords(_priceHistoryBox, PriceHistoryEntry.fromJson),
         'settings': getSettings().toJson(includeLocalOnly: includeLocalOnly),
       };
 
@@ -1239,6 +1323,8 @@ class DatabaseService extends ChangeNotifier {
         cutoff,
       ),
       'ingredient_aliases': _exportAliasDelta(cutoff),
+      'priceHistory':
+          _exportBoxDelta(_priceHistoryBox, PriceHistoryEntry.fromJson, cutoff),
       if (settingsChanged)
         'settings': settings.toJson(includeLocalOnly: includeLocalOnly),
     };
@@ -1368,6 +1454,7 @@ class DatabaseService extends ChangeNotifier {
     final menuTemplatesBox = _menuTemplatesBox;
     final settingsBox = _settingsBox;
     final aliasesBox = _ingredientAliasesBox;
+    final priceHistoryBox = _priceHistoryBox;
     final productPuts = _collectMerges<Product>(
       productsBox,
       productsBox.name,
@@ -1403,6 +1490,14 @@ class DatabaseService extends ChangeNotifier {
     final aliasPuts = _collectAliasMerges(
       aliasesBox,
       data['ingredient_aliases'],
+      respectPurgeMarkers: checkPurgedMarkers,
+    );
+    final priceHistoryPuts = _collectMerges<PriceHistoryEntry>(
+      priceHistoryBox,
+      priceHistoryBox.name,
+      data['priceHistory'],
+      PriceHistoryEntry.fromJson,
+      (entry) => entry.toJson(),
       respectPurgeMarkers: checkPurgedMarkers,
     );
 
@@ -1463,6 +1558,7 @@ class DatabaseService extends ChangeNotifier {
         orderPuts.length +
         menuTemplatePuts.length +
         aliasPuts.length +
+        priceHistoryPuts.length +
         (settingsPut != null ? 1 : 0);
     if (applied == 0) return 0;
 
@@ -1472,6 +1568,8 @@ class DatabaseService extends ChangeNotifier {
     final menuTemplateSnapshots =
         _snapshot(menuTemplatesBox, menuTemplatePuts.keys);
     final aliasSnapshots = _snapshotAliases(aliasesBox, aliasPuts.keys);
+    final priceHistorySnapshots =
+        _snapshot(priceHistoryBox, priceHistoryPuts.keys);
     final settingsSnapshots = settingsPut == null
         ? const <String, Map?>{}
         : _snapshot(settingsBox, const [_settingsKey]);
@@ -1483,6 +1581,9 @@ class DatabaseService extends ChangeNotifier {
         await menuTemplatesBox.putAll(menuTemplatePuts);
       }
       if (aliasPuts.isNotEmpty) await aliasesBox.putAll(aliasPuts);
+      if (priceHistoryPuts.isNotEmpty) {
+        await priceHistoryBox.putAll(priceHistoryPuts);
+      }
       if (settingsPut != null) {
         await settingsBox.put(_settingsKey, settingsPut);
       }
@@ -1497,6 +1598,9 @@ class DatabaseService extends ChangeNotifier {
         await _restore(menuTemplatesBox, menuTemplateSnapshots),
       );
       rollbackErrors.addAll(await _restoreAliases(aliasesBox, aliasSnapshots));
+      rollbackErrors.addAll(
+        await _restore(priceHistoryBox, priceHistorySnapshots),
+      );
       rollbackErrors.addAll(await _restore(settingsBox, settingsSnapshots));
       if (rollbackErrors.isEmpty) {
         Error.throwWithStackTrace(writeError, stackTrace);

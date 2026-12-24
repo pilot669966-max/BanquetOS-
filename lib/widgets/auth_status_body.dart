@@ -11,6 +11,7 @@ class AuthStatusBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
     final email = status.userEmail;
@@ -27,8 +28,8 @@ class AuthStatusBody extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: _StatusPill(
               label: offline ? 'Офлайн-сессия' : 'Вход выполнен',
-              bg: offline ? AppColors.badgeNewBg : AppColors.badgeAgreedBg,
-              fg: offline ? AppColors.badgeNewText : AppColors.badgeAgreedText,
+              bg: offline ? c.badgeNewBg : c.badgeAgreedBg,
+              fg: offline ? c.badgeNewText : c.badgeAgreedText,
             ),
           ),
           const SizedBox(height: 8),
@@ -50,12 +51,12 @@ class AuthStatusBody extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Align(
+          Align(
             alignment: Alignment.centerLeft,
             child: _StatusPill(
               label: 'Триал',
-              bg: AppColors.categoryVegBg,
-              fg: AppColors.categoryVegText,
+              bg: c.categoryVegBg,
+              fg: c.categoryVegText,
             ),
           ),
           const SizedBox(height: 8),
@@ -71,12 +72,12 @@ class AuthStatusBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Align(
+        Align(
           alignment: Alignment.centerLeft,
           child: _StatusPill(
             label: 'Требуется вход',
-            bg: AppColors.badgeArchiveBg,
-            fg: AppColors.badgeArchiveText,
+            bg: c.badgeArchiveBg,
+            fg: c.badgeArchiveText,
           ),
         ),
         const SizedBox(height: 8),

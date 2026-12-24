@@ -46,6 +46,266 @@ class AppColors {
   static const Color categoryGroceryText = Color(0xFF46584F);
 }
 
+/// Семантические токены темы для светлой и тёмной схем.
+/// Доступ: `AppThemeColors.of(context)` (или `Theme.of(context).extension`).
+@immutable
+class AppThemeColors extends ThemeExtension<AppThemeColors> {
+  const AppThemeColors({
+    required this.background,
+    required this.card,
+    required this.cardBorder,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.accent,
+    required this.accentWarm,
+    required this.danger,
+    required this.onAccent,
+    required this.badgeNewBg,
+    required this.badgeNewText,
+    required this.badgeAgreedBg,
+    required this.badgeAgreedText,
+    required this.badgeContractBg,
+    required this.badgeContractText,
+    required this.badgePrepayBg,
+    required this.badgePrepayText,
+    required this.badgeEstimateBg,
+    required this.badgeEstimateText,
+    required this.badgeArchiveBg,
+    required this.badgeArchiveText,
+    required this.categoryMeatBg,
+    required this.categoryMeatText,
+    required this.categoryVegBg,
+    required this.categoryVegText,
+    required this.categoryFishBg,
+    required this.categoryFishText,
+    required this.categoryDairyBg,
+    required this.categoryDairyText,
+    required this.categoryGroceryBg,
+    required this.categoryGroceryText,
+  });
+
+  final Color background;
+  final Color card;
+  final Color cardBorder;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color accent;
+  final Color accentWarm;
+  final Color danger;
+  final Color onAccent;
+
+  final Color badgeNewBg;
+  final Color badgeNewText;
+  final Color badgeAgreedBg;
+  final Color badgeAgreedText;
+  final Color badgeContractBg;
+  final Color badgeContractText;
+  final Color badgePrepayBg;
+  final Color badgePrepayText;
+  final Color badgeEstimateBg;
+  final Color badgeEstimateText;
+  final Color badgeArchiveBg;
+  final Color badgeArchiveText;
+
+  final Color categoryMeatBg;
+  final Color categoryMeatText;
+  final Color categoryVegBg;
+  final Color categoryVegText;
+  final Color categoryFishBg;
+  final Color categoryFishText;
+  final Color categoryDairyBg;
+  final Color categoryDairyText;
+  final Color categoryGroceryBg;
+  final Color categoryGroceryText;
+
+  /// Светлая схема — значения исходной палитры [AppColors].
+  static const AppThemeColors light = AppThemeColors(
+    background: AppColors.background,
+    card: AppColors.card,
+    cardBorder: AppColors.cardBorder,
+    textPrimary: AppColors.textPrimary,
+    textSecondary: AppColors.textSecondary,
+    accent: AppColors.accent,
+    accentWarm: AppColors.accentWarm,
+    danger: AppColors.danger,
+    onAccent: AppColors.card,
+    badgeNewBg: AppColors.badgeNewBg,
+    badgeNewText: AppColors.badgeNewText,
+    badgeAgreedBg: AppColors.badgeAgreedBg,
+    badgeAgreedText: AppColors.badgeAgreedText,
+    badgeContractBg: AppColors.badgeContractBg,
+    badgeContractText: AppColors.badgeContractText,
+    badgePrepayBg: AppColors.badgePrepayBg,
+    badgePrepayText: AppColors.badgePrepayText,
+    badgeEstimateBg: AppColors.badgeEstimateBg,
+    badgeEstimateText: AppColors.badgeEstimateText,
+    badgeArchiveBg: AppColors.badgeArchiveBg,
+    badgeArchiveText: AppColors.badgeArchiveText,
+    categoryMeatBg: AppColors.categoryMeatBg,
+    categoryMeatText: AppColors.categoryMeatText,
+    categoryVegBg: AppColors.categoryVegBg,
+    categoryVegText: AppColors.categoryVegText,
+    categoryFishBg: AppColors.categoryFishBg,
+    categoryFishText: AppColors.categoryFishText,
+    categoryDairyBg: AppColors.categoryDairyBg,
+    categoryDairyText: AppColors.categoryDairyText,
+    categoryGroceryBg: AppColors.categoryGroceryBg,
+    categoryGroceryText: AppColors.categoryGroceryText,
+  );
+
+  /// Тёмная схема: приглушённые тёмно-зелёные поверхности и светлый текст.
+  static const AppThemeColors dark = AppThemeColors(
+    background: Color(0xFF0F1613),
+    card: Color(0xFF18211D),
+    cardBorder: Color(0xFF2B3832),
+    textPrimary: Color(0xFFE7EFEA),
+    textSecondary: Color(0xFF98A9A1),
+    accent: Color(0xFF3CCF97),
+    accentWarm: Color(0xFFF0A24A),
+    danger: Color(0xFFF87171),
+    onAccent: Color(0xFF06130E),
+    badgeNewBg: Color(0xFF1C3040),
+    badgeNewText: Color(0xFF9CCBE9),
+    badgeAgreedBg: Color(0xFF3B2F18),
+    badgeAgreedText: Color(0xFFF3CB80),
+    badgeContractBg: Color(0xFF2B2647),
+    badgeContractText: Color(0xFFC6B8F7),
+    badgePrepayBg: Color(0xFF1F8F65),
+    badgePrepayText: Color(0xFFFFFFFF),
+    badgeEstimateBg: Color(0xFF3C2619),
+    badgeEstimateText: Color(0xFFF2B58C),
+    badgeArchiveBg: Color(0xFF242C29),
+    badgeArchiveText: Color(0xFFBCC9C3),
+    categoryMeatBg: Color(0xFF3A2229),
+    categoryMeatText: Color(0xFFF2A8BA),
+    categoryVegBg: Color(0xFF1C3529),
+    categoryVegText: Color(0xFF8FDCB8),
+    categoryFishBg: Color(0xFF1B313E),
+    categoryFishText: Color(0xFF96CDEB),
+    categoryDairyBg: Color(0xFF3A3219),
+    categoryDairyText: Color(0xFFEBD187),
+    categoryGroceryBg: Color(0xFF25302B),
+    categoryGroceryText: Color(0xFFB6C7BF),
+  );
+
+  static AppThemeColors of(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<AppThemeColors>() ??
+        (theme.brightness == Brightness.dark ? dark : light);
+  }
+
+  @override
+  AppThemeColors copyWith({
+    Color? background,
+    Color? card,
+    Color? cardBorder,
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? accent,
+    Color? accentWarm,
+    Color? danger,
+    Color? onAccent,
+    Color? badgeNewBg,
+    Color? badgeNewText,
+    Color? badgeAgreedBg,
+    Color? badgeAgreedText,
+    Color? badgeContractBg,
+    Color? badgeContractText,
+    Color? badgePrepayBg,
+    Color? badgePrepayText,
+    Color? badgeEstimateBg,
+    Color? badgeEstimateText,
+    Color? badgeArchiveBg,
+    Color? badgeArchiveText,
+    Color? categoryMeatBg,
+    Color? categoryMeatText,
+    Color? categoryVegBg,
+    Color? categoryVegText,
+    Color? categoryFishBg,
+    Color? categoryFishText,
+    Color? categoryDairyBg,
+    Color? categoryDairyText,
+    Color? categoryGroceryBg,
+    Color? categoryGroceryText,
+  }) {
+    return AppThemeColors(
+      background: background ?? this.background,
+      card: card ?? this.card,
+      cardBorder: cardBorder ?? this.cardBorder,
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      accent: accent ?? this.accent,
+      accentWarm: accentWarm ?? this.accentWarm,
+      danger: danger ?? this.danger,
+      onAccent: onAccent ?? this.onAccent,
+      badgeNewBg: badgeNewBg ?? this.badgeNewBg,
+      badgeNewText: badgeNewText ?? this.badgeNewText,
+      badgeAgreedBg: badgeAgreedBg ?? this.badgeAgreedBg,
+      badgeAgreedText: badgeAgreedText ?? this.badgeAgreedText,
+      badgeContractBg: badgeContractBg ?? this.badgeContractBg,
+      badgeContractText: badgeContractText ?? this.badgeContractText,
+      badgePrepayBg: badgePrepayBg ?? this.badgePrepayBg,
+      badgePrepayText: badgePrepayText ?? this.badgePrepayText,
+      badgeEstimateBg: badgeEstimateBg ?? this.badgeEstimateBg,
+      badgeEstimateText: badgeEstimateText ?? this.badgeEstimateText,
+      badgeArchiveBg: badgeArchiveBg ?? this.badgeArchiveBg,
+      badgeArchiveText: badgeArchiveText ?? this.badgeArchiveText,
+      categoryMeatBg: categoryMeatBg ?? this.categoryMeatBg,
+      categoryMeatText: categoryMeatText ?? this.categoryMeatText,
+      categoryVegBg: categoryVegBg ?? this.categoryVegBg,
+      categoryVegText: categoryVegText ?? this.categoryVegText,
+      categoryFishBg: categoryFishBg ?? this.categoryFishBg,
+      categoryFishText: categoryFishText ?? this.categoryFishText,
+      categoryDairyBg: categoryDairyBg ?? this.categoryDairyBg,
+      categoryDairyText: categoryDairyText ?? this.categoryDairyText,
+      categoryGroceryBg: categoryGroceryBg ?? this.categoryGroceryBg,
+      categoryGroceryText: categoryGroceryText ?? this.categoryGroceryText,
+    );
+  }
+
+  static Color _lerp(Color a, Color b, double t) =>
+      Color.lerp(a, b, t) ?? (t < 0.5 ? a : b);
+
+  @override
+  AppThemeColors lerp(ThemeExtension<AppThemeColors>? other, double t) {
+    if (other is! AppThemeColors) return this;
+    return AppThemeColors(
+      background: _lerp(background, other.background, t),
+      card: _lerp(card, other.card, t),
+      cardBorder: _lerp(cardBorder, other.cardBorder, t),
+      textPrimary: _lerp(textPrimary, other.textPrimary, t),
+      textSecondary: _lerp(textSecondary, other.textSecondary, t),
+      accent: _lerp(accent, other.accent, t),
+      accentWarm: _lerp(accentWarm, other.accentWarm, t),
+      danger: _lerp(danger, other.danger, t),
+      onAccent: _lerp(onAccent, other.onAccent, t),
+      badgeNewBg: _lerp(badgeNewBg, other.badgeNewBg, t),
+      badgeNewText: _lerp(badgeNewText, other.badgeNewText, t),
+      badgeAgreedBg: _lerp(badgeAgreedBg, other.badgeAgreedBg, t),
+      badgeAgreedText: _lerp(badgeAgreedText, other.badgeAgreedText, t),
+      badgeContractBg: _lerp(badgeContractBg, other.badgeContractBg, t),
+      badgeContractText: _lerp(badgeContractText, other.badgeContractText, t),
+      badgePrepayBg: _lerp(badgePrepayBg, other.badgePrepayBg, t),
+      badgePrepayText: _lerp(badgePrepayText, other.badgePrepayText, t),
+      badgeEstimateBg: _lerp(badgeEstimateBg, other.badgeEstimateBg, t),
+      badgeEstimateText: _lerp(badgeEstimateText, other.badgeEstimateText, t),
+      badgeArchiveBg: _lerp(badgeArchiveBg, other.badgeArchiveBg, t),
+      badgeArchiveText: _lerp(badgeArchiveText, other.badgeArchiveText, t),
+      categoryMeatBg: _lerp(categoryMeatBg, other.categoryMeatBg, t),
+      categoryMeatText: _lerp(categoryMeatText, other.categoryMeatText, t),
+      categoryVegBg: _lerp(categoryVegBg, other.categoryVegBg, t),
+      categoryVegText: _lerp(categoryVegText, other.categoryVegText, t),
+      categoryFishBg: _lerp(categoryFishBg, other.categoryFishBg, t),
+      categoryFishText: _lerp(categoryFishText, other.categoryFishText, t),
+      categoryDairyBg: _lerp(categoryDairyBg, other.categoryDairyBg, t),
+      categoryDairyText: _lerp(categoryDairyText, other.categoryDairyText, t),
+      categoryGroceryBg: _lerp(categoryGroceryBg, other.categoryGroceryBg, t),
+      categoryGroceryText:
+          _lerp(categoryGroceryText, other.categoryGroceryText, t),
+    );
+  }
+}
+
 /// Минимальная высота зон нажатия по SPEC (кнопки, строки списков).
 const double kMinTouchTarget = 48.0;
 
@@ -64,12 +324,18 @@ BoxDecoration cardShadowDecoration({double radius = kRadiusCard}) => BoxDecorati
       borderRadius: BorderRadius.circular(radius),
     );
 
-/// Стандартная декорация карточки: белый фон, обводка 1px, без тени.
-BoxDecoration cardDecoration({double radius = kRadiusCard}) => BoxDecoration(
-      color: AppColors.card,
-      borderRadius: BorderRadius.circular(radius),
-      border: Border.fromBorderSide(kCardBorderSide),
-    );
+/// Стандартная декорация карточки: фон темы, обводка 1px, без тени.
+/// Без [context] используется светлая палитра (совместимость старых вызовов).
+BoxDecoration cardDecoration({double radius = kRadiusCard, BuildContext? context}) {
+  final c = context == null ? AppThemeColors.light : AppThemeColors.of(context);
+  return BoxDecoration(
+    color: c.card,
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.fromBorderSide(
+      BorderSide(color: c.cardBorder, width: 1),
+    ),
+  );
+}
 
 class AppTheme {
   AppTheme._();
@@ -95,45 +361,75 @@ class AppTheme {
   }
 
   /// Цвета пилюли-бейджа статуса заказа (мягкий фон + контрастный текст).
-  static (Color bg, Color text) statusBadge(OrderStatus status) {
+  static (Color bg, Color text) _statusBadgeColors(
+    AppThemeColors c,
+    OrderStatus status,
+  ) {
     switch (status) {
       case OrderStatus.newOrder:
-        return (AppColors.badgeNewBg, AppColors.badgeNewText);
+        return (c.badgeNewBg, c.badgeNewText);
       case OrderStatus.menuAgreed:
-        return (AppColors.badgeAgreedBg, AppColors.badgeAgreedText);
+        return (c.badgeAgreedBg, c.badgeAgreedText);
       case OrderStatus.contractSigning:
-        return (AppColors.badgeContractBg, AppColors.badgeContractText);
+        return (c.badgeContractBg, c.badgeContractText);
       case OrderStatus.prepayment:
-        return (AppColors.badgePrepayBg, AppColors.badgePrepayText);
+        return (c.badgePrepayBg, c.badgePrepayText);
       case OrderStatus.estimating:
-        return (AppColors.badgeEstimateBg, AppColors.badgeEstimateText);
+        return (c.badgeEstimateBg, c.badgeEstimateText);
       case OrderStatus.archived:
-        return (AppColors.badgeArchiveBg, AppColors.badgeArchiveText);
+        return (c.badgeArchiveBg, c.badgeArchiveText);
     }
   }
+
+  /// Светлая палитра статуса (совместимость для существующих вызовов).
+  static (Color bg, Color text) statusBadge(OrderStatus status) =>
+      _statusBadgeColors(AppThemeColors.light, status);
+
+  /// Палитра статуса с учётом текущей темы.
+  static (Color bg, Color text) statusBadgeFor(
+    BuildContext context,
+    OrderStatus status,
+  ) =>
+      _statusBadgeColors(AppThemeColors.of(context), status);
 
   /// Палитра пастельного бейджа категории (фон + цвет текста).
-  static (Color bg, Color text) categoryBadge(String category) {
-    final c = category.toLowerCase();
-    bool has(List<String> keys) => keys.any(c.contains);
+  static (Color bg, Color text) _categoryBadgeColors(
+    AppThemeColors c,
+    String category,
+  ) {
+    final value = category.toLowerCase();
+    bool has(List<String> keys) => keys.any(value.contains);
     if (has(['мяс', 'птиц', 'курин', 'свин', 'говяд', 'телят', 'баранин'])) {
-      return (AppColors.categoryMeatBg, AppColors.categoryMeatText);
+      return (c.categoryMeatBg, c.categoryMeatText);
     }
     if (has(['овощ', 'зелен', 'фрукт', 'гриб', 'ягод', 'трав', 'салат'])) {
-      return (AppColors.categoryVegBg, AppColors.categoryVegText);
+      return (c.categoryVegBg, c.categoryVegText);
     }
     if (has(['рыб', 'морепрод', 'икр', 'ракообр'])) {
-      return (AppColors.categoryFishBg, AppColors.categoryFishText);
+      return (c.categoryFishBg, c.categoryFishText);
     }
     if (has(['молоч', 'сыр', 'творог', 'масл', 'сливк', 'сметан', 'яйц', 'кефир'])) {
-      return (AppColors.categoryDairyBg, AppColors.categoryDairyText);
+      return (c.categoryDairyBg, c.categoryDairyText);
     }
-    return (AppColors.categoryGroceryBg, AppColors.categoryGroceryText);
+    return (c.categoryGroceryBg, c.categoryGroceryText);
   }
 
+  /// Светлая палитра категории (совместимость для существующих вызовов).
+  static (Color bg, Color text) categoryBadge(String category) =>
+      _categoryBadgeColors(AppThemeColors.light, category);
+
+  /// Палитра категории с учётом текущей темы.
+  static (Color bg, Color text) categoryBadgeFor(
+    BuildContext context,
+    String category,
+  ) =>
+      _categoryBadgeColors(AppThemeColors.of(context), category);
+
   /// Пастельный бейдж категории продукта/рецепта.
-  static Widget categoryBadgeWidget(String category) {
-    final (bg, text) = categoryBadge(category);
+  static Widget categoryBadgeWidget(String category, {BuildContext? context}) {
+    final (bg, text) = context == null
+        ? categoryBadge(category)
+        : categoryBadgeFor(context, category);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -156,8 +452,14 @@ class AppTheme {
   }
 
   /// Виджет-пилюля статуса заказа.
-  static Widget statusBadgeWidget(OrderStatus status, {String? label}) {
-    final (bg, text) = statusBadge(status);
+  static Widget statusBadgeWidget(
+    OrderStatus status, {
+    String? label,
+    BuildContext? context,
+  }) {
+    final (bg, text) = context == null
+        ? statusBadge(status)
+        : statusBadgeFor(context, status);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
@@ -177,178 +479,215 @@ class AppTheme {
     );
   }
 
-  static ThemeData get light {
+  /// Стиль системных оверлеев (status/navigation bar) под яркость темы.
+  static SystemUiOverlayStyle systemOverlayStyle(
+    Brightness brightness, {
+    Color? navigationBarColor,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final palette = isDark ? AppThemeColors.dark : AppThemeColors.light;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: navigationBarColor ?? palette.card,
+      systemNavigationBarIconBrightness:
+          isDark ? Brightness.light : Brightness.dark,
+    );
+  }
+
+  static ThemeData get light =>
+      _buildTheme(AppThemeColors.light, Brightness.light);
+
+  static ThemeData get dark =>
+      _buildTheme(AppThemeColors.dark, Brightness.dark);
+
+  static ThemeData _buildTheme(AppThemeColors c, Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
     // Единая типографическая шкала: без кеглей меньше 12sp,
     // чтобы текст читался на кухне при ярком свете.
-    const baseTextTheme = TextTheme(
+    final baseTextTheme = TextTheme(
       headlineSmall: TextStyle(
         fontSize: 24,
         height: 1.25,
         fontWeight: FontWeight.w700,
-        color: AppColors.textPrimary,
+        color: c.textPrimary,
       ),
       titleLarge: TextStyle(
         fontSize: 20,
         height: 1.25,
         fontWeight: FontWeight.w700,
-        color: AppColors.textPrimary,
+        color: c.textPrimary,
       ),
       titleMedium: TextStyle(
         fontSize: 16,
         height: 1.3,
         fontWeight: FontWeight.w600,
-        color: AppColors.textPrimary,
+        color: c.textPrimary,
       ),
       titleSmall: TextStyle(
         fontSize: 14,
         height: 1.3,
         fontWeight: FontWeight.w600,
-        color: AppColors.textPrimary,
+        color: c.textPrimary,
       ),
       bodyLarge: TextStyle(
         fontSize: 16,
         height: 1.4,
-        color: AppColors.textPrimary,
+        color: c.textPrimary,
       ),
       bodyMedium: TextStyle(
         fontSize: 14,
         height: 1.4,
-        color: AppColors.textPrimary,
+        color: c.textPrimary,
       ),
       bodySmall: TextStyle(
         fontSize: 13,
         height: 1.35,
-        color: AppColors.textSecondary,
+        color: c.textSecondary,
       ),
       labelLarge: TextStyle(
         fontSize: 15,
         height: 1.2,
         fontWeight: FontWeight.w600,
-        color: AppColors.card,
+        color: c.onAccent,
       ),
       labelMedium: TextStyle(
         fontSize: 13,
         height: 1.2,
         fontWeight: FontWeight.w500,
-        color: AppColors.textPrimary,
+        color: c.textPrimary,
       ),
       labelSmall: TextStyle(
         fontSize: 12,
         height: 1.2,
         fontWeight: FontWeight.w500,
-        color: AppColors.textSecondary,
+        color: c.textSecondary,
       ),
     );
 
     final textTheme = baseTextTheme.apply(fontFamily: 'GolosText');
+    final baseScheme =
+        isDark ? const ColorScheme.dark() : const ColorScheme.light();
+    final colorScheme = baseScheme.copyWith(
+      primary: c.accent,
+      onPrimary: c.onAccent,
+      secondary: c.accentWarm,
+      onSecondary: c.onAccent,
+      surface: c.card,
+      onSurface: c.textPrimary,
+      onSurfaceVariant: c.textSecondary,
+      error: c.danger,
+      onError: isDark ? const Color(0xFF1A0707) : c.card,
+      outline: c.cardBorder,
+      outlineVariant: c.cardBorder,
+      surfaceContainerLowest: c.card,
+      surfaceContainerLow: c.card,
+      surfaceContainer: c.card,
+      surfaceContainerHigh: c.card,
+      surfaceContainerHighest: c.card,
+      surfaceTint: const Color(0x00000000),
+      shadow: const Color(0x00000000),
+      scrim: const Color(0x00000000),
+    );
+    final cardBorderSide = BorderSide(color: c.cardBorder, width: 1);
 
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.light,
+      brightness: brightness,
       fontFamily: 'GolosText',
-      scaffoldBackgroundColor: AppColors.background,
-      colorScheme: const ColorScheme.light(
-        primary: AppColors.accent,
-        onPrimary: AppColors.card,
-        secondary: AppColors.accentWarm,
-        onSecondary: AppColors.card,
-        surface: AppColors.card,
-        onSurface: AppColors.textPrimary,
-        error: AppColors.danger,
-        onError: AppColors.card,
-        outline: AppColors.cardBorder,
-      ),
+      scaffoldBackgroundColor: c.background,
+      colorScheme: colorScheme,
+      extensions: [c],
       textTheme: textTheme,
       // Без теней: единое правило — плоские поверхности с тонкой рамкой.
       shadowColor: const Color(0x00000000),
-      dividerColor: AppColors.cardBorder,
-      iconTheme: const IconThemeData(color: AppColors.textSecondary, size: 20),
-      textSelectionTheme: const TextSelectionThemeData(
-        cursorColor: AppColors.accent,
-        selectionColor: Color(0x33118A5D),
-        selectionHandleColor: AppColors.accent,
+      dividerColor: c.cardBorder,
+      iconTheme: IconThemeData(color: c.textSecondary, size: 20),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: c.accent,
+        selectionColor: c.accent.withValues(alpha: 0.20),
+        selectionHandleColor: c.accent,
       ),
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
-        foregroundColor: AppColors.textPrimary,
+        foregroundColor: c.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: const Color(0x00000000),
         centerTitle: false,
-        systemOverlayStyle: SystemUiOverlayStyle.dark.copyWith(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: AppColors.card,
-          systemNavigationBarIconBrightness: Brightness.dark,
-        ),
-        titleTextStyle: const TextStyle(
+        systemOverlayStyle: systemOverlayStyle(brightness),
+        titleTextStyle: TextStyle(
           fontFamily: 'GolosText',
           fontSize: 22,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
-          color: AppColors.textPrimary,
+          color: c.textPrimary,
         ),
       ),
       cardTheme: CardThemeData(
-        color: AppColors.card,
+        color: c.card,
         elevation: 0,
         surfaceTintColor: const Color(0x00000000),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusCard),
-          side: kCardBorderSide,
+          side: cardBorderSide,
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: AppColors.card,
+        backgroundColor: c.card,
         elevation: 0,
         surfaceTintColor: const Color(0x00000000),
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        titleTextStyle: const TextStyle(
+        titleTextStyle: TextStyle(
           fontFamily: 'GolosText',
           fontSize: 18,
           fontWeight: FontWeight.w700,
-          color: AppColors.textPrimary,
+          color: c.textPrimary,
         ),
-        contentTextStyle: const TextStyle(
+        contentTextStyle: TextStyle(
           fontFamily: 'GolosText',
           fontSize: 14,
           height: 1.4,
-          color: AppColors.textPrimary,
+          color: c.textPrimary,
         ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusCard),
-          side: kCardBorderSide,
+          side: cardBorderSide,
         ),
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: AppColors.card,
-        modalBackgroundColor: AppColors.card,
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: c.card,
+        modalBackgroundColor: c.card,
         elevation: 0,
         modalElevation: 0,
-        surfaceTintColor: Color(0x00000000),
-        shape: RoundedRectangleBorder(
+        surfaceTintColor: const Color(0x00000000),
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(kRadiusCard)),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: AppColors.card,
+        color: c.card,
         elevation: 0,
         surfaceTintColor: const Color(0x00000000),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusButton),
-          side: kCardBorderSide,
+          side: cardBorderSide,
         ),
       ),
-      dividerTheme: const DividerThemeData(
-        color: AppColors.cardBorder,
+      dividerTheme: DividerThemeData(
+        color: c.cardBorder,
         thickness: 1,
         space: 1,
       ),
       // Крупные зоны нажатия: кнопки не ниже 48px, скругление 8px, без тени.
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.accent,
-          foregroundColor: AppColors.card,
+          backgroundColor: c.accent,
+          foregroundColor: c.onAccent,
+          disabledBackgroundColor: c.cardBorder,
+          disabledForegroundColor: c.textSecondary,
           minimumSize: const Size(0, kMinTouchTarget),
           textStyle: const TextStyle(
             fontFamily: 'GolosText',
@@ -364,10 +703,12 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.accent,
-          backgroundColor: AppColors.card,
+          foregroundColor: c.accent,
+          backgroundColor: c.card,
+          disabledForegroundColor: c.textSecondary,
+          disabledBackgroundColor: c.card,
           minimumSize: const Size(0, kMinTouchTarget),
-          side: kCardBorderSide,
+          side: cardBorderSide,
           textStyle: const TextStyle(
             fontFamily: 'GolosText',
             fontSize: 14,
@@ -380,7 +721,8 @@ class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: AppColors.accent,
+          foregroundColor: c.accent,
+          disabledForegroundColor: c.textSecondary,
           minimumSize: const Size(0, kMinTouchTarget),
           textStyle: const TextStyle(
             fontFamily: 'GolosText',
@@ -389,71 +731,83 @@ class AppTheme {
           ),
         ),
       ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: AppColors.accent,
-        foregroundColor: AppColors.card,
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: c.accent,
+        foregroundColor: c.onAccent,
         elevation: 0,
         focusElevation: 0,
         hoverElevation: 0,
         highlightElevation: 0,
-        shape: RoundedRectangleBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(kRadiusButton)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.card,
+        fillColor: c.card,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         constraints: const BoxConstraints(minHeight: kMinTouchTarget),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(kRadiusButton),
-          borderSide: kCardBorderSide,
+          borderSide: cardBorderSide,
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(kRadiusButton),
-          borderSide: kCardBorderSide,
+          borderSide: cardBorderSide,
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(kRadiusButton),
-          borderSide: const BorderSide(color: AppColors.accent, width: 1),
+          borderSide: BorderSide(color: c.accent, width: 1),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(kRadiusButton),
-          borderSide: const BorderSide(color: AppColors.danger, width: 1),
+          borderSide: BorderSide(color: c.danger, width: 1),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(kRadiusButton),
-          borderSide: const BorderSide(color: AppColors.danger, width: 1),
+          borderSide: BorderSide(color: c.danger, width: 1),
         ),
-        hintStyle: const TextStyle(
-          fontFamily: 'GolosText',
-          color: AppColors.textSecondary,
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(kRadiusButton),
+          borderSide: BorderSide(
+            color: c.cardBorder.withValues(alpha: 0.6),
+            width: 1,
+          ),
         ),
-        labelStyle: const TextStyle(
+        hintStyle: TextStyle(
           fontFamily: 'GolosText',
-          color: AppColors.textSecondary,
+          color: c.textSecondary,
+        ),
+        labelStyle: TextStyle(
+          fontFamily: 'GolosText',
+          color: c.textSecondary,
+        ),
+        errorStyle: TextStyle(
+          fontFamily: 'GolosText',
+          color: c.danger,
         ),
       ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: c.accent),
       // Компактные плотные строки списков, но не ниже 48px.
-      listTileTheme: const ListTileThemeData(
+      listTileTheme: ListTileThemeData(
         minVerticalPadding: 4,
         minTileHeight: kMinTouchTarget,
         visualDensity: VisualDensity.compact,
-        iconColor: AppColors.textSecondary,
-        textColor: AppColors.textPrimary,
+        iconColor: c.textSecondary,
+        textColor: c.textPrimary,
       ),
-      bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-        backgroundColor: AppColors.card,
-        selectedItemColor: AppColors.accent,
-        unselectedItemColor: AppColors.textSecondary,
+      bottomNavigationBarTheme: BottomNavigationBarThemeData(
+        backgroundColor: c.card,
+        selectedItemColor: c.accent,
+        unselectedItemColor: c.textSecondary,
         type: BottomNavigationBarType.fixed,
-        selectedLabelStyle: TextStyle(
+        selectedLabelStyle: const TextStyle(
           fontFamily: 'GolosText',
           fontSize: 12,
           fontWeight: FontWeight.w700,
         ),
-        unselectedLabelStyle: TextStyle(
+        unselectedLabelStyle: const TextStyle(
           fontFamily: 'GolosText',
           fontSize: 12,
           fontWeight: FontWeight.w500,
@@ -461,18 +815,18 @@ class AppTheme {
         elevation: 0,
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: AppColors.background,
-        selectedColor: AppColors.accent,
-        side: kCardBorderSide,
-        labelStyle: const TextStyle(
+        backgroundColor: c.background,
+        selectedColor: c.accent,
+        side: cardBorderSide,
+        labelStyle: TextStyle(
           fontFamily: 'GolosText',
-          color: AppColors.textPrimary,
+          color: c.textPrimary,
           fontSize: 13,
           fontWeight: FontWeight.w600,
         ),
-        secondaryLabelStyle: const TextStyle(
+        secondaryLabelStyle: TextStyle(
           fontFamily: 'GolosText',
-          color: AppColors.card,
+          color: c.onAccent,
           fontSize: 13,
           fontWeight: FontWeight.w600,
         ),
@@ -482,18 +836,19 @@ class AppTheme {
           borderRadius: BorderRadius.circular(kRadiusBadge),
         ),
       ),
-      snackBarTheme: const SnackBarThemeData(
-        backgroundColor: AppColors.textPrimary,
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: c.textPrimary,
         contentTextStyle: TextStyle(
           fontFamily: 'GolosText',
-          color: AppColors.card,
+          color: c.card,
           fontSize: 14,
           height: 1.3,
         ),
+        actionTextColor: c.onAccent,
         behavior: SnackBarBehavior.floating,
         elevation: 0,
-        insetPadding: EdgeInsets.fromLTRB(12, 0, 12, 12),
-        shape: RoundedRectangleBorder(
+        insetPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(kRadiusButton)),
         ),
       ),

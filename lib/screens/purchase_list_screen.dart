@@ -105,6 +105,7 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final order = widget.order;
     final list = buildPurchaseList(order);
@@ -157,15 +158,15 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: AppColors.badgeContractBg,
+                            color: c.badgeContractBg,
                             borderRadius: BorderRadius.circular(kRadiusBadge),
                           ),
                           child: Text(
                             'Блюд без ТТК в книге: ${list.missingRecipeDishes}. '
                             'Их ингредиенты не учтены в закупке.',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: AppColors.badgeContractText,
+                              color: c.badgeContractText,
                             ),
                           ),
                         ),
@@ -175,7 +176,7 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
                       if (list.items.isNotEmpty) ...[
                         Container(
                           padding: const EdgeInsets.all(12),
-                          decoration: cardDecoration(),
+                          decoration: cardDecoration(context: context),
                           child: Row(
                             children: [
                               Expanded(
@@ -204,7 +205,7 @@ class _PurchaseListScreenState extends State<PurchaseListScreen> {
                       if (list.excludedItems.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Container(
-                          decoration: cardDecoration(),
+                          decoration: cardDecoration(context: context),
                           child: Theme(
                             data: theme.copyWith(dividerColor: Colors.transparent),
                             child: ExpansionTile(
@@ -306,10 +307,11 @@ class _PurchaseRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -354,15 +356,15 @@ class _PurchaseRow extends StatelessWidget {
                 : Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
-                      color: AppColors.badgeContractBg,
+                      color: c.badgeContractBg,
                       borderRadius: BorderRadius.circular(kRadiusBadge),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Не указана цена',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.badgeContractText,
+                        color: c.badgeContractText,
                       ),
                     ),
                   ),

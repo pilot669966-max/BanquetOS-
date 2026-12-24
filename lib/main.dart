@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:material_ui/material_ui.dart';
 
 import 'data/database_service.dart';
+import 'models/app_settings.dart';
 import 'screens/auth_gate.dart';
 import 'screens/main_screen.dart';
 import 'services/auth_service.dart';
@@ -15,20 +16,40 @@ import 'theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Тёмные иконки статус-бара поверх светлого фона на всех экранах.
-  SystemChrome.setSystemUIOverlayStyle(
-    SystemUiOverlayStyle.dark.copyWith(
-      statusBarColor: Colors.transparent,
-      systemNavigationBarColor: AppColors.card,
-      systemNavigationBarIconBrightness: Brightness.dark,
-    ),
-  );
   final error = await _initApp();
   if (error != null) {
     runApp(_StartupErrorApp(initialError: error));
     return;
   }
+  final mode = _themeModeFromSetting(
+    DatabaseService.instance.getSettings().themeMode,
+  );
+  SystemChrome.setSystemUIOverlayStyle(
+    AppTheme.systemOverlayStyle(_brightnessFor(mode)),
+  );
   runApp(const ChefBookApp());
+}
+
+ThemeMode _themeModeFromSetting(String value) {
+  switch (value) {
+    case kThemeModeLight:
+      return ThemeMode.light;
+    case kThemeModeDark:
+      return ThemeMode.dark;
+    default:
+      return ThemeMode.system;
+  }
+}
+
+Brightness _brightnessFor(ThemeMode mode) {
+  switch (mode) {
+    case ThemeMode.light:
+      return Brightness.light;
+    case ThemeMode.dark:
+      return Brightness.dark;
+    case ThemeMode.system:
+      return WidgetsBinding.instance.platformDispatcher.platformBrightness;
+  }
 }
 
 /// Инициализация сервисов до запуска UI. Возвращает ошибку вместо падения.
@@ -97,6 +118,8 @@ class _StartupErrorAppState extends State<_StartupErrorApp> {
       title: 'BanquetOS',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: ThemeMode.system,
       home: Scaffold(
         body: SafeArea(
           child: Center(
@@ -138,8 +161,46 @@ class _StartupErrorAppState extends State<_StartupErrorApp> {
   }
 }
 
-class ChefBookApp extends StatelessWidget {
+class ChefBookApp extends StatefulWidget {
   const ChefBookApp({super.key});
+
+  @override
+  State<ChefBookApp> createState() => _ChefBookAppState();
+}
+
+class _ChefBookAppState extends State<ChefBookApp> {
+  ThemeMode _themeMode = ThemeMode.system;
+
+  @override
+  void initState() {
+    super.initState();
+    _themeMode = _readThemeMode();
+    DatabaseService.instance.addListener(_onDatabaseChanged);
+  }
+
+  @override
+  void dispose() {
+    DatabaseService.instance.removeListener(_onDatabaseChanged);
+    super.dispose();
+  }
+
+  ThemeMode _readThemeMode() {
+    try {
+      return _themeModeFromSetting(
+        DatabaseService.instance.getSettings().themeMode,
+      );
+    } catch (_) {
+      return ThemeMode.system;
+    }
+  }
+
+  void _onDatabaseChanged() {
+    if (!mounted) return;
+    final mode = _readThemeMode();
+    if (mode != _themeMode) {
+      setState(() => _themeMode = mode);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +208,8 @@ class ChefBookApp extends StatelessWidget {
       title: 'BanquetOS',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: _themeMode,
       locale: const Locale('ru'),
       supportedLocales: const [Locale('ru'), Locale('en')],
       localizationsDelegates: const [
@@ -154,15 +217,19 @@ class ChefBookApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      // Светлый фон приложения: тёмные иконки статус-бара на всех экранах,
-      // в том числе поверх баннера триала и экрана входа.
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.dark.copyWith(
-          statusBarColor: Colors.transparent,
-          systemNavigationBarColor: AppColors.card,
-          systemNavigationBarIconBrightness: Brightness.dark,
-        ),
-        child: child ?? const SizedBox.shrink(),
+      // Иконки статус-бара и навбара подбираются по яркости активной темы.
+      builder: (context, child) => Builder(
+        builder: (context) {
+          final brightness = Theme.of(context).brightness;
+          final palette = AppThemeColors.of(context);
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: AppTheme.systemOverlayStyle(
+              brightness,
+              navigationBarColor: palette.card,
+            ),
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
       ),
       home: const AuthGate(child: MainScreen()),
     );

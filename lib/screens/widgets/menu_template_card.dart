@@ -23,9 +23,10 @@ class MenuTemplateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -54,13 +55,13 @@ class MenuTemplateCard extends StatelessWidget {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.accent.withValues(alpha: 0.12),
+                        color: c.accent.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(kRadiusBadge),
                       ),
                       child: Text(
                         template.tag,
                         style: theme.textTheme.bodySmall!.copyWith(
-                          color: AppColors.accent,
+                          color: c.accent,
                           fontWeight: FontWeight.w600,
                           fontSize: 12,
                         ),
@@ -89,7 +90,7 @@ class MenuTemplateCard extends StatelessWidget {
           IconButton(
             tooltip: 'Удалить',
             icon: const Icon(LucideIcons.trash2, size: 18),
-            color: AppColors.danger,
+            color: c.danger,
             onPressed: onDelete,
           ),
         ],

@@ -114,21 +114,24 @@ class _BanquetScreenState extends State<BanquetScreen> {
   Future<void> _deleteOrder() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Удалить заказ?'),
-        content: const Text('Заказ и его смета будут удалены безвозвратно.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Отмена'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final c = AppThemeColors.of(ctx);
+        return AlertDialog(
+          title: const Text('Удалить заказ?'),
+          content: const Text('Заказ и его смета будут удалены безвозвратно.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Отмена'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: TextButton.styleFrom(foregroundColor: c.danger),
+              child: const Text('Удалить'),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
     await DatabaseService.instance.deleteOrder(widget.orderId);
@@ -273,6 +276,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
   @override
   Widget build(BuildContext context) {
     final order = _order;
+    final c = AppThemeColors.of(context);
     return BanquetPatternBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -314,11 +318,11 @@ class _BanquetScreenState extends State<BanquetScreen> {
                 value: 'template',
                 child: Text('Сохранить как шаблон'),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'delete',
                 child: Text(
                   'Удалить заказ',
-                  style: TextStyle(color: AppColors.danger),
+                  style: TextStyle(color: c.danger),
                 ),
               ),
             ],
@@ -354,7 +358,7 @@ class _BanquetScreenState extends State<BanquetScreen> {
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(16),
-                        decoration: cardDecoration(),
+                        decoration: cardDecoration(context: context),
                         child: Text(
                           'Смета пуста. Добавьте блюда из кулинарной книги.',
                           textAlign: TextAlign.center,
@@ -382,18 +386,11 @@ class _BanquetScreenState extends State<BanquetScreen> {
         bottomNavigationBar: order == null
             ? null
             : DecoratedBox(
-                decoration: const BoxDecoration(
-                  color: AppColors.card,
+                decoration: BoxDecoration(
+                  color: c.card,
                   border: Border(
-                    top: BorderSide(color: AppColors.cardBorder, width: 1),
+                    top: BorderSide(color: c.cardBorder, width: 1),
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Color(0x10000000),
-                      blurRadius: 16,
-                      offset: Offset(0, -4),
-                    ),
-                  ],
                 ),
                 child: SafeArea(
                   top: false,
@@ -555,6 +552,7 @@ class _DishPickerSheetState extends State<_DishPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final recipes = DatabaseService.instance
         .getRecipes()
         .where((r) => _query.isEmpty || r.name.toLowerCase().contains(_query))
@@ -629,7 +627,7 @@ class _DishPickerSheetState extends State<_DishPickerSheet> {
                           trailing: Icon(
                             added ? LucideIcons.check : LucideIcons.plus,
                             size: 18,
-                            color: added ? AppColors.accent : AppColors.textSecondary,
+                            color: added ? c.accent : c.textSecondary,
                           ),
                           onTap: () {
                             FocusManager.instance.primaryFocus?.unfocus();
@@ -663,7 +661,7 @@ class _HeaderCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -725,12 +723,13 @@ class _DishCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final detailsStyle = AppTheme.number(theme.textTheme.bodySmall!).copyWith(fontSize: 12);
     return Material(
-      color: AppColors.card,
+      color: c.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(kRadiusCard),
-        side: kCardBorderSide,
+        side: BorderSide(color: c.cardBorder, width: 1),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(kRadiusCard),
@@ -798,10 +797,10 @@ class _DishCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              const Icon(
+              Icon(
                 LucideIcons.chevronRight,
                 size: 18,
-                color: AppColors.textSecondary,
+                color: c.textSecondary,
               ),
             ],
           ),
@@ -864,6 +863,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final recipe = widget.recipe;
     final totalWeightKg = recipe.outputWeightGrams * _portions / 1000;
     final totalSum = recipe.salePrice * _portions;
@@ -908,9 +908,11 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
               const SizedBox(height: 6),
               Container(
                 decoration: BoxDecoration(
-                  color: AppColors.card,
+                  color: c.card,
                   borderRadius: BorderRadius.circular(kRadiusButton),
-                  border: Border.fromBorderSide(kCardBorderSide),
+                  border: Border.fromBorderSide(
+                    BorderSide(color: c.cardBorder, width: 1),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -959,7 +961,7 @@ class _DishQuantitySheetState extends State<_DishQuantitySheet> {
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(10),
-                decoration: cardDecoration(),
+                decoration: cardDecoration(context: context),
                 child: Row(
                   children: [
                     Expanded(
@@ -1071,6 +1073,7 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final dish = widget.dish;
     final fieldStyle = AppTheme.number(theme.textTheme.bodyMedium!).copyWith(fontSize: 13);
     const fieldDecoration = InputDecoration(
@@ -1109,9 +1112,11 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
               const SizedBox(height: 6),
               Container(
                 decoration: BoxDecoration(
-                  color: AppColors.card,
+                  color: c.card,
                   borderRadius: BorderRadius.circular(kRadiusButton),
-                  border: Border.fromBorderSide(kCardBorderSide),
+                  border: Border.fromBorderSide(
+                    BorderSide(color: c.cardBorder, width: 1),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -1195,7 +1200,7 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(10),
-                decoration: cardDecoration(),
+                decoration: cardDecoration(context: context),
                 child: Row(
                   children: [
                     Expanded(
@@ -1219,8 +1224,8 @@ class _DishMenuSheetState extends State<_DishMenuSheet> {
                 child: OutlinedButton.icon(
                   onPressed: () => _close(true),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.danger,
-                    side: const BorderSide(color: AppColors.danger),
+                    foregroundColor: c.danger,
+                    side: BorderSide(color: c.danger),
                     minimumSize: const Size.fromHeight(kMinTouchTarget),
                   ),
                   icon: const Icon(LucideIcons.trash2, size: 16),
@@ -1292,11 +1297,12 @@ class _ShareFormatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Material(
-      color: AppColors.card,
+      color: c.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(kRadiusCard),
-        side: kCardBorderSide,
+        side: BorderSide(color: c.cardBorder, width: 1),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(kRadiusCard),
@@ -1305,7 +1311,7 @@ class _ShareFormatTile extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
-              Icon(icon, size: 20, color: AppColors.accent),
+              Icon(icon, size: 20, color: c.accent),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1340,6 +1346,7 @@ class _TotalsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final prepayLabel = order.prepaymentAmount > 0
         ? 'Предоплата (фикс.)'
         : 'Предоплата (${AppFormats.percent(order.prepaymentPercent)})';
@@ -1353,7 +1360,9 @@ class _TotalsCard extends StatelessWidget {
               alignment: Alignment.centerRight,
               child: Text(
                 '~${AppFormats.number(order.gramsPerGuest, decimals: 0)} г на гостя',
-                style: AppTextStyles.weightAndMacros,
+                style: AppTextStyles.weightAndMacros.copyWith(
+                  color: c.textSecondary,
+                ),
               ),
             ),
           ),
@@ -1386,7 +1395,7 @@ class _TotalsCard extends StatelessWidget {
         _TotalRow(
           label: 'Остаток к доплате',
           value: AppFormats.money(order.remainder),
-          valueStyle: AppTheme.total(context).copyWith(color: AppColors.accent),
+          valueStyle: AppTheme.total(context).copyWith(color: c.accent),
         ),
       ],
     );

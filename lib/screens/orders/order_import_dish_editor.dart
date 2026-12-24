@@ -18,10 +18,11 @@ Future<ImportedDishDraft?> showImportDishEditor(
   required List<Recipe> recipes,
   required int guestCount,
 }) {
+  final c = AppThemeColors.of(context);
   return showModalBottomSheet<ImportedDishDraft>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: AppColors.card,
+    backgroundColor: c.card,
     shape: _sheetShape,
     builder: (ctx) => _ImportDishEditor(
       initial: initial,
@@ -98,9 +99,10 @@ class _ImportDishEditorState extends State<_ImportDishEditor> {
   }
 
   Future<void> _pickRecipe() async {
+    final c = AppThemeColors.of(context);
     final selected = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: AppColors.card,
+      backgroundColor: c.card,
       shape: _sheetShape,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
@@ -114,7 +116,7 @@ class _ImportDishEditorState extends State<_ImportDishEditor> {
             ListTile(
               title: const Text('Без рецепта (кастомное блюдо)'),
               trailing: _recipeId == null
-                  ? const Icon(LucideIcons.check, color: AppColors.accent)
+                  ? Icon(LucideIcons.check, color: c.accent)
                   : null,
               onTap: () => Navigator.of(ctx).pop(''),
             ),
@@ -130,7 +132,7 @@ class _ImportDishEditorState extends State<_ImportDishEditor> {
                     ? Text(AppFormats.money(recipe.salePrice))
                     : null,
                 trailing: recipe.id == _recipeId
-                    ? const Icon(LucideIcons.check, color: AppColors.accent)
+                    ? Icon(LucideIcons.check, color: c.accent)
                     : null,
                 onTap: () => Navigator.of(ctx).pop(recipe.id),
               ),
@@ -206,6 +208,7 @@ class _ImportDishEditorState extends State<_ImportDishEditor> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final selected = _selectedRecipe;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     return Padding(
@@ -280,7 +283,7 @@ class _ImportDishEditorState extends State<_ImportDishEditor> {
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
                   _error!,
-                  style: const TextStyle(color: AppColors.danger),
+                  style: TextStyle(color: c.danger),
                 ),
               ),
             const SizedBox(height: 16),

@@ -111,6 +111,7 @@ class _SyncSectionState extends State<SyncSection> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
     return ListenableBuilder(
@@ -124,7 +125,7 @@ class _SyncSectionState extends State<SyncSection> {
         final auth = _auth;
         final lastSync = sync.lastSyncAt;
         return Container(
-          decoration: cardDecoration(),
+          decoration: cardDecoration(context: context),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -191,10 +192,10 @@ class _SyncSectionState extends State<SyncSection> {
               Row(
                 children: [
                   if (sync.busy) ...[
-                    const SizedBox(
+                    SizedBox(
                       width: 12,
                       height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accent),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
                     ),
                     const SizedBox(width: 6),
                     Text('Синхронизация…', style: small.copyWith(fontSize: 12.5)),
@@ -224,7 +225,7 @@ class _SyncSectionState extends State<SyncSection> {
                 const SizedBox(height: 4),
                 Text(
                   sync.lastError!,
-                  style: small.copyWith(fontSize: 12, color: AppColors.danger),
+                  style: small.copyWith(fontSize: 12, color: c.danger),
                 ),
               ],
               const Divider(height: 16),

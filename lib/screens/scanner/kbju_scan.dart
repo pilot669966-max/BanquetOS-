@@ -40,6 +40,7 @@ Future<KbjuResult?> _withLoading(
 }) async {
   final navigator = Navigator.of(context);
   final messenger = ScaffoldMessenger.of(context);
+  final c = AppThemeColors.of(context);
   var dialogOpen = true;
   unawaited(showDialog<void>(
     context: context,
@@ -47,10 +48,10 @@ Future<KbjuResult?> _withLoading(
     builder: (_) => AlertDialog(
       content: Row(
         children: [
-          const SizedBox(
+          SizedBox(
             width: 24,
             height: 24,
-            child: CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.accent),
+            child: CircularProgressIndicator(strokeWidth: 2.5, color: c.accent),
           ),
           const SizedBox(width: 16),
           Expanded(child: Text(text)),

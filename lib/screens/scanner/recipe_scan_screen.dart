@@ -12,10 +12,10 @@ import '../../models/scan_results.dart';
 import '../../services/batch_scan_retry.dart';
 import '../../services/gemini_service.dart';
 import '../../services/ingredient_mapper.dart';
+import '../../services/recipe_persist_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/formatters.dart';
 import '../../utils/image_pick.dart';
-import '../../utils/product_purchase_flags.dart';
 import '../../widgets/banquet_pattern_background.dart';
 import '../../widgets/product_picker.dart';
 import '../../widgets/scan_batch_failures_card.dart';
@@ -225,7 +225,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
         try {
           await _persistRecipe();
           added++;
-        } on _DuplicateRecipeException {
+        } on RecipeDuplicateException {
           // Дубль по содержимому (повтор фото/повторный запуск) не пишем и не
           // считаем ошибкой — иначе повтор создаёт копии рецептов.
           skipped++;
@@ -450,7 +450,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       Navigator.of(context).pop(created > 0
           ? 'Рецепт добавлен · создано продуктов: $created (без цены)'
           : 'Рецепт добавлен');
-    } on _DuplicateRecipeException {
+    } on RecipeDuplicateException {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -466,100 +466,29 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   }
 
   /// Сохранение текущих данных формы как отдельного рецепта.
-  /// Возвращает число созданных продуктов. При сбое откатывает рецепт и
-  /// созданные продукты и пробрасывает исключение. Дубль по содержимому
-  /// отклоняется до записи через [_DuplicateRecipeException].
-  Future<int> _persistRecipe() async {
-    final name = _nameCtrl.text.trim();
+  /// Возвращает число созданных продуктов. Дубль по содержимому отклоняется
+  /// до записи через [RecipeDuplicateException].
+  Future<int> _persistRecipe() {
     final valid = _ingredients
         .where((d) => d.nameCtrl.text.trim().isNotEmpty)
         .toList();
-    final db = DatabaseService.instance;
-    // Проверка дубля по содержимому до создания продуктов и записи рецепта.
-    final contentKey = _recipeContentKey(
-      name: name,
+    return persistRecipeDraft(
+      name: _nameCtrl.text.trim(),
+      category: _category,
+      description: _descriptionCtrl.text.trim(),
+      yieldGrams: parseDecimal(_yieldCtrl.text),
       ingredients: [
         for (final draft in valid)
-          (
-            _resolvedProduct(draft)?.name ?? draft.nameCtrl.text.trim(),
-            parseDecimal(draft.gramsCtrl.text) ?? 0,
+          RecipeDraftIngredient(
+            name: draft.nameCtrl.text.trim(),
+            nettoGrams: parseDecimal(draft.gramsCtrl.text) ?? 0,
+            product: _resolvedProduct(draft),
+            rawName: draft.rawName,
+            needsClarification: draft.needsClarification,
+            candidates: draft.candidates,
           ),
       ],
     );
-    if (db.getRecipes().any((recipe) => _recipeKeyFrom(recipe) == contentKey)) {
-      throw const _DuplicateRecipeException();
-    }
-    final newProducts = <Product>[];
-    final pendingByName = <String, Product>{};
-    var created = 0;
-    var recipeSaved = false;
-    var recipeId = '';
-    try {
-      final ingredients = <RecipeIngredient>[];
-      for (final draft in valid) {
-        final ingredientName = draft.nameCtrl.text.trim();
-        var product = _resolvedProduct(draft);
-        if (product == null) {
-          final key = DatabaseService.normalizeName(ingredientName);
-          product = pendingByName[key];
-          if (product == null) {
-            // Правило SPEC: новый продукт создается со статусом «Не указана цена».
-            // Вода сразу помечается как базовый расходник (вне списка закупки).
-            product = Product(
-              id: newId(),
-              name: ingredientName,
-              price: 0,
-              isExcludedFromPurchase: isWaterProductName(ingredientName),
-            );
-            pendingByName[key] = product;
-            newProducts.add(product);
-            created++;
-          }
-        }
-        ingredients.add(RecipeIngredient(
-          productId: product.id,
-          productName: product.name,
-          nettoGrams: parseDecimal(draft.gramsCtrl.text) ?? 0,
-          rawName: draft.rawName ?? ingredientName,
-          needsClarification: draft.needsClarification,
-          candidates: draft.candidates,
-        ));
-      }
-
-      final settings = db.getSettings();
-      final markup = settings.markupFor(_category);
-      final sale = _cost * (1 + markup / 100);
-      final salePrice = sale.isFinite ? (sale * 100).roundToDouble() / 100 : 0.0;
-      final yieldGrams = parseDecimal(_yieldCtrl.text) ??
-          ingredients.fold<double>(0, (sum, i) => sum + i.nettoGrams);
-
-      recipeId = newId();
-      await db.saveRecipe(Recipe(
-        id: recipeId,
-        name: name,
-        category: _category,
-        ingredients: ingredients,
-        yieldGrams: yieldGrams,
-        salePrice: salePrice,
-        description: _descriptionCtrl.text.trim(),
-      ));
-      recipeSaved = true;
-      // Новые продукты сохраняем пакетно после рецепта; при сбое откатываем оба.
-      await db.saveProducts(newProducts);
-      return created;
-    } catch (_) {
-      if (recipeSaved) {
-        try {
-          await db.deleteRecipe(recipeId);
-        } catch (_) {}
-      }
-      for (final product in newProducts) {
-        try {
-          await db.deleteProduct(product.id);
-        } catch (_) {}
-      }
-      rethrow;
-    }
   }
 
   @override
@@ -600,7 +529,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
             children: [
               Container(
-                decoration: cardDecoration(),
+                decoration: cardDecoration(context: context),
                 padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -714,7 +643,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
               ),
               const SizedBox(height: 10),
               Container(
-                decoration: cardDecoration(),
+                decoration: cardDecoration(context: context),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 child: Column(
                   children: [
@@ -809,6 +738,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   }
 
   Widget _buildIngredientRow(ThemeData theme, int index) {
+    final c = AppThemeColors.of(context);
     final draft = _ingredients[index];
     final product = _resolvedProduct(draft);
     final small = theme.textTheme.bodySmall!;
@@ -816,16 +746,16 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     final Color statusColor;
     if (draft.needsClarification) {
       status = draft.candidates.isNotEmpty ? 'Уточнить товар' : 'Требует уточнения';
-      statusColor = AppColors.accentWarm;
+      statusColor = c.accentWarm;
     } else if (product != null) {
       status = 'В базе: ${product.name}';
-      statusColor = AppColors.accent;
+      statusColor = c.accent;
     } else {
       status = 'Новый (без цены)';
-      statusColor = AppColors.accentWarm;
+      statusColor = c.accentWarm;
     }
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -859,7 +789,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (draft.needsClarification) ...[
-                        const Icon(LucideIcons.helpCircle, size: 14, color: AppColors.accentWarm),
+                        Icon(LucideIcons.helpCircle, size: 14, color: c.accentWarm),
                         const SizedBox(width: 4),
                       ],
                       Flexible(
@@ -904,41 +834,13 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
             tooltip: 'Убрать ингредиент',
             visualDensity: VisualDensity.compact,
             onPressed: () => _removeIngredient(index),
-            icon: const Icon(LucideIcons.x, size: 16, color: AppColors.textSecondary),
+            icon: Icon(LucideIcons.x, size: 16, color: c.textSecondary),
           ),
         ],
       ),
     );
   }
 }
-
-class _DuplicateRecipeException implements Exception {
-  const _DuplicateRecipeException();
-}
-
-String _normalizeKeyPart(String value) =>
-    value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-
-/// Ключ содержимого рецепта для дедупликации: название + состав ингредиентов
-/// (название и нетто), без учёта порядка строк и мелких расхождений веса.
-String _recipeContentKey({
-  required String name,
-  required Iterable<(String, double)> ingredients,
-}) {
-  final parts = ingredients.map((entry) {
-    final grams = entry.$2.isFinite ? entry.$2 : 0.0;
-    return '${_normalizeKeyPart(entry.$1)}:${grams.toStringAsFixed(1)}';
-  }).toList()
-    ..sort();
-  return '${_normalizeKeyPart(name)}|${parts.join(',')}';
-}
-
-String _recipeKeyFrom(Recipe recipe) => _recipeContentKey(
-      name: recipe.name,
-      ingredients: [
-        for (final ing in recipe.ingredients) (ing.productName, ing.nettoGrams),
-      ],
-    );
 
 class _BatchEntry {
   const _BatchEntry(this.image, {this.previousReason});

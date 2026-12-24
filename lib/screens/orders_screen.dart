@@ -11,6 +11,7 @@ import '../widgets/duplicate_order_sheet.dart';
 import '../widgets/empty_state_cta.dart';
 import '../widgets/orders_dashboard.dart';
 import 'banquet_screen.dart';
+import 'calendar_screen.dart';
 import 'estimates/quick_estimate_screen.dart';
 import 'menu_templates_screen.dart';
 import 'order_form_sheet.dart';
@@ -29,16 +30,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   OrderStatus? _statusFilter;
-  bool _dashboardLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    // Короткий skeleton на первом кадре, чтобы не мигал пустой дашборд.
-    Future<void>.delayed(const Duration(milliseconds: 180), () {
-      if (mounted) setState(() => _dashboardLoading = false);
-    });
-  }
+  // Данные заказов читаются синхронно из Hive, skeleton не нужен.
+  static const bool _dashboardLoading = false;
 
   @override
   void dispose() {
@@ -306,6 +299,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
           title: const Text('Заказы'),
           actions: [
             IconButton(
+              tooltip: 'Календарь событий',
+              icon: const Icon(LucideIcons.calendarDays, size: 18),
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CalendarScreen(),
+                  ),
+                );
+              },
+            ),
+            IconButton(
               tooltip: 'Быстрый калькулятор сметы',
               icon: const Icon(LucideIcons.calculator, size: 18),
               onPressed: () {
@@ -426,19 +430,20 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       showCheckmark: false,
-      selectedColor: AppColors.accent,
+      selectedColor: c.accent,
       labelStyle: TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w600,
-        color: selected ? AppColors.card : AppColors.textPrimary,
+        color: selected ? c.onAccent : c.textPrimary,
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(kRadiusBadge),
-        side: selected ? BorderSide.none : kCardBorderSide,
+        side: selected ? BorderSide.none : BorderSide(color: c.cardBorder, width: 1),
       ),
       onSelected: (_) => onSelected(),
     );
@@ -486,15 +491,16 @@ class _OrderRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
     return Container(
       decoration: cardShadowDecoration(),
       child: Material(
-        color: AppColors.card,
+        color: c.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusCard),
-          side: kCardBorderSide,
+          side: BorderSide(color: c.cardBorder, width: 1),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(kRadiusCard),
@@ -547,7 +553,7 @@ class _OrderRow extends StatelessWidget {
                     child: Text(
                       AppFormats.money(order.totalAmount),
                       textAlign: TextAlign.right,
-                      style: AppTextStyles.priceLarge.copyWith(fontSize: 15),
+                      style: AppTextStyles.priceLarge.copyWith(fontSize: 15, color: c.textPrimary),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -560,10 +566,10 @@ class _OrderRow extends StatelessWidget {
                       width: 32,
                       height: 32,
                     ),
-                    icon: const Icon(
+                    icon: Icon(
                       LucideIcons.copy,
                       size: 16,
-                      color: AppColors.textSecondary,
+                      color: c.textSecondary,
                     ),
                   ),
                 ],

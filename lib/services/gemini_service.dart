@@ -9,6 +9,7 @@ import '../data/database_service.dart';
 import '../models/app_settings.dart';
 import '../models/order_import_draft.dart';
 import '../models/scan_results.dart';
+import '../utils/text_encoding.dart';
 import 'auth_service.dart';
 import 'http_retry.dart';
 import 'keys_service.dart';
@@ -104,6 +105,8 @@ class GeminiService {
   static const _documentTimeout = Duration(seconds: 45);
   static const _modelsTimeout = Duration(seconds: 25);
   static const _maxInlineBytes = 15 * 1024 * 1024;
+  /// Максимальная длина текста TXT-рецепта, отправляемого в Gemini.
+  static const _maxRecipeTextChars = 60000;
 
   /// Закэшированный упорядоченный список подходящих flash-моделей
   /// (без префикса `models/`). Первая — приоритетная.
@@ -596,26 +599,115 @@ class GeminiService {
 
   /// Рецепт/ТТК с фото или скриншота -> название, ингредиенты, технология.
   Future<ScannedRecipe> scanRecipe(File image) async {
+    return _scanRecipeFromParts([
+      await _imagePart(image),
+      _textPart(_recipePrompt(
+        'Распознай рецепт блюда (фото страницы, скриншот или рукописный текст).',
+      )),
+    ]);
+  }
+
+  /// Общая отправка частей рецепта в ИИ и разбор ответа.
+  Future<ScannedRecipe> _scanRecipeFromParts(
+    List<Map<String, dynamic>> parts, {
+    Duration timeout = _timeout,
+  }) async {
     final text = await _ask(
-      parts: [
-        await _imagePart(image),
-        _textPart(
-          'Распознай рецепт блюда (фото страницы, скриншот или рукописный текст). '
-          'Верни СТРОГО JSON без пояснений:\n'
-          '{"name":"название блюда на русском",'
-          '"category":"одна из: Холодные закуски, Салаты, Горячее, Гарниры, Десерты, Напитки",'
-          '"yieldGrams":выход_1_порции_в_граммах,'
-          '"ingredients":[{"name":"название продукта-сырья на русском","nettoGrams":вес_нетто_г}],'
-          '"description":"технология приготовления по шагам"}\n'
-          'Правила: ингредиенты — сырье (мука, куриное филе, масло), а не готовые блюда; '
-          'граммовки — нетто на 1 порцию, если рецепт на несколько порций — пересчитай на 1; '
-          'если выход не указан — просуммируй нетто ингредиентов; '
-          'числа с десятичной точкой, без единиц измерения в числовых полях.',
-        ),
-      ],
+      parts: parts,
       responseSchema: _recipeSchema,
       label: 'Рецепт',
+      timeout: timeout,
     );
+    return _parseRecipe(text);
+  }
+
+  /// Рецепт из файла ([name] — имя файла, [bytes] — его содержимое).
+  /// Один файл = один рецепт. Поддерживаются изображения (`jpg/jpeg/png/webp`),
+  /// `pdf` и `txt`. Формат определяется по расширению, при неизвестном —
+  /// по сигнатуре. Пустой файл, превышение лимита 15 МБ и неподдерживаемый
+  /// формат дают понятную [GeminiException].
+  Future<ScannedRecipe> scanRecipeFile({
+    required String name,
+    required Uint8List bytes,
+  }) async {
+    if (bytes.isEmpty) {
+      throw GeminiException('Файл пустой.');
+    }
+    final kind = _recipeFileKind(name, bytes);
+    switch (kind) {
+      case _RecipeFileKind.image:
+        if (bytes.length > _maxInlineBytes) {
+          throw GeminiException('Файл слишком большой (более 15 МБ). Уменьшите файл.');
+        }
+        return _scanRecipeFromParts([
+          {
+            'inline_data': {
+              'mime_type': _recipeImageMime(name, bytes),
+              'data': await compute(_encodeBytes, bytes),
+            },
+          },
+          _textPart(_recipePrompt('Распознай рецепт блюда по изображению.')),
+        ]);
+
+      case _RecipeFileKind.pdf:
+        if (bytes.length > _maxInlineBytes) {
+          throw GeminiException('PDF слишком большой (более 15 МБ). Уменьшите файл.');
+        }
+        return _scanRecipeFromParts(
+          [
+            {
+              'inline_data': {
+                'mime_type': 'application/pdf',
+                'data': await compute(_encodeBytes, bytes),
+              },
+            },
+            _textPart(_recipePrompt('Распознай рецепт из PDF-документа.')),
+          ],
+          timeout: _documentTimeout,
+        );
+
+      case _RecipeFileKind.text:
+        final content = decodeTextBytes(bytes).trim();
+        if (content.isEmpty) {
+          throw GeminiException('Файл пустой.');
+        }
+        final truncated = content.length > _maxRecipeTextChars
+            ? content.substring(0, _maxRecipeTextChars)
+            : content;
+        return _scanRecipeFromParts(
+          [
+            _textPart(
+              _recipePrompt('Распознай рецепт из текста. Текст документа:\n'
+                  '"""\n$truncated\n"""'),
+            ),
+          ],
+          timeout: _documentTimeout,
+        );
+
+      case _RecipeFileKind.unsupported:
+        throw GeminiException(
+          'Неподдерживаемый формат файла рецепта '
+          '(поддерживаются JPG, PNG, WEBP, PDF, TXT).',
+        );
+    }
+  }
+
+  /// Общий промпт разбора рецепта (фото/PDF/текст).
+  String _recipePrompt(String task) =>
+      '$task '
+      'Верни СТРОГО JSON без пояснений:\n'
+      '{"name":"название блюда на русском",'
+      '"category":"одна из: Холодные закуски, Салаты, Горячее, Гарниры, Десерты, Напитки",'
+      '"yieldGrams":выход_1_порции_в_граммах,'
+      '"ingredients":[{"name":"название продукта-сырья на русском","nettoGrams":вес_нетто_г}],'
+      '"description":"технология приготовления по шагам"}\n'
+      'Правила: ингредиенты — сырье (мука, куриное филе, масло), а не готовые блюда; '
+      'граммовки — нетто на 1 порцию, если рецепт на несколько порций — пересчитай на 1; '
+      'если выход не указан — просуммируй нетто ингредиентов; '
+      'числа с десятичной точкой, без единиц измерения в числовых полях.';
+
+  /// Общий разбор ответа рецепта в [ScannedRecipe].
+  ScannedRecipe _parseRecipe(String text) {
     try {
       return ScannedRecipe.fromJson(_decodeRecipeJson(text));
     } on GeminiException {
@@ -1254,4 +1346,83 @@ class GeminiService {
 String _encodeImageFile(String path) {
   final bytes = File(path).readAsBytesSync();
   return base64Encode(bytes);
+}
+
+/// Кодирует байты файла в base64 (вызывается через compute).
+String _encodeBytes(Uint8List bytes) => base64Encode(bytes);
+
+enum _RecipeFileKind { image, pdf, text, unsupported }
+
+/// Формат файла рецепта: сначала по сигнатуре бинарных форматов, затем по
+/// расширению (для TXT и файлов без распознаваемой сигнатуры).
+_RecipeFileKind _recipeFileKind(String name, Uint8List bytes) {
+  if (_hasSignature(bytes, const [0x25, 0x50, 0x44, 0x46])) {
+    return _RecipeFileKind.pdf;
+  }
+  if (_detectRecipeImageMime(bytes) != null) {
+    return _RecipeFileKind.image;
+  }
+  final ext = _fileExtension(name);
+  switch (ext) {
+    case 'pdf':
+      return _RecipeFileKind.pdf;
+    case 'jpg':
+    case 'jpeg':
+    case 'png':
+    case 'webp':
+      return _RecipeFileKind.image;
+    case 'txt':
+      return _RecipeFileKind.text;
+    default:
+      return _RecipeFileKind.unsupported;
+  }
+}
+
+String _recipeImageMime(String name, Uint8List bytes) {
+  final bySignature = _detectRecipeImageMime(bytes);
+  if (bySignature != null) return bySignature;
+  switch (_fileExtension(name)) {
+    case 'png':
+      return 'image/png';
+    case 'webp':
+      return 'image/webp';
+    default:
+      return 'image/jpeg';
+  }
+}
+
+String? _detectRecipeImageMime(List<int> bytes) {
+  if (_hasSignature(bytes, const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (_hasSignature(
+    bytes,
+    const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+  )) {
+    return 'image/png';
+  }
+  if (bytes.length >= 12 &&
+      _asciiAt(bytes, 0, 4) == 'RIFF' &&
+      _asciiAt(bytes, 8, 4) == 'WEBP') {
+    return 'image/webp';
+  }
+  return null;
+}
+
+bool _hasSignature(List<int> bytes, List<int> signature) {
+  if (bytes.length < signature.length) return false;
+  for (var i = 0; i < signature.length; i++) {
+    if (bytes[i] != signature[i]) return false;
+  }
+  return true;
+}
+
+String _asciiAt(List<int> bytes, int offset, int length) {
+  if (offset + length > bytes.length) return '';
+  return String.fromCharCodes(bytes.sublist(offset, offset + length));
+}
+
+String _fileExtension(String name) {
+  final base = name.replaceAll('\\', '/').split('/').last;
+  final dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot == base.length - 1) return '';
+  return base.substring(dot + 1).toLowerCase();
 }

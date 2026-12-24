@@ -55,6 +55,7 @@ class AboutScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return BanquetPatternBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -65,7 +66,7 @@ class AboutScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                decoration: cardDecoration(),
+                decoration: cardDecoration(context: context),
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
@@ -81,7 +82,7 @@ class AboutScreen extends StatelessWidget {
                       'Версия $_version (сборка $_buildNumber)',
                       textAlign: TextAlign.center,
                       style: AppTheme.number(theme.textTheme.bodyMedium!.copyWith(
-                        color: AppColors.textSecondary,
+                        color: c.textSecondary,
                       )),
                     ),
                   ],
@@ -162,13 +163,14 @@ class AboutAppTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Material(
         type: MaterialType.transparency,
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          leading: const Icon(LucideIcons.info, color: AppColors.accent),
+          leading: Icon(LucideIcons.info, color: c.accent),
           title: Text(
             'О приложении',
             style: theme.textTheme.bodyMedium!.copyWith(
@@ -199,7 +201,7 @@ class _AboutCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -234,6 +236,7 @@ class _LinkBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -248,7 +251,7 @@ class _LinkBlock extends StatelessWidget {
           value,
           style: theme.textTheme.bodySmall!.copyWith(
             fontSize: 12.5,
-            color: AppColors.textSecondary,
+            color: c.textSecondary,
           ),
         ),
         const SizedBox(height: 8),

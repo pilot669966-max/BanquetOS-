@@ -63,21 +63,24 @@ class MenuTemplatesScreen extends StatelessWidget {
   Future<void> _delete(BuildContext context, MenuTemplate template) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Удалить шаблон?'),
-        content: Text('Шаблон «${template.name}» будет удалён.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Отмена'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final c = AppThemeColors.of(ctx);
+        return AlertDialog(
+          title: const Text('Удалить шаблон?'),
+          content: Text('Шаблон «${template.name}» будет удалён.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Отмена'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: TextButton.styleFrom(foregroundColor: c.danger),
+              child: const Text('Удалить'),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true) return;
     try {

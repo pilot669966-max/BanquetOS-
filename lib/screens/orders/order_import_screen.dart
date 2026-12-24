@@ -219,7 +219,7 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(16),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -203,12 +203,15 @@ class _BackupExportControlsState extends State<BackupExportControls> {
     }
   }
 
-  Widget _busyIcon(IconData icon, bool busy) {
+  Widget _busyIcon(BuildContext context, IconData icon, bool busy) {
     if (busy) {
-      return const SizedBox(
+      return SizedBox(
         width: 14,
         height: 14,
-        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accent),
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: AppThemeColors.of(context).accent,
+        ),
       );
     }
     return Icon(icon, size: 15);
@@ -221,7 +224,7 @@ class _BackupExportControlsState extends State<BackupExportControls> {
         Expanded(
           child: TextButton.icon(
             onPressed: _busy ? null : _exportJson,
-            icon: _busyIcon(LucideIcons.download, _exporting),
+            icon: _busyIcon(context, LucideIcons.download, _exporting),
             label: const Text('Экспорт JSON', style: TextStyle(fontSize: 13)),
           ),
         ),
@@ -229,7 +232,7 @@ class _BackupExportControlsState extends State<BackupExportControls> {
         Expanded(
           child: TextButton.icon(
             onPressed: _busy ? null : _importJson,
-            icon: _busyIcon(LucideIcons.upload, _importing),
+            icon: _busyIcon(context, LucideIcons.upload, _importing),
             label: const Text('Импорт JSON', style: TextStyle(fontSize: 13)),
           ),
         ),

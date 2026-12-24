@@ -162,10 +162,11 @@ class _PaywallScreenState extends State<PaywallScreen> {
     BuildContext context,
     EntitlementSnapshot snapshot,
   ) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final email = _auth.userEmail;
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -216,12 +217,12 @@ class _PaywallScreenState extends State<PaywallScreen> {
             key: const ValueKey('paywallActivateButton'),
             onPressed: _busy || _refreshing || _loggingOut ? null : _activate,
             child: _busy
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: AppColors.card,
+                      color: c.onAccent,
                     ),
                   )
                 : const Text('Активировать'),
@@ -299,6 +300,7 @@ class _PaywallHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Column(
       children: [
@@ -306,13 +308,13 @@ class _PaywallHeader extends StatelessWidget {
           width: 56,
           height: 56,
           decoration: BoxDecoration(
-            color: AppColors.accent.withValues(alpha: 0.12),
+            color: c.accent.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(16),
           ),
-          child: const Icon(
+          child: Icon(
             LucideIcons.shieldCheck,
             size: 28,
-            color: AppColors.accent,
+            color: c.accent,
           ),
         ),
         const SizedBox(height: 12),
@@ -344,11 +346,12 @@ class _MessageBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final bg = isError
-        ? AppColors.danger.withValues(alpha: 0.08)
-        : AppColors.badgeNewBg;
-    final fg = isError ? AppColors.danger : AppColors.badgeNewText;
+        ? c.danger.withValues(alpha: 0.12)
+        : c.badgeNewBg;
+    final fg = isError ? c.danger : c.badgeNewText;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -390,9 +393,10 @@ class _PaywallSupportCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -406,7 +410,7 @@ class _PaywallSupportCard extends StatelessWidget {
           SelectableText(
             AppLinks.supportEmail,
             style: theme.textTheme.bodySmall!
-                .copyWith(color: AppColors.textSecondary),
+                .copyWith(color: c.textSecondary),
           ),
           const SizedBox(height: 8),
           OutlinedButton.icon(

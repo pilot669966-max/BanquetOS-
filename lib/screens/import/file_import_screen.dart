@@ -7,14 +7,17 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:spreadsheet_decoder/spreadsheet_decoder.dart';
 
+import '../../models/file_batch.dart';
 import '../../models/product.dart';
 import '../../models/scan_results.dart';
 import '../../services/gemini_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/file_batch_runner.dart';
 import '../../utils/table_markup.dart';
 import '../../widgets/banquet_pattern_background.dart';
 import '../../utils/text_encoding.dart';
 import '../../utils/xls_reader.dart';
+import '../../widgets/file_batch_failures_card.dart';
 import '../../widgets/scan_items_preview.dart';
 import '../../widgets/scan_loading.dart';
 
@@ -30,6 +33,9 @@ class FileImportScreen extends StatefulWidget {
 
 class _FileImportScreenState extends State<FileImportScreen> {
   static const _maxTextLength = 60000;
+  /// Максимум файлов в одном пакете.
+  static const _maxFiles = 20;
+  static const _allowedExtensions = ['pdf', 'xlsx', 'xls', 'txt', 'csv'];
   /// Лимит на объём файла, который читаем в память целиком.
   static const _maxFileBytes = 30 * 1024 * 1024;
   /// Лимит на локальный разбор таблиц и текста (PDF уходит в Gemini).
@@ -42,107 +48,238 @@ class _FileImportScreenState extends State<FileImportScreen> {
   bool _loading = false;
   bool _saving = false;
   bool _picking = false;
+  bool _cancelRequested = false;
+  bool _batchMode = false;
   String _loadingText = 'Разбор файла…';
   List<ScannedItem>? _items;
   String? _fileName;
+  final List<String> _importedNames = [];
+  List<FileBatchFailure> _failures = const [];
+  List<PlatformFile> _failedFiles = const [];
 
   static String _formatMegabytes(int bytes) =>
       '${(bytes / (1024 * 1024)).toStringAsFixed(1)} МБ';
 
-  Future<void> _pickFile() async {
+  static String _extensionOf(String name) =>
+      name.contains('.') ? name.split('.').last.toLowerCase() : '';
+
+  void _setStageLoadingText(String text) {
+    if (!mounted || _batchMode) return;
+    setState(() => _loadingText = text);
+  }
+
+  void _cancelLoading() {
+    if (!mounted) return;
+    setState(() => _cancelRequested = true);
+  }
+
+  void _dismissFailures() {
+    if (!mounted) return;
+    setState(() {
+      _failures = const [];
+      _failedFiles = const [];
+    });
+  }
+
+  void _syncFileName() {
+    if (_importedNames.isEmpty) {
+      _fileName = null;
+    } else if (_importedNames.length == 1) {
+      _fileName = _importedNames.first;
+    } else {
+      _fileName = 'Файлов: ${_importedNames.length}';
+    }
+  }
+
+  String _formatBatchError(Object error) {
+    if (error is _FileBatchError) return error.message;
+    if (error is SpreadsheetFormatException) return error.message;
+    if (error is GeminiException) return error.message;
+    return _errorReason(error);
+  }
+
+  Future<void> _pickFiles() async {
     if (_loading || _picking) return;
     _picking = true;
+    List<PlatformFile> picked;
     try {
-      final PlatformFile? file;
-      try {
-        file = await FilePicker.pickFile(
-          type: FileType.custom,
-          allowedExtensions: ['pdf', 'xlsx', 'xls', 'txt', 'csv'],
-        );
-      } catch (e) {
-        if (mounted) _showError('Не удалось открыть файл (${_errorReason(e)}).');
-        return;
-      }
-      if (file == null || !mounted) return;
-      final picked = file;
-
-      // Проверяем размер до чтения байтов, чтобы не переполнить память.
-      int? size = picked.lengthSync();
-      if (size == null) {
-        try {
-          size = await picked.length();
-        } catch (_) {
-          size = null;
-        }
-      }
-      if (size != null && size > _maxFileBytes) {
-        _showError(
-          'Файл «${picked.name}» слишком большой (${_formatMegabytes(size)}). '
-          'Максимум — ${_formatMegabytes(_maxFileBytes)}.',
-        );
-        return;
-      }
-      if (!mounted) return;
-
-      final Uint8List bytes;
-      try {
-        bytes = await picked.readAsBytes();
-      } catch (e) {
-        _showError('Не удалось прочитать файл «${picked.name}» (${_errorReason(e)}).');
-        return;
-      }
-      if (!mounted) return;
-      if (bytes.isEmpty) {
-        _showError('Файл «${picked.name}» пуст.');
-        return;
-      }
-      if (bytes.length > _maxFileBytes) {
-        _showError(
-          'Файл «${picked.name}» слишком большой (${_formatMegabytes(bytes.length)}). '
-          'Максимум — ${_formatMegabytes(_maxFileBytes)}.',
-        );
-        return;
-      }
-      final ext = picked.name.contains('.')
-          ? picked.name.split('.').last.toLowerCase()
-          : '';
-      final isPdf = _startsWith(bytes, const [0x25, 0x50, 0x44, 0x46]) ||
-          ext == 'pdf';
-      if (!isPdf && bytes.length > _maxLocalParseBytes) {
-        _showError(
-          'Файл «${picked.name}» слишком большой для локального разбора '
-          '(${_formatMegabytes(bytes.length)}). '
-          'Максимум — ${_formatMegabytes(_maxLocalParseBytes)}.',
-        );
-        return;
-      }
-      setState(() {
-        _fileName = picked.name;
-        _loading = true;
-        _loadingText = 'Разбор файла…';
-      });
-      try {
-        final items = await _parseFile(picked.name, bytes);
-        if (!mounted) return;
-        setState(() {
-          _items = items;
-          _loading = false;
-        });
-      } on SpreadsheetFormatException catch (e) {
-        if (!mounted) return;
-        setState(() => _loading = false);
-        _showError(e.message);
-      } on GeminiException catch (e) {
-        if (!mounted) return;
-        setState(() => _loading = false);
-        _showError(e.message);
-      } catch (e) {
-        if (!mounted) return;
-        setState(() => _loading = false);
-        _showError('Не удалось разобрать «${picked.name}» (${_errorReason(e)}).');
-      }
+      picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: _allowedExtensions,
+      );
+    } catch (e) {
+      if (mounted) _showError('Не удалось открыть файл (${_errorReason(e)}).');
+      return;
     } finally {
       _picking = false;
+    }
+    if (picked.isEmpty || !mounted) return;
+    final totalPicked = picked.length;
+    if (totalPicked > _maxFiles) {
+      picked = picked.take(_maxFiles).toList();
+      _showError(
+        'Выбрано файлов: $totalPicked. За раз обрабатывается не более $_maxFiles — '
+        'взяты первые $_maxFiles.',
+      );
+    }
+    await _runFiles(picked, retrying: false);
+  }
+
+  Future<void> _retryFailed() async {
+    if (_loading || _picking || _saving || _failedFiles.isEmpty) return;
+    final files = List<PlatformFile>.of(_failedFiles);
+    await _runFiles(files, retrying: true);
+  }
+
+  Future<void> _runFiles(
+    List<PlatformFile> files, {
+    required bool retrying,
+  }) async {
+    if (files.isEmpty) return;
+    final isBatchRun = files.length > 1;
+    setState(() {
+      _loading = true;
+      _cancelRequested = false;
+      _batchMode = isBatchRun;
+      _loadingText = isBatchRun
+          ? 'Разбор файлов 1 из ${files.length}…'
+          : 'Разбор файла…';
+    });
+    final failedFiles = <PlatformFile>[];
+    final succeededNames = <String>[];
+    final result = await runFileBatch<PlatformFile, List<ScannedItem>>(
+      items: files,
+      nameOf: (file) => file.name,
+      process: (file) async {
+        try {
+          final items = await _processFile(file);
+          succeededNames.add(file.name);
+          return items;
+        } catch (_) {
+          failedFiles.add(file);
+          rethrow;
+        }
+      },
+      formatError: _formatBatchError,
+      onProgress: (processed, total) {
+        if (!mounted || total <= 1) return;
+        final next = processed < total ? processed + 1 : total;
+        setState(() => _loadingText = 'Разбор файлов $next из $total…');
+      },
+      isCancelled: () => _cancelRequested,
+    );
+    if (!mounted) return;
+
+    final newItems = [for (final items in result.results) ...items];
+    var newFailures = result.failures;
+    var newFailedFiles = failedFiles;
+    if (retrying && result.cancelled && result.processed < files.length) {
+      // При отмене повтора необработанные упавшие файлы остаются в списке.
+      final processed = result.processed < _failures.length
+          ? result.processed
+          : _failures.length;
+      newFailures = [...result.failures, ..._failures.skip(processed)];
+      newFailedFiles = [...failedFiles, ..._failedFiles.skip(processed)];
+    }
+
+    setState(() {
+      if (newItems.isNotEmpty) {
+        _items = [...?_items, ...newItems];
+        _importedNames.addAll(succeededNames);
+        _syncFileName();
+      }
+      _failures = newFailures;
+      _failedFiles = newFailedFiles;
+      _loading = false;
+      _batchMode = false;
+    });
+
+    if (files.length == 1 && result.failures.isNotEmpty) {
+      _showError(result.failures.first.reason);
+    }
+    if (result.cancelled) {
+      _showError(
+        result.processed == 0
+            ? 'Импорт отменён.'
+            : 'Обработка отменена: обработано ${result.processed} из ${result.total}.',
+      );
+    }
+  }
+
+  /// Проверяет формат и размер до чтения байтов, затем последовательно читает
+  /// файл и разбирает его существующей логикой.
+  Future<List<ScannedItem>> _processFile(PlatformFile file) async {
+    final name = file.name;
+    final ext = _extensionOf(name);
+    if (!_allowedExtensions.contains(ext)) {
+      throw _FileBatchError(
+        'Файл «$name»: неподдерживаемый формат. '
+        'Допустимы PDF, XLSX, XLS, TXT и CSV.',
+      );
+    }
+    // Проверяем размер до чтения байтов, чтобы не переполнить память.
+    int? size;
+    try {
+      size = file.lengthSync();
+    } catch (_) {
+      size = null;
+    }
+    if (size == null) {
+      try {
+        size = await file.length();
+      } catch (_) {
+        size = null;
+      }
+    }
+    if (size != null && size > _maxFileBytes) {
+      throw _FileBatchError(
+        'Файл «$name» слишком большой (${_formatMegabytes(size)}). '
+        'Максимум — ${_formatMegabytes(_maxFileBytes)}.',
+      );
+    }
+
+    final Uint8List bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } catch (e) {
+      throw _FileBatchError(
+        'Не удалось прочитать файл «$name» (${_errorReason(e)}).',
+      );
+    }
+    if (bytes.isEmpty) {
+      throw _FileBatchError('Файл «$name» пуст.');
+    }
+    if (bytes.length > _maxFileBytes) {
+      throw _FileBatchError(
+        'Файл «$name» слишком большой (${_formatMegabytes(bytes.length)}). '
+        'Максимум — ${_formatMegabytes(_maxFileBytes)}.',
+      );
+    }
+    final isPdf = _startsWith(bytes, const [0x25, 0x50, 0x44, 0x46]) ||
+        ext == 'pdf';
+    if (!isPdf && bytes.length > _maxLocalParseBytes) {
+      throw _FileBatchError(
+        'Файл «$name» слишком большой для локального разбора '
+        '(${_formatMegabytes(bytes.length)}). '
+        'Максимум — ${_formatMegabytes(_maxLocalParseBytes)}.',
+      );
+    }
+
+    try {
+      final items = await _parseFile(name, bytes);
+      if (items.isEmpty) {
+        throw GeminiException('В файле не найдено позиций с ценами.');
+      }
+      return items;
+    } on SpreadsheetFormatException catch (e) {
+      throw _FileBatchError(e.message);
+    } on GeminiException catch (e) {
+      throw _FileBatchError(e.message);
+    } catch (e) {
+      if (e is _FileBatchError) rethrow;
+      throw _FileBatchError(
+        'Не удалось разобрать «$name» (${_errorReason(e)}).',
+      );
     }
   }
 
@@ -160,14 +297,14 @@ class _FileImportScreenState extends State<FileImportScreen> {
 
     // PDF определяем по сигнатуре, а не по расширению.
     if (_startsWith(bytes, const [0x25, 0x50, 0x44, 0x46]) || ext == 'pdf') {
-      if (mounted) setState(() => _loadingText = 'Распознавание PDF…');
+      _setStageLoadingText('Распознавание PDF…');
       return gemini.parsePricePdf(bytes);
     }
 
     // OLE2-контейнер — настоящий старый .xls (BIFF5/BIFF8), даже если
     // файл назван .xlsx или иначе.
     if (_isOle2(bytes)) {
-      if (mounted) setState(() => _loadingText = 'Чтение таблицы…');
+      _setStageLoadingText('Чтение таблицы…');
       try {
         final rows = await _runXlsRowsInIsolate(bytes);
         if (rows.isNotEmpty) return await _parseTableRows(rows);
@@ -180,7 +317,7 @@ class _FileImportScreenState extends State<FileImportScreen> {
 
     // ZIP — XLSX/ODS (независимо от расширения).
     if (_startsWith(bytes, const [0x50, 0x4B])) {
-      if (mounted) setState(() => _loadingText = 'Чтение таблицы…');
+      _setStageLoadingText('Чтение таблицы…');
       try {
         final rows = await _runXlsxRowsInIsolate(bytes);
         if (rows.isNotEmpty) return await _parseTableRows(rows);
@@ -209,13 +346,13 @@ class _FileImportScreenState extends State<FileImportScreen> {
   /// читаемые строки и числа и передаём их как текст.
   Future<List<ScannedItem>> _parseOleXlsViaGemini(Uint8List bytes) async {
     final gemini = GeminiService.instance;
-    if (mounted) setState(() => _loadingText = 'Распознавание Excel…');
+    _setStageLoadingText('Распознавание Excel…');
     try {
       return await gemini.parsePriceXls(bytes);
     } on GeminiException catch (directError) {
       final extracted = await _runExtractXlsTextInIsolate(bytes);
       if (extracted.trim().isEmpty) rethrow;
-      if (mounted) setState(() => _loadingText = 'Распознавание данных…');
+      _setStageLoadingText('Распознавание данных…');
       try {
         return await gemini.parsePriceText(_truncate(extracted));
       } on GeminiException {
@@ -281,7 +418,7 @@ class _FileImportScreenState extends State<FileImportScreen> {
       throw GeminiException('Файл пуст: не найдено текста с позициями.');
     }
     final sample = rows.take(_sampleRowCount).toList();
-    if (mounted) setState(() => _loadingText = 'Определение колонок…');
+    _setStageLoadingText('Определение колонок…');
 
     TableColumns? columns;
     GeminiException? aiError;
@@ -313,7 +450,7 @@ class _FileImportScreenState extends State<FileImportScreen> {
       }
     }
 
-    if (mounted) setState(() => _loadingText = 'Разбор строк…');
+    _setStageLoadingText('Разбор строк…');
 
     final nameCol = columns.name!;
     final priceCol = columns.price!;
@@ -590,36 +727,77 @@ class _FileImportScreenState extends State<FileImportScreen> {
     return BanquetPatternBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('Импорт из файла')),
-      body: _loading
-          ? ScanLoading(text: _loadingText)
-          : _items != null
-              ? Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                      child: Row(
-                        children: [
-                          const Icon(LucideIcons.fileText, size: 14, color: AppColors.textSecondary),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              _fileName ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: ScanItemsPreview(items: _items!, saving: _saving, onSave: _save),
-                    ),
-                  ],
-                )
-              : _buildPicker(theme),
+        appBar: AppBar(title: const Text('Импорт из файлов')),
+        body: _loading && _items == null
+            ? ScanLoading(
+                text: _loadingText,
+                onCancel: _batchMode ? _cancelLoading : null,
+              )
+            : _items != null
+                ? _buildPreview(theme)
+                : _buildPicker(theme),
       ),
+    );
+  }
+
+  Widget _buildPreview(ThemeData theme) {
+    final c = AppThemeColors.of(context);
+    return Stack(
+      children: [
+        Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.fileText, size: 14, color: c.textSecondary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _fileName ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_failures.isNotEmpty)
+              FileBatchFailuresCard(
+                failures: _failures,
+                onRetry: _failedFiles.isEmpty ? null : _retryFailed,
+                onDismiss: _loading ? null : _dismissFailures,
+                note: _failedFiles.isEmpty
+                    ? null
+                    : 'Остальные файлы добавлены в предпросмотр.',
+              ),
+            Expanded(
+              child: ScanItemsPreview(
+                items: _items!,
+                saving: _saving || _loading,
+                onSave: _save,
+              ),
+            ),
+          ],
+        ),
+        // Во время повтора упавших предпросмотр остаётся в дереве,
+        // чтобы didUpdateWidget дописал новые строки без сброса правок.
+        if (_loading) ...[
+          Positioned.fill(
+            child: ModalBarrier(
+              dismissible: false,
+              color: theme.colorScheme.surface.withValues(alpha: 0.92),
+            ),
+          ),
+          Positioned.fill(
+            child: ScanLoading(
+              text: _loadingText,
+              onCancel: _batchMode ? _cancelLoading : null,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -627,8 +805,14 @@ class _FileImportScreenState extends State<FileImportScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
       children: [
+        if (_failures.isNotEmpty)
+          FileBatchFailuresCard(
+            failures: _failures,
+            onRetry: _failedFiles.isEmpty ? null : _retryFailed,
+            onDismiss: _dismissFailures,
+          ),
         Container(
-          decoration: cardDecoration(),
+          decoration: cardDecoration(context: context),
           padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -639,8 +823,9 @@ class _FileImportScreenState extends State<FileImportScreen> {
                 'PDF — прайсы, накладные и спецификации (в том числе сканы).\n'
                 'Excel (.xlsx, .xls) — таблицы с ценами.\n'
                 'TXT / CSV — текстовые выгрузки, в том числе в кодировке Windows-1251.\n\n'
-                'Позиции и цены в BYN распознает ИИ; перед сохранением '
-                'вы сможете проверить и поправить каждую строку.',
+                'Можно выбрать сразу несколько файлов (до $_maxFiles): все успешные '
+                'позиции попадут в один общий предпросмотр, где вы сможете проверить '
+                'и поправить каждую строку, а затем сохранить всё одним нажатием.',
                 style: theme.textTheme.bodyMedium!.copyWith(height: 1.4),
               ),
             ],
@@ -648,13 +833,23 @@ class _FileImportScreenState extends State<FileImportScreen> {
         ),
         const SizedBox(height: 12),
         ElevatedButton.icon(
-          onPressed: _pickFile,
+          onPressed: _pickFiles,
           icon: const Icon(LucideIcons.folderOpen, size: 18),
-          label: const Text('Выбрать файл'),
+          label: const Text('Выбрать файлы'),
         ),
       ],
     );
   }
+}
+
+/// Ошибка обработки одного файла с готовым текстом для карточки ошибок.
+class _FileBatchError implements Exception {
+  const _FileBatchError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 /// Нормализует строки и отбрасывает пустые, ограничивая лимит строк.

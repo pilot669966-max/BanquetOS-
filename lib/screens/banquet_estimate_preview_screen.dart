@@ -234,7 +234,7 @@ class _BanquetEstimatePreviewScreenState
                             if (order.extraExpenses.isNotEmpty) ...[
                               Container(
                                 padding: const EdgeInsets.all(12),
-                                decoration: cardDecoration(),
+                                decoration: cardDecoration(context: context),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
@@ -280,7 +280,7 @@ class _BanquetEstimatePreviewScreenState
                             ],
                             Container(
                               padding: const EdgeInsets.all(12),
-                              decoration: cardDecoration(),
+                              decoration: cardDecoration(context: context),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -379,7 +379,7 @@ class _EstimateRow extends StatelessWidget {
         : dish.dishName.trim();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

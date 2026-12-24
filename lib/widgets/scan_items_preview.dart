@@ -541,6 +541,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                   shrinkWrap: true,
                   itemCount: categories.length,
                   itemBuilder: (context, index) {
+                    final c = AppThemeColors.of(context);
                     final category = categories[index];
                     final selected = category == row.category;
                     return ListTile(
@@ -548,7 +549,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                       leading: Icon(
                         selected ? LucideIcons.check : LucideIcons.tags,
                         size: 18,
-                        color: selected ? AppColors.accent : AppColors.textSecondary,
+                        color: selected ? c.accent : c.textSecondary,
                       ),
                       title: Text(
                         category,
@@ -574,6 +575,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
   }
 
   Widget _buildRow(ThemeData theme, _Row row) {
+    final c = AppThemeColors.of(context);
     final small = theme.textTheme.bodySmall!;
     final item = row.item;
     final match = DatabaseService.instance.findProductByIdentity(row.nameCtrl.text);
@@ -582,7 +584,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
         row.mode == PriceBase.perKg ? 'за 1 кг' : _pieceUnitLabel(row.nameCtrl.text);
     final totalQty = row.quantityInMode;
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -630,7 +632,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                   style: small.copyWith(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: match == null ? AppColors.accentWarm : AppColors.accent,
+                    color: match == null ? c.accentWarm : c.accent,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -642,17 +644,19 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: AppColors.badgeAgreedBg,
+                        color: c.badgeAgreedBg,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                        border: Border.all(
+                          color: c.badgeAgreedText.withValues(alpha: 0.35),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
+                          Icon(
                             LucideIcons.tags,
                             size: 13,
-                            color: AppColors.badgeAgreedText,
+                            color: c.badgeAgreedText,
                           ),
                           const SizedBox(width: 4),
                           Flexible(
@@ -663,7 +667,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                               style: small.copyWith(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: AppColors.badgeAgreedText,
+                                color: c.badgeAgreedText,
                               ),
                             ),
                           ),
@@ -710,16 +714,18 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: AppColors.badgeAgreedBg,
+                        color: c.badgeAgreedBg,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                        border: Border.all(
+                          color: c.badgeAgreedText.withValues(alpha: 0.35),
+                        ),
                       ),
                       child: Text(
                         unitLabel,
                         style: small.copyWith(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.badgeAgreedText,
+                          color: c.badgeAgreedText,
                         ),
                       ),
                     ),

@@ -10,6 +10,7 @@ import '../utils/formatters.dart';
 import '../utils/recipe_resolver.dart';
 import '../widgets/banquet_pattern_background.dart';
 import '../widgets/empty_state_cta.dart';
+import 'import/recipe_file_import_screen.dart';
 import 'recipe_edit_screen.dart';
 import 'scanner/recipe_scan_screen.dart';
 
@@ -54,6 +55,13 @@ class _CookbookScreenState extends State<CookbookScreen> {
     );
     if (!mounted || result == null) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result)));
+  }
+
+  /// Пакетный импорт рецептов из файлов: изображения, PDF и TXT.
+  Future<void> _openRecipeFileImport() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const RecipeFileImportScreen()),
+    );
   }
 
   @override
@@ -103,6 +111,15 @@ class _CookbookScreenState extends State<CookbookScreen> {
                     onPressed: _openRecipeScanner,
                     icon: const Icon(LucideIcons.scanLine, size: 16),
                     label: const Text('Добавить рецепт сканером'),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _openRecipeFileImport,
+                    icon: const Icon(LucideIcons.fileUp, size: 16),
+                    label: const Text('Импортировать рецепты из файлов'),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -234,19 +251,22 @@ class _CategoryChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       showCheckmark: false,
-      selectedColor: AppColors.accent,
+      selectedColor: c.accent,
       labelStyle: TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w600,
-        color: selected ? AppColors.card : AppColors.textPrimary,
+        color: selected ? c.onAccent : c.textPrimary,
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(kRadiusBadge),
-        side: selected ? BorderSide.none : kCardBorderSide,
+        side: selected
+            ? BorderSide.none
+            : BorderSide(color: c.cardBorder, width: 1),
       ),
       onSelected: (_) => onSelected(),
     );
@@ -307,13 +327,14 @@ class _RecipeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
       decoration: cardShadowDecoration(),
       child: Material(
-        color: AppColors.card,
+        color: c.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusCard),
-          side: kCardBorderSide,
+          side: BorderSide(color: c.cardBorder, width: 1),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(kRadiusCard),
@@ -347,7 +368,9 @@ class _RecipeRow extends StatelessWidget {
                           'Выход ${AppFormats.number(recipe.outputWeightGrams)} г',
                           softWrap: false,
                           maxLines: 1,
-                          style: AppTextStyles.weightAndMacros,
+                          style: AppTextStyles.weightAndMacros.copyWith(
+                            color: c.textSecondary,
+                          ),
                         ),
                       ],
                     ),
@@ -365,7 +388,10 @@ class _RecipeRow extends StatelessWidget {
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.priceLarge.copyWith(fontSize: 15),
+                      style: AppTextStyles.priceLarge.copyWith(
+                        fontSize: 15,
+                        color: c.textPrimary,
+                      ),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -373,7 +399,9 @@ class _RecipeRow extends StatelessWidget {
                       textAlign: TextAlign.right,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.weightAndMacros,
+                      style: AppTextStyles.weightAndMacros.copyWith(
+                        color: c.textSecondary,
+                      ),
                     ),
                     if (recipe.needsPriceReview) ...[
                       const SizedBox(height: 3),
@@ -385,8 +413,8 @@ class _RecipeRow extends StatelessWidget {
                               .maxFoodCostPercent;
                           final critical = _foodCostPercent > threshold;
                           final color = critical
-                              ? AppColors.danger
-                              : AppColors.accentWarm;
+                              ? c.danger
+                              : c.accentWarm;
                           return Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 6,

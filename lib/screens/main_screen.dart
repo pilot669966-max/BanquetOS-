@@ -42,6 +42,7 @@ class _MainScreenState extends State<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     return Scaffold(
       body: PageView(
         controller: _pageController,
@@ -50,9 +51,11 @@ class _MainScreenState extends State<MainScreen> {
       ),
       // Тонкая линия-разделитель отделяет белую панель от фона экрана.
       bottomNavigationBar: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: AppColors.card,
-          border: Border(top: kCardBorderSide),
+        decoration: BoxDecoration(
+          color: c.card,
+          border: Border(
+            top: BorderSide(color: c.cardBorder, width: 1),
+          ),
         ),
         child: BottomNavigationBar(
           currentIndex: _currentIndex,

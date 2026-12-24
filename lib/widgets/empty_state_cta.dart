@@ -28,49 +28,48 @@ class EmptyStateCta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final showAction = actionLabel != null && onAction != null;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final dense = compact || constraints.maxHeight < 180;
-        return Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(dense ? 8 : 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!dense) ...[
-                  Icon(icon, size: 40, color: AppColors.textSecondary),
-                  const SizedBox(height: 8),
-                ],
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall,
-                ),
-                if (showAction) ...[
-                  SizedBox(height: dense ? 8 : 16),
-                  SizedBox(
-                    width: dense ? null : 260,
-                    child: ElevatedButton.icon(
-                      onPressed: onAction,
-                      icon: actionIcon == null
-                          ? const SizedBox.shrink()
-                          : Icon(actionIcon, size: 18),
-                      label: Text(actionLabel!),
-                    ),
-                  ),
-                ],
-              ],
+    final dense = compact;
+    // Без LayoutBuilder: он не поддерживает intrinsic dimensions и падает
+    // внутри SliverFillRemaining(hasScrollBody: false).
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(dense ? 8 : 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!dense) ...[
+              Icon(icon, size: 40, color: c.textSecondary),
+              const SizedBox(height: 8),
+            ],
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium,
             ),
-          ),
-        );
-      },
+            const SizedBox(height: 4),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+            if (showAction) ...[
+              SizedBox(height: dense ? 8 : 16),
+              SizedBox(
+                width: dense ? null : 260,
+                child: ElevatedButton.icon(
+                  onPressed: onAction,
+                  icon: actionIcon == null
+                      ? const SizedBox.shrink()
+                      : Icon(actionIcon, size: 18),
+                  label: Text(actionLabel!),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

@@ -273,19 +273,20 @@ class _ProductCategoryChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       showCheckmark: false,
-      selectedColor: AppColors.accent,
+      selectedColor: c.accent,
       labelStyle: TextStyle(
         fontSize: 13,
         fontWeight: FontWeight.w600,
-        color: selected ? AppColors.card : AppColors.textPrimary,
+        color: selected ? c.onAccent : c.textPrimary,
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(kRadiusBadge),
-        side: selected ? BorderSide.none : kCardBorderSide,
+        side: selected ? BorderSide.none : BorderSide(color: c.cardBorder, width: 1),
       ),
       onSelected: (_) => onSelected(),
     );

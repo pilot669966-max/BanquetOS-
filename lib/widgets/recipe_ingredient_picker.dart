@@ -160,6 +160,7 @@ class _RecipeIngredientPickerSheetState
   }
 
   Widget _header(BuildContext context, String title) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
@@ -167,7 +168,7 @@ class _RecipeIngredientPickerSheetState
         title,
         style: theme.textTheme.bodySmall!.copyWith(
           fontWeight: FontWeight.w700,
-          color: AppColors.accent,
+          color: c.accent,
         ),
       ),
     );
@@ -198,11 +199,12 @@ class _RecipeIngredientPickerSheetState
   }
 
   Widget _subRecipeTile(BuildContext context, Recipe r) {
+    final c = AppThemeColors.of(context);
     return ListTile(
-      leading: const Icon(
+      leading: Icon(
         LucideIcons.chefHat,
         size: 20,
-        color: AppColors.textSecondary,
+        color: c.textSecondary,
       ),
       title: Text(
         r.name,

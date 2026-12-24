@@ -12,6 +12,7 @@ class AppLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(kRadiusCard),
       child: Image.asset(
@@ -24,14 +25,14 @@ class AppLogo extends StatelessWidget {
           height: size,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: AppColors.background,
+            color: c.background,
             borderRadius: BorderRadius.circular(kRadiusCard),
-            border: Border.all(color: AppColors.cardBorder),
+            border: Border.all(color: c.cardBorder),
           ),
           child: Icon(
             LucideIcons.lock,
             size: size * 0.44,
-            color: AppColors.accent,
+            color: c.accent,
           ),
         ),
       ),

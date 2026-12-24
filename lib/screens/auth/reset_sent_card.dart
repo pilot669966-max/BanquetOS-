@@ -17,8 +17,9 @@ class ResetSentCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -29,13 +30,13 @@ class ResetSentCard extends StatelessWidget {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: AppColors.badgeNewBg,
+                  color: c.badgeNewBg,
                   borderRadius: BorderRadius.circular(kRadiusCard),
                 ),
-                child: const Icon(
+                child: Icon(
                   LucideIcons.mail,
                   size: 24,
-                  color: AppColors.badgeNewText,
+                  color: c.badgeNewText,
                 ),
               ),
               const SizedBox(width: 16),

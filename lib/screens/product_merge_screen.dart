@@ -143,11 +143,12 @@ class _DuplicateGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.card,
+        color: c.card,
         borderRadius: BorderRadius.circular(kRadiusCard),
-        border: Border.all(color: kCardBorderSide.color),
+        border: Border.all(color: c.cardBorder, width: 1),
       ),
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -198,6 +199,7 @@ class _ProductChoiceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return InkWell(
       borderRadius: BorderRadius.circular(kRadiusBadge),
       onTap: onTap,
@@ -213,16 +215,16 @@ class _ProductChoiceRow extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: selected ? AppColors.accent : kCardBorderSide.color,
+                  color: selected ? c.accent : c.cardBorder,
                   width: 2,
                 ),
               ),
               child: selected
-                  ? const Center(
+                  ? Center(
                       child: Icon(
                         LucideIcons.check,
                         size: 12,
-                        color: AppColors.accent,
+                        color: c.accent,
                       ),
                     )
                   : null,

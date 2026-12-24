@@ -61,6 +61,7 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
     return AlertDialog(
@@ -70,9 +71,9 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
       actionsPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
       title: Row(
         children: [
-          const Icon(
+          Icon(
             LucideIcons.alertTriangle,
-            color: AppColors.danger,
+            color: c.danger,
             size: 22,
           ),
           const SizedBox(width: 8),
@@ -125,19 +126,19 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.background,
+                color: c.background,
                 borderRadius: BorderRadius.circular(kRadiusButton),
-                border: Border.fromBorderSide(kCardBorderSide),
+                border: Border.all(color: c.cardBorder, width: 1),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 2),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
                     child: Icon(
                       LucideIcons.shieldCheck,
                       size: 16,
-                      color: AppColors.accent,
+                      color: c.accent,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -179,19 +180,19 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFDECEC),
+                  color: c.danger.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(kRadiusButton),
-                  border: Border.all(color: AppColors.danger, width: 1),
+                  border: Border.all(color: c.danger, width: 1),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 1),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
                       child: Icon(
                         LucideIcons.alertTriangle,
                         size: 16,
-                        color: AppColors.danger,
+                        color: c.danger,
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -199,7 +200,7 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
                       child: Text(
                         _error!,
                         style: small.copyWith(
-                          color: AppColors.danger,
+                          color: c.danger,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -221,14 +222,14 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
         ElevatedButton(
           key: const Key('delete_account_submit'),
           style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.danger,
-            foregroundColor: AppColors.card,
-            disabledBackgroundColor: const Color(0xFFE5ECE8),
-            disabledForegroundColor: AppColors.textSecondary,
+            backgroundColor: c.danger,
+            foregroundColor: Theme.of(context).colorScheme.onError,
+            disabledBackgroundColor: c.cardBorder,
+            disabledForegroundColor: c.textSecondary,
           ),
           onPressed: _canSubmit ? _submit : null,
           child: _submitting
-              ? const Row(
+              ? Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     SizedBox(
@@ -236,11 +237,11 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
                       height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: AppColors.card,
+                        color: Theme.of(context).colorScheme.onError,
                       ),
                     ),
-                    SizedBox(width: 8),
-                    Text('Удаление…'),
+                    const SizedBox(width: 8),
+                    const Text('Удаление…'),
                   ],
                 )
               : const Text('Удалить'),
@@ -257,18 +258,19 @@ class _DeleteBullet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 6),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
             child: Icon(
               LucideIcons.x,
               size: 12,
-              color: AppColors.danger,
+              color: c.danger,
             ),
           ),
           const SizedBox(width: 8),

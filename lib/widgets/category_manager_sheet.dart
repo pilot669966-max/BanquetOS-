@@ -120,6 +120,7 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final viewInsets = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
@@ -138,7 +139,7 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
               children: [
                 Row(
                   children: [
-                    const Icon(LucideIcons.tags, size: 18, color: AppColors.accent),
+                    Icon(LucideIcons.tags, size: 18, color: c.accent),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -205,7 +206,7 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                     child: Text(
                       _error!,
                       style: theme.textTheme.bodySmall!
-                          .copyWith(color: AppColors.danger, fontSize: 12.5),
+                          .copyWith(color: c.danger, fontSize: 12.5),
                     ),
                   ),
                 const SizedBox(height: 8),
@@ -220,7 +221,10 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                       final canDelete = _categories.length > 1;
                       return Container(
                         padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
-                        decoration: cardDecoration(radius: kRadiusButton),
+                        decoration: cardDecoration(
+                          radius: kRadiusButton,
+                          context: context,
+                        ),
                         child: Row(
                           children: [
                             Expanded(
@@ -240,9 +244,7 @@ class _CategoryManagerSheetState extends State<CategoryManagerSheet> {
                               icon: Icon(
                                 LucideIcons.trash2,
                                 size: 17,
-                                color: canDelete
-                                    ? AppColors.danger
-                                    : AppColors.textSecondary,
+                                color: canDelete ? c.danger : c.textSecondary,
                               ),
                               onPressed:
                                   _busy || !canDelete ? null : () => _remove(category),

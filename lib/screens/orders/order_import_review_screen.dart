@@ -136,32 +136,39 @@ class _OrderImportReviewScreenState extends State<OrderImportReviewScreen> {
     }
   }
 
-  Widget _box(Widget child) => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppColors.card,
-          borderRadius: BorderRadius.circular(kRadiusCard),
-          border: Border.fromBorderSide(kCardBorderSide),
-        ),
-        child: child,
-      );
+  Widget _box(Widget child) {
+    final c = AppThemeColors.of(context);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        border: Border.fromBorderSide(BorderSide(color: c.cardBorder, width: 1)),
+      ),
+      child: child,
+    );
+  }
 
-  Widget _notice(String text) => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppColors.accentWarm.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(kRadiusCard),
-          border: Border.all(color: AppColors.accentWarm.withValues(alpha: 0.4)),
-        ),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Icon(LucideIcons.alertTriangle, color: AppColors.accentWarm, size: 20),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: Theme.of(context).textTheme.bodySmall)),
-        ]),
-      );
+  Widget _notice(String text) {
+    final c = AppThemeColors.of(context);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: c.accentWarm.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        border: Border.all(color: c.accentWarm.withValues(alpha: 0.4)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(LucideIcons.alertTriangle, color: c.accentWarm, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: Theme.of(context).textTheme.bodySmall)),
+      ]),
+    );
+  }
 
   Widget _dishCard(ImportedDishDraft dish, int index, bool matched) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final details = <String>[
       if (dish.portions != null) '${AppFormats.number(dish.portions!, decimals: 3)} порц.',
       if (dish.pricePerPortion != null) AppFormats.money(dish.pricePerPortion!),
@@ -183,7 +190,7 @@ class _OrderImportReviewScreenState extends State<OrderImportReviewScreen> {
                     ? 'Рецепт: ${_recipeFor(dish)?.name ?? ''}'
                     : 'Рецепт не сопоставлен — кастомное блюдо',
                 style: TextStyle(
-                  color: matched ? AppColors.textSecondary : AppColors.accentWarm,
+                  color: matched ? c.textSecondary : c.accentWarm,
                   fontSize: 12,
                 ),
               ),

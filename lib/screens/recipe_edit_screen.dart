@@ -383,11 +383,12 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   /// Шторка управления категориями блюд.
   Future<void> _openCategoryManager() async {
+    final c = AppThemeColors.of(context);
     final db = DatabaseService.instance;
     final addedCategory = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.card,
+      backgroundColor: c.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(kRadiusCard)),
       ),
@@ -506,6 +507,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   }
 
   Future<void> _delete() async {
+    final c = AppThemeColors.of(context);
     final existing = widget.recipe;
     if (existing == null) return;
     final confirmed = await showDialog<bool>(
@@ -519,7 +521,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
             child: const Text('Отмена'),
           ),
           TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            style: TextButton.styleFrom(foregroundColor: c.danger),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Удалить'),
           ),
@@ -537,6 +539,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final settings = DatabaseService.instance.getSettings();
     final recipeCategories = settings.recipeCategories;
@@ -611,9 +614,9 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             padding: EdgeInsets.zero,
-                            backgroundColor: AppColors.card,
-                            side: const BorderSide(
-                              color: AppColors.cardBorder,
+                            backgroundColor: c.card,
+                            side: BorderSide(
+                              color: c.cardBorder,
                               width: 1,
                             ),
                             shape: RoundedRectangleBorder(
@@ -621,10 +624,10 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                             ),
                           ),
                           onPressed: _openCategoryManager,
-                          child: const Icon(
+                          child: Icon(
                             LucideIcons.slidersHorizontal,
                             size: 19,
-                            color: AppColors.textSecondary,
+                            color: c.textSecondary,
                           ),
                         ),
                       ),
@@ -732,7 +735,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                             'Итого',
                             style: theme.textTheme.bodySmall!.copyWith(
                               fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
+                              color: c.textPrimary,
                             ),
                           ),
                         ),
@@ -863,7 +866,7 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                         'Не указана цена у продуктов: $_noPriceCount — '
                         'себестоимость занижена.',
                         style: theme.textTheme.bodySmall!.copyWith(
-                          color: AppColors.accentWarm,
+                          color: c.accentWarm,
                           fontSize: 12.5,
                         ),
                       ),
@@ -965,8 +968,8 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.danger,
-                    side: const BorderSide(color: AppColors.cardBorder),
+                    foregroundColor: c.danger,
+                    side: BorderSide(color: c.cardBorder),
                   ),
                   onPressed: _delete,
                   icon: const Icon(LucideIcons.trash2, size: 17),
@@ -998,6 +1001,7 @@ class _IngredientRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final product = draft.product;
     final subRecipe = draft.subRecipe;
@@ -1038,8 +1042,8 @@ class _IngredientRow extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(LucideIcons.helpCircle,
-                            size: 14, color: AppColors.accentWarm),
+                        Icon(LucideIcons.helpCircle,
+                            size: 14, color: c.accentWarm),
                         const SizedBox(width: 8),
                         Text(
                           'Требует уточнения',
@@ -1048,7 +1052,7 @@ class _IngredientRow extends StatelessWidget {
                           style: theme.textTheme.bodySmall!.copyWith(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: AppColors.accentWarm,
+                            color: c.accentWarm,
                           ),
                         ),
                       ],
@@ -1151,7 +1155,7 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1177,6 +1181,7 @@ class _CalcCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1194,7 +1199,7 @@ class _CalcCell extends StatelessWidget {
               bold: true,
             ).copyWith(
               fontSize: 13,
-              color: accent ? AppColors.accent : AppColors.textPrimary,
+              color: accent ? c.accent : c.textPrimary,
             ),
           ),
         ),

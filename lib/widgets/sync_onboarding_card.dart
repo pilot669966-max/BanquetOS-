@@ -74,6 +74,7 @@ class _SyncOnboardingCardState extends State<SyncOnboardingCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([
         _auth.statusNotifier,
@@ -86,7 +87,7 @@ class _SyncOnboardingCardState extends State<SyncOnboardingCard> {
             DatabaseService.instance.getSettings().syncEnabled;
         if (loggedIn && syncEnabled) return const SizedBox.shrink();
         return Container(
-          decoration: cardDecoration(),
+          decoration: cardDecoration(context: context),
           padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -98,7 +99,7 @@ class _SyncOnboardingCardState extends State<SyncOnboardingCard> {
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
-                      color: AppColors.badgeNewBg,
+                      color: c.badgeNewBg,
                       borderRadius: BorderRadius.circular(kRadiusButton),
                     ),
                     child: Icon(
@@ -106,7 +107,7 @@ class _SyncOnboardingCardState extends State<SyncOnboardingCard> {
                           ? LucideIcons.uploadCloud
                           : LucideIcons.shieldCheck,
                       size: 18,
-                      color: AppColors.badgeNewText,
+                      color: c.badgeNewText,
                     ),
                   ),
                   const SizedBox(width: 8),

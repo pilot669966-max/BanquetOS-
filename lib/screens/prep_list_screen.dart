@@ -143,6 +143,7 @@ class _PrepListScreenState extends State<PrepListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final order = _order;
     final summary = _summary;
@@ -167,7 +168,7 @@ class _PrepListScreenState extends State<PrepListScreen> {
               children: [
                 Container(
                   padding: const EdgeInsets.all(12),
-                  decoration: cardDecoration(),
+                  decoration: cardDecoration(context: context),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -186,8 +187,8 @@ class _PrepListScreenState extends State<PrepListScreen> {
                         child: LinearProgressIndicator(
                           value: progress,
                           minHeight: 8,
-                          backgroundColor: AppColors.cardBorder,
-                          color: AppColors.accent,
+                          backgroundColor: c.cardBorder,
+                          color: c.accent,
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -304,7 +305,7 @@ class _GroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         children: [
           for (var i = 0; i < items.length; i++) ...[
@@ -335,6 +336,7 @@ class _PrepTaskTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return InkWell(
       onTap: onTap,
@@ -357,7 +359,7 @@ class _PrepTaskTile extends StatelessWidget {
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                       decoration: done ? TextDecoration.lineThrough : null,
-                      color: done ? AppColors.textSecondary : null,
+                      color: done ? c.textSecondary : null,
                     ),
                   ),
                   const SizedBox(height: 2),

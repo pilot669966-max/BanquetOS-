@@ -411,6 +411,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   }
 
   Future<void> _delete() async {
+    final c = AppThemeColors.of(context);
     final existing = widget.product;
     if (existing == null) return;
     final confirmed = await showDialog<bool>(
@@ -424,7 +425,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             child: const Text('Отмена'),
           ),
           TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+            style: TextButton.styleFrom(foregroundColor: c.danger),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Удалить'),
           ),
@@ -440,11 +441,12 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
 
   /// Шторка управления категориями продуктов.
   Future<void> _openCategoryManager() async {
+    final c = AppThemeColors.of(context);
     final db = DatabaseService.instance;
     final addedCategory = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.card,
+      backgroundColor: c.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(kRadiusCard)),
       ),
@@ -515,6 +517,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     final preview = _preview;
     final seasonalNorm = _seasonalNorm();
@@ -588,9 +591,9 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             padding: EdgeInsets.zero,
-                            backgroundColor: AppColors.card,
-                            side: const BorderSide(
-                              color: AppColors.cardBorder,
+                            backgroundColor: c.card,
+                            side: BorderSide(
+                              color: c.cardBorder,
                               width: 1,
                             ),
                             shape: RoundedRectangleBorder(
@@ -598,10 +601,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                             ),
                           ),
                           onPressed: _openCategoryManager,
-                          child: const Icon(
+                          child: Icon(
                             LucideIcons.slidersHorizontal,
                             size: 19,
-                            color: AppColors.textSecondary,
+                            color: c.textSecondary,
                           ),
                         ),
                       ),
@@ -753,7 +756,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                   const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: cardDecoration(),
+                    decoration: cardDecoration(context: context),
                     child: Row(
                       children: [
                         Expanded(
@@ -792,9 +795,9 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                     Container(
                       padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
                       decoration: BoxDecoration(
-                        color: AppColors.background,
+                        color: c.background,
                         borderRadius: BorderRadius.circular(kRadiusBadge),
-                        border: Border.all(color: AppColors.cardBorder),
+                        border: Border.all(color: c.cardBorder),
                       ),
                       child: Row(
                         children: [
@@ -834,7 +837,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         grossError ?? nettoError ?? 'Проверьте вес брутто и нетто',
-                        style: theme.textTheme.bodySmall!.copyWith(color: AppColors.danger),
+                        style: theme.textTheme.bodySmall!.copyWith(color: c.danger),
                       ),
                     ),
                 ],
@@ -930,8 +933,8 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
               if (_isEditing)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.danger,
-                    side: const BorderSide(color: AppColors.cardBorder),
+                    foregroundColor: c.danger,
+                    side: BorderSide(color: c.cardBorder),
                   ),
                   onPressed: _delete,
                   icon: const Icon(LucideIcons.trash2, size: 17),
@@ -975,7 +978,7 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1001,6 +1004,7 @@ class _CalcCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1018,7 +1022,7 @@ class _CalcCell extends StatelessWidget {
               bold: true,
             ).copyWith(
               fontSize: 13,
-              color: accent ? AppColors.accent : AppColors.textPrimary,
+              color: accent ? c.accent : c.textPrimary,
             ),
           ),
         ),

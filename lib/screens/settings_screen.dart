@@ -34,6 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _foodCostAlertEnabled = true;
   double _priceJumpSensitivity = 10.0;
   String _foodCostAlertMode = kFoodCostAlertModeHighlight;
+  String _themeMode = kThemeModeSystem;
   bool _saving = false;
   bool _categorizing = false;
 
@@ -47,6 +48,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _foodCostAlertEnabled = settings.foodCostAlertEnabled;
     _priceJumpSensitivity = settings.priceJumpSensitivityPercent;
     _foodCostAlertMode = settings.foodCostAlertMode;
+    _themeMode = settings.themeMode;
     _maxFoodCostCtrl = TextEditingController(
       text: _formatMarkup(settings.maxFoodCostPercent),
     );
@@ -58,7 +60,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _onDatabaseChanged() {
     if (!mounted) return;
-    _syncCategoryControllers(DatabaseService.instance.getSettings());
+    final settings = DatabaseService.instance.getSettings();
+    _syncCategoryControllers(settings);
+    _themeMode = settings.themeMode;
     setState(() {});
   }
 
@@ -171,7 +175,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ..maxFoodCostPercent =
           maxFoodCost.isFinite && maxFoodCost > 0 ? maxFoodCost : 35.0
       ..priceJumpSensitivityPercent = _priceJumpSensitivity
-      ..foodCostAlertMode = _foodCostAlertMode;
+      ..foodCostAlertMode = _foodCostAlertMode
+      ..themeMode = _themeMode;
     await db.saveSettings(settings);
 
     var recalculated = 0;
@@ -278,6 +283,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     if (mounted) setState(() => _saving = false);
+  }
+
+  /// Тема применяется сразу: сохраняем только поле режима, не трогая
+  /// несохранённые правки наценок в форме.
+  Future<void> _onThemeModeChanged(String mode) async {
+    if (_saving || mode == _themeMode) return;
+    final previous = _themeMode;
+    setState(() {
+      _saving = true;
+      _themeMode = mode;
+    });
+    var failed = false;
+    try {
+      final db = DatabaseService.instance;
+      final settings = db.getSettings()..themeMode = mode;
+      await db.saveSettings(settings);
+    } catch (_) {
+      failed = true;
+    }
+    if (!mounted) return;
+    if (failed) {
+      final db = DatabaseService.instance;
+      var actual = previous;
+      try {
+        actual = db.getSettings().themeMode;
+      } catch (_) {}
+      setState(() {
+        _themeMode = actual;
+        _saving = false;
+      });
+      _showSnack('Не удалось сохранить тему');
+      return;
+    }
+    setState(() => _saving = false);
   }
 
   void _showSnack(String message) {
@@ -613,7 +652,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                    decoration: cardDecoration(),
+                    decoration: cardDecoration(context: context),
                     child: Column(
                       children: [
                         _CalcRow(label: 'Наценка', value: AppFormats.percent(markup)),
@@ -642,6 +681,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Text(
                     'Расчёт по текущим значениям наценок выше (до сохранения).',
                     style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _SettingsCard(
+                title: 'Оформление',
+                children: [
+                  Text(
+                    'Тема применяется сразу и сохраняется на этом устройстве.',
+                    style: theme.textTheme.bodySmall!.copyWith(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Системная'),
+                        selected: _themeMode == kThemeModeSystem,
+                        showCheckmark: false,
+                        onSelected: _saving
+                            ? null
+                            : (_) => _onThemeModeChanged(kThemeModeSystem),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Светлая'),
+                        selected: _themeMode == kThemeModeLight,
+                        showCheckmark: false,
+                        onSelected: _saving
+                            ? null
+                            : (_) => _onThemeModeChanged(kThemeModeLight),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Тёмная'),
+                        selected: _themeMode == kThemeModeDark,
+                        showCheckmark: false,
+                        onSelected: _saving
+                            ? null
+                            : (_) => _onThemeModeChanged(kThemeModeDark),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -696,7 +776,7 @@ class _SettingsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -728,6 +808,7 @@ class _CalcRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Row(
       children: [
@@ -753,7 +834,7 @@ class _CalcRow extends StatelessWidget {
                 bold: bold,
               ).copyWith(
                 fontSize: bold ? 15 : 13.5,
-                color: accent ? AppColors.accent : AppColors.textPrimary,
+                color: accent ? c.accent : c.textPrimary,
               ),
             ),
           ),

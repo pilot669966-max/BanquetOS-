@@ -67,6 +67,7 @@ class _ReplaceDeviceDialogState extends State<_ReplaceDeviceDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return PopScope(
       canPop: !_busy,
       child: Dialog(
@@ -86,13 +87,13 @@ class _ReplaceDeviceDialogState extends State<_ReplaceDeviceDialog> {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: AppColors.badgeAgreedBg,
+                      color: c.badgeAgreedBg,
                       borderRadius: BorderRadius.circular(kRadiusButton),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       LucideIcons.smartphone,
                       size: 20,
-                      color: AppColors.accentWarm,
+                      color: c.accentWarm,
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -116,22 +117,22 @@ class _ReplaceDeviceDialogState extends State<_ReplaceDeviceDialog> {
                   vertical: 12,
                 ),
                 decoration: BoxDecoration(
-                  color: AppColors.background,
+                  color: c.background,
                   borderRadius: BorderRadius.circular(kRadiusButton),
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       LucideIcons.mail,
                       size: 18,
-                      color: AppColors.textSecondary,
+                      color: c.textSecondary,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         widget.email,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: AppColors.textSecondary,
+                          color: c.textSecondary,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -147,13 +148,13 @@ class _ReplaceDeviceDialogState extends State<_ReplaceDeviceDialog> {
                     vertical: 12,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFDECEC),
+                    color: c.danger.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(kRadiusButton),
                   ),
                   child: Text(
                     _error!,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: AppColors.danger,
+                      color: c.danger,
                     ),
                   ),
                 ),
@@ -165,12 +166,12 @@ class _ReplaceDeviceDialogState extends State<_ReplaceDeviceDialog> {
                   ElevatedButton(
                     onPressed: _busy ? null : _confirm,
                     child: _busy
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 20,
                             height: 20,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: AppColors.card,
+                              color: c.onAccent,
                             ),
                           )
                         : const Text('Заменить устройство'),

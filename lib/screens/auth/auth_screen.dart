@@ -201,6 +201,7 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -221,7 +222,7 @@ class _AuthScreenState extends State<AuthScreen> {
               else if (_pendingEmail != null)
                 _buildPendingEmail()
               else
-                _buildAccountForm(theme),
+                _buildAccountForm(theme, c),
               const SizedBox(height: 16),
               const _OfflineHint(),
             ],
@@ -240,9 +241,9 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  Widget _buildAccountForm(ThemeData theme) {
+  Widget _buildAccountForm(ThemeData theme, AppThemeColors c) {
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.all(16),
       child: Form(
         key: _formKey,
@@ -313,12 +314,12 @@ class _AuthScreenState extends State<AuthScreen> {
             ElevatedButton(
               onPressed: _busy || _resetting ? null : _submit,
               child: _busy
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: AppColors.card,
+                        color: c.onAccent,
                       ),
                     )
                   : Text(_register ? 'Зарегистрироваться' : 'Войти'),
@@ -384,19 +385,20 @@ class _CloudBackupHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.badgeNewBg,
+        color: c.badgeNewBg,
         borderRadius: BorderRadius.circular(kRadiusCard),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
+          Icon(
             LucideIcons.uploadCloud,
             size: 16,
-            color: AppColors.badgeNewText,
+            color: c.badgeNewText,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -404,7 +406,7 @@ class _CloudBackupHint extends StatelessWidget {
               'Аккаунт нужен для резервной копии в облаке и переноса '
               'данных на новое устройство.',
               style: theme.textTheme.bodySmall!.copyWith(
-                color: AppColors.badgeNewText,
+                color: c.badgeNewText,
                 fontSize: 12.5,
                 height: 1.35,
               ),
@@ -433,8 +435,9 @@ class _PendingEmailCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -445,13 +448,13 @@ class _PendingEmailCard extends StatelessWidget {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: AppColors.badgeNewBg,
+                  color: c.badgeNewBg,
                   borderRadius: BorderRadius.circular(kRadiusCard),
                 ),
-                child: const Icon(
+                child: Icon(
                   LucideIcons.mailCheck,
                   size: 24,
-                  color: AppColors.badgeNewText,
+                  color: c.badgeNewText,
                 ),
               ),
               const SizedBox(width: 16),
@@ -479,12 +482,12 @@ class _PendingEmailCard extends StatelessWidget {
           ElevatedButton(
             onPressed: resending ? null : onResend,
             child: resending
-                ? const SizedBox(
+                ? SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: AppColors.card,
+                      color: c.onAccent,
                     ),
                   )
                 : const Text('Отправить письмо ещё раз'),
@@ -538,8 +541,9 @@ class _RememberMeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Material(
-      color: AppColors.card,
+      color: c.card,
       borderRadius: BorderRadius.circular(kRadiusButton),
       child: InkWell(
         onTap: enabled ? () => onChanged(!value) : null,
@@ -549,13 +553,13 @@ class _RememberMeRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(kRadiusButton),
-            border: Border.all(color: AppColors.cardBorder),
+            border: Border.all(color: c.cardBorder),
           ),
           child: Row(
             children: [
               Checkbox(
                 value: value,
-                activeColor: AppColors.accent,
+                activeColor: c.accent,
                 onChanged: enabled ? (v) => onChanged(v ?? false) : null,
               ),
               const SizedBox(width: 8),
@@ -563,9 +567,7 @@ class _RememberMeRow extends StatelessWidget {
                 child: Text(
                   'Запомнить меня',
                   style: theme.textTheme.bodyMedium!.copyWith(
-                    color: enabled
-                        ? AppColors.textPrimary
-                        : AppColors.textSecondary,
+                    color: enabled ? c.textPrimary : c.textSecondary,
                   ),
                 ),
               ),
@@ -592,8 +594,9 @@ class _SegmentButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Material(
-      color: selected ? AppColors.accent : AppColors.card,
+      color: selected ? c.accent : c.card,
       borderRadius: BorderRadius.circular(kRadiusButton),
       child: InkWell(
         onTap: onTap,
@@ -604,7 +607,7 @@ class _SegmentButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(kRadiusButton),
             border: Border.all(
-              color: selected ? AppColors.accent : AppColors.cardBorder,
+              color: selected ? c.accent : c.cardBorder,
             ),
           ),
           child: Text(
@@ -612,7 +615,7 @@ class _SegmentButton extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.labelMedium!.copyWith(
-              color: selected ? AppColors.card : AppColors.textPrimary,
+              color: selected ? c.onAccent : c.textPrimary,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -629,26 +632,27 @@ class _OfflineHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.badgeNewBg,
+        color: c.badgeNewBg,
         borderRadius: BorderRadius.circular(kRadiusCard),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
+          Icon(
             LucideIcons.wifiOff,
             size: 16,
-            color: AppColors.badgeNewText,
+            color: c.badgeNewText,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               'После входа приложение работает без интернета.',
               style: theme.textTheme.bodySmall!.copyWith(
-                color: AppColors.badgeNewText,
+                color: c.badgeNewText,
               ),
             ),
           ),

@@ -268,19 +268,20 @@ class _AuthSplash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
+    final c = AppThemeColors.of(context);
+    return Scaffold(
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AppLogo(size: 72),
-            SizedBox(height: 16),
+            const AppLogo(size: 72),
+            const SizedBox(height: 16),
             SizedBox(
               width: 24,
               height: 24,
               child: CircularProgressIndicator(
                 strokeWidth: 2,
-                color: AppColors.accent,
+                color: c.accent,
               ),
             ),
           ],

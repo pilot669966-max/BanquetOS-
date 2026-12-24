@@ -23,16 +23,17 @@ class OrderExtraExpensesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppThemeColors.of(context);
     final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(LucideIcons.receipt, size: 18, color: AppColors.accent),
+              Icon(LucideIcons.receipt, size: 18, color: c.accent),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -110,10 +111,10 @@ class OrderExtraExpensesSection extends StatelessWidget {
                       tooltip: 'Удалить расход',
                       visualDensity: VisualDensity.compact,
                       onPressed: () => onDelete(expense),
-                      icon: const Icon(
+                      icon: Icon(
                         LucideIcons.trash2,
                         size: 16,
-                        color: AppColors.danger,
+                        color: c.danger,
                       ),
                     ),
                   ],

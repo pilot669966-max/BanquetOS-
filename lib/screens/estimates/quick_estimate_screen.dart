@@ -158,7 +158,7 @@ class _QuickEstimateScreenState extends State<QuickEstimateScreen> {
     final template = _template;
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -198,13 +198,14 @@ class _QuickEstimateScreenState extends State<QuickEstimateScreen> {
   }
 
   Widget _buildBottomBar(bool canOrder) {
+    final c = AppThemeColors.of(context);
     return SafeArea(
       top: false,
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         decoration: BoxDecoration(
-          color: AppColors.card.withValues(alpha: 0.94),
-          border: const Border(top: BorderSide(color: AppColors.cardBorder)),
+          color: c.card.withValues(alpha: 0.94),
+          border: Border(top: BorderSide(color: c.cardBorder)),
         ),
         child: SizedBox(
           width: double.infinity,
@@ -223,6 +224,7 @@ class _QuickEstimateScreenState extends State<QuickEstimateScreen> {
   Widget build(BuildContext context) {
     final canOrder = _guests >= 1 && _lines.isNotEmpty;
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return BanquetPatternBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -247,12 +249,12 @@ class _QuickEstimateScreenState extends State<QuickEstimateScreen> {
                           Container(
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: AppColors.accentWarm.withValues(alpha: 0.12),
+                              color: c.accentWarm.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(kRadiusButton),
                             ),
                             child: Row(
                               children: [
-                                const Icon(LucideIcons.alertTriangle, size: 18, color: AppColors.accentWarm),
+                                Icon(LucideIcons.alertTriangle, size: 18, color: c.accentWarm),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(

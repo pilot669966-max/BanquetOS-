@@ -6,6 +6,15 @@ const String kFoodCostAlertModeHighlight = 'highlight';
 /// Режим реакции на рост цен: предложить пересчёт после сохранения чека.
 const String kFoodCostAlertModePromptOnScan = 'prompt_on_scan';
 
+/// Тема оформления: как в системе (по умолчанию).
+const String kThemeModeSystem = 'system';
+
+/// Тема оформления: всегда светлая.
+const String kThemeModeLight = 'light';
+
+/// Тема оформления: всегда тёмная.
+const String kThemeModeDark = 'dark';
+
 /// Настройки приложения: калькулятор маржи, синхронизация (SPEC.md, экран 4).
 class AppSettings {
   AppSettings({
@@ -18,6 +27,7 @@ class AppSettings {
     this.maxFoodCostPercent = 35.0,
     this.priceJumpSensitivityPercent = 10.0,
     this.foodCostAlertMode = kFoodCostAlertModeHighlight,
+    this.themeMode = kThemeModeSystem,
     this.syncEnabled = false,
     this.lastSyncAt,
     this.updatedAt,
@@ -87,6 +97,9 @@ class AppSettings {
   /// Режим реакции: подсветка в книге или вопрос после сохранения чека.
   String foodCostAlertMode;
 
+  /// Режим темы: системная, светлая или тёмная (локальная настройка устройства).
+  String themeMode;
+
   /// Облачная синхронизация включена.
   bool syncEnabled;
 
@@ -135,6 +148,7 @@ class AppSettings {
     double? maxFoodCostPercent,
     double? priceJumpSensitivityPercent,
     String? foodCostAlertMode,
+    String? themeMode,
     bool? syncEnabled,
     DateTime? lastSyncAt,
     DateTime? updatedAt,
@@ -151,6 +165,7 @@ class AppSettings {
       priceJumpSensitivityPercent:
           priceJumpSensitivityPercent ?? this.priceJumpSensitivityPercent,
       foodCostAlertMode: foodCostAlertMode ?? this.foodCostAlertMode,
+      themeMode: themeMode ?? this.themeMode,
       syncEnabled: syncEnabled ?? this.syncEnabled,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -168,7 +183,8 @@ class AppSettings {
         'maxFoodCostPercent': maxFoodCostPercent,
         'priceJumpSensitivityPercent': priceJumpSensitivityPercent,
         'foodCostAlertMode': foodCostAlertMode,
-        // Локальный тумблер устройства не попадает в облако/резервную копию.
+        // Локальные настройки устройства не попадают в облако/резервную копию.
+        if (includeLocalOnly) 'themeMode': themeMode,
         if (includeLocalOnly) 'syncEnabled': syncEnabled,
         'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
         'updatedAt': updatedAt?.toUtc().toIso8601String(),
@@ -192,6 +208,7 @@ class AppSettings {
     final rawMaxFoodCost = json['maxFoodCostPercent'];
     final rawPriceJump = json['priceJumpSensitivityPercent'];
     final rawAlertMode = json['foodCostAlertMode'];
+    final rawThemeMode = json['themeMode'];
     final rawSyncEnabled = json['syncEnabled'];
     final rawLastSyncAt = json['lastSyncAt'];
     final rawUpdatedAt = json['updatedAt'];
@@ -217,6 +234,12 @@ class AppSettings {
       foodCostAlertMode: rawAlertMode == kFoodCostAlertModePromptOnScan
           ? kFoodCostAlertModePromptOnScan
           : kFoodCostAlertModeHighlight,
+      // Старые записи без поля темы читаются как системная тема.
+      themeMode: rawThemeMode == kThemeModeLight
+          ? kThemeModeLight
+          : rawThemeMode == kThemeModeDark
+              ? kThemeModeDark
+              : kThemeModeSystem,
       syncEnabled: rawSyncEnabled is bool ? rawSyncEnabled : false,
       lastSyncAt: rawLastSyncAt is String
           ? DateTime.tryParse(rawLastSyncAt)?.toUtc()

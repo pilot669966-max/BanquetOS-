@@ -39,22 +39,25 @@ class TrialBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Material(
-      color: AppColors.categoryVegBg,
+      color: c.categoryVegBg,
       child: SafeArea(
         bottom: false,
         child: Container(
           height: 42,
-          decoration: const BoxDecoration(
-            border: Border(bottom: kCardBorderSide),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: c.cardBorder, width: 1),
+            ),
           ),
           padding: const EdgeInsets.only(left: 14, right: 8),
           child: Row(
             children: [
-              const Icon(
+              Icon(
                 LucideIcons.clock,
                 size: 16,
-                color: AppColors.accent,
+                color: c.accent,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -63,7 +66,7 @@ class TrialBanner extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall!.copyWith(
-                    color: AppColors.categoryVegText,
+                    color: c.categoryVegText,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -71,8 +74,8 @@ class TrialBanner extends StatelessWidget {
               TextButton(
                 onPressed: () => _openLogin(context),
                 style: TextButton.styleFrom(
-                  foregroundColor: AppColors.card,
-                  backgroundColor: AppColors.accent,
+                  foregroundColor: c.onAccent,
+                  backgroundColor: c.accent,
                   minimumSize: const Size(0, 30),
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,

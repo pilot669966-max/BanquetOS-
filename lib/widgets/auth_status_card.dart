@@ -259,20 +259,21 @@ class AuthStatusCard extends StatelessWidget {
     return ListenableBuilder(
       listenable: auth.statusNotifier,
       builder: (context, _) {
+        final c = AppThemeColors.of(context);
         final status = auth.statusNotifier.value;
         final hasSession = status.state == AuthAccessState.authenticated;
         return Container(
-          decoration: cardDecoration(),
+          decoration: cardDecoration(context: context),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     LucideIcons.shieldCheck,
                     size: 18,
-                    color: AppColors.accent,
+                    color: c.accent,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -291,12 +292,12 @@ class AuthStatusCard extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 2),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
                       child: Icon(
                         LucideIcons.alertTriangle,
                         size: 14,
-                        color: AppColors.danger,
+                        color: c.danger,
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -306,7 +307,7 @@ class AuthStatusCard extends StatelessWidget {
                         'Проверьте дату на устройстве или подключитесь '
                         'к интернету.',
                         style: theme.textTheme.bodySmall!.copyWith(
-                          color: AppColors.danger,
+                          color: c.danger,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -340,7 +341,7 @@ class AuthStatusCard extends StatelessWidget {
                   child: TextButton.icon(
                     key: const Key('delete_account_button'),
                     style: TextButton.styleFrom(
-                      foregroundColor: AppColors.danger,
+                      foregroundColor: c.danger,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     onPressed: () => _deleteAccount(context, auth),

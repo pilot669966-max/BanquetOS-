@@ -279,7 +279,7 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
       children: [
         Container(
-          decoration: cardDecoration(),
+          decoration: cardDecoration(context: context),
           padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

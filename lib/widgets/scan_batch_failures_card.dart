@@ -23,9 +23,10 @@ class ScanBatchFailuresCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -33,10 +34,10 @@ class ScanBatchFailuresCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 LucideIcons.alertTriangle,
                 size: 18,
-                color: AppColors.accentWarm,
+                color: c.accentWarm,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -75,7 +76,7 @@ class ScanBatchFailuresCard extends StatelessWidget {
                     Text(
                       failure.reason,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppColors.textSecondary,
+                        color: c.textSecondary,
                       ),
                     ),
                   ],

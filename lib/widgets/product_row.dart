@@ -16,6 +16,7 @@ class ProductRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final small = theme.textTheme.bodySmall!;
     final now = DateTime.now();
     final wastePercent = product.wastePercentFor(now);
@@ -35,10 +36,10 @@ class ProductRow extends StatelessWidget {
     return Container(
       decoration: cardShadowDecoration(),
       child: Material(
-        color: AppColors.card,
+        color: c.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(kRadiusCard),
-          side: kCardBorderSide,
+          side: BorderSide(color: c.cardBorder, width: 1),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(kRadiusCard),
@@ -63,13 +64,18 @@ class ProductRow extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 6),
-                      AppTheme.categoryBadgeWidget(product.category),
+                      AppTheme.categoryBadgeWidget(
+                        product.category,
+                        context: context,
+                      ),
                       const SizedBox(height: 6),
                       Text(
                         weightLine,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.weightAndMacros,
+                        style: AppTextStyles.weightAndMacros.copyWith(
+                          color: c.textSecondary,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       if (hasNoKbju)
@@ -79,14 +85,14 @@ class ProductRow extends StatelessWidget {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.categoryGroceryBg,
+                            color: c.categoryGroceryBg,
                             borderRadius: BorderRadius.circular(kRadiusBadge),
                           ),
                           child: Text(
                             'КБЖУ не задано',
                             style: AppTextStyles.weightAndMacros.copyWith(
                               fontWeight: FontWeight.w600,
-                              color: AppColors.textSecondary,
+                              color: c.textSecondary,
                             ),
                           ),
                         )
@@ -98,7 +104,9 @@ class ProductRow extends StatelessWidget {
                           'У ${AppFormats.number(product.carbs, decimals: 1)} на 100 г',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTextStyles.weightAndMacros,
+                          style: AppTextStyles.weightAndMacros.copyWith(
+                            color: c.textSecondary,
+                          ),
                         ),
                     ],
                   ),
@@ -118,27 +126,29 @@ class ProductRow extends StatelessWidget {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: AppColors.badgeAgreedBg,
+                              color: c.badgeAgreedBg,
                               borderRadius: BorderRadius.circular(kRadiusBadge),
                             ),
                             child: Text(
                               'Цена не указана',
                               style: AppTextStyles.weightAndMacros.copyWith(
-                                color: AppColors.badgeAgreedText,
+                                color: c.badgeAgreedText,
                               ),
                             ),
                           )
                         else
                           _PriceText(
                             AppFormats.money(product.price),
-                            style: AppTextStyles.priceLarge,
+                            style: AppTextStyles.priceLarge.copyWith(
+                              color: c.textPrimary,
+                            ),
                           ),
                         const SizedBox(height: 2),
                         _PriceText(
                           product.priceBase.label,
                           style: small.copyWith(
                             fontSize: 12,
-                            color: AppColors.textSecondary,
+                            color: c.textSecondary,
                           ),
                         ),
                         const SizedBox(height: 3),
@@ -146,12 +156,14 @@ class ProductRow extends StatelessWidget {
                           'Нетто-кг',
                           style: small.copyWith(
                             fontSize: 11,
-                            color: AppColors.textSecondary,
+                            color: c.textSecondary,
                           ),
                         ),
                         _PriceText(
                           AppFormats.money(pricePerKgNetto),
-                          style: AppTextStyles.priceAccent,
+                          style: AppTextStyles.priceAccent.copyWith(
+                            color: c.accent,
+                          ),
                         ),
                       ],
                     ),

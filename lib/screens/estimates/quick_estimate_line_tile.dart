@@ -102,10 +102,11 @@ class _QuickEstimateLineTileState extends State<QuickEstimateLineTile> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     final line = widget.line;
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -122,24 +123,24 @@ class _QuickEstimateLineTileState extends State<QuickEstimateLineTile> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: AppColors.accent.withValues(alpha: 0.12),
+                  color: c.accent.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(kRadiusBadge),
                 ),
                 child: Text(
                   line.category,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppColors.accent,
+                    color: c.accent,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
               Text(
                 'Выход: ${AppFormats.grams(line.yieldGrams)}',
-                style: theme.textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+                style: theme.textTheme.bodySmall?.copyWith(color: c.textSecondary),
               ),
               Text(
                 'Себестоимость: ${AppFormats.money(line.costPerPortion)}',
-                style: theme.textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+                style: theme.textTheme.bodySmall?.copyWith(color: c.textSecondary),
               ),
             ],
           ),
@@ -218,7 +219,7 @@ class QuickEstimateSummaryCard extends StatelessWidget {
     final summary = QuickEstimateSummary(lines: lines);
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: cardDecoration(),
+      decoration: cardDecoration(context: context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -248,10 +249,11 @@ class QuickEstimateSummaryCard extends StatelessWidget {
     bool emphasize = false,
   }) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Row(
       children: [
         Expanded(
-          child: Text(label, style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary)),
+          child: Text(label, style: theme.textTheme.bodyMedium?.copyWith(color: c.textSecondary)),
         ),
         Text(
           value,
@@ -280,16 +282,17 @@ class QuickEstimateEmptyMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppThemeColors.of(context);
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 40, color: AppColors.textSecondary),
+          Icon(icon, size: 40, color: c.textSecondary),
           const SizedBox(height: 16),
           Text(title, textAlign: TextAlign.center, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
-          Text(subtitle, textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: AppColors.textSecondary)),
+          Text(subtitle, textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: c.textSecondary)),
         ],
       ),
     );
