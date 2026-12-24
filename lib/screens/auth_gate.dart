@@ -1,4 +1,3 @@
-import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/auth_models.dart';
@@ -6,6 +5,7 @@ import '../models/entitlement.dart';
 import '../services/auth_service.dart';
 import '../services/entitlement_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/clock_tampered_banner.dart';
 import '../widgets/trial_banner.dart';
 import 'auth/auth_screen.dart';
@@ -261,7 +261,7 @@ class _AuthSplash extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(LucideIcons.chefHat, size: 48, color: AppColors.accent),
+            AppLogo(size: 72),
             SizedBox(height: 16),
             SizedBox(
               width: 24,
