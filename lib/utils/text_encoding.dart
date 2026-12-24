@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 /// Декодирование текста прайсов TXT/CSV: UTF-8, при неудаче — Windows-1251
 /// (частая кодировка выгрузок 1С и белорусских прайсов).
@@ -7,7 +8,11 @@ String decodeTextBytes(Uint8List bytes) {
   try {
     final text = utf8.decode(bytes);
     return text.startsWith('\uFEFF') ? text.substring(1) : text;
-  } on FormatException {
+  } on FormatException catch (e, st) {
+    // Не проглатываем ошибку молча: файл мог быть повреждён или не в CP1251.
+    debugPrint(
+      '[text_encoding] Ошибка декодирования UTF-8, fallback на Windows-1251: $e\n$st',
+    );
     return _decodeCp1251(bytes);
   }
 }

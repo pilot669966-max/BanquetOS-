@@ -188,32 +188,50 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
   double get _totalGross =>
       _ingredients.fold(0, (sum, draft) => sum + draft.gross);
 
-  /// Себестоимость 1 порции (BYN): продукты и полуфабрикаты с учётом ratio.
-  double get _cost {
-    final db = DatabaseService.instance;
-    final recipes = {for (final r in db.getRecipes()) r.id: r};
-    final products = {for (final p in db.getProducts()) p.id: p};
-    final now = DateTime.now();
-    var total = 0.0;
+  /// Временный рецепт из текущих черновиков для единого расчёта через
+  /// `recipe_resolver` (защита от циклов и лимита вложенности уже внутри).
+  Recipe _draftRecipe(Map<String, Recipe> recipes) {
+    final ingredients = <RecipeIngredient>[];
     for (final draft in _ingredients) {
       final netto = draft.netto;
       if (!netto.isFinite || netto <= 0) continue;
       final sub = draft.subRecipe;
       if (sub != null) {
-        final output = sub.finalOutputWeight;
-        if (!output.isFinite || output <= 0) continue;
-        final ratio = netto / output;
-        if (!ratio.isFinite) continue;
-        total += recipeCostPerPortion(sub, recipes, products, now) * ratio;
+        // Заглушка удалённого П/Ф тоже должна участвовать в развороте.
+        recipes.putIfAbsent(sub.id, () => sub);
+        ingredients.add(RecipeIngredient(
+          subRecipeId: sub.id,
+          productName: sub.name,
+          nettoGrams: netto,
+        ));
         continue;
       }
       final product = draft.product;
       if (product == null) continue;
-      final price = product.pricePerKgNettoFor(now);
-      if (!price.isFinite) continue;
-      total += price * netto / 1000;
+      ingredients.add(RecipeIngredient(
+        productId: product.id,
+        productName: product.name,
+        nettoGrams: netto,
+      ));
     }
-    return total.isFinite ? total : 0;
+    return Recipe(
+      id: widget.recipe?.id ?? '__draft__',
+      name: _nameCtrl.text,
+      ingredients: ingredients,
+    );
+  }
+
+  /// Себестоимость 1 порции (BYN) через единый разворот П/Ф.
+  double get _cost {
+    final db = DatabaseService.instance;
+    final recipes = {for (final r in db.getRecipes()) r.id: r};
+    final products = {for (final p in db.getProducts()) p.id: p};
+    return recipeCostPerPortion(
+      _draftRecipe(recipes),
+      recipes,
+      products,
+      DateTime.now(),
+    );
   }
 
   /// Потери при тепловой обработке (ужарка / уварка), 0–80 %.
@@ -257,42 +275,12 @@ class _RecipeEditScreenState extends State<RecipeEditScreen> {
     return 0;
   }
 
-  /// КБЖУ на 1 порцию: продукты и развёрнутые полуфабрикаты.
+  /// КБЖУ на 1 порцию через единый разворот П/Ф.
   ({double kcal, double protein, double fat, double carbs}) get _portionKbju {
     final db = DatabaseService.instance;
     final recipes = {for (final r in db.getRecipes()) r.id: r};
     final products = {for (final p in db.getProducts()) p.id: p};
-    var kcal = 0.0, protein = 0.0, fat = 0.0, carbs = 0.0;
-    for (final draft in _ingredients) {
-      final netto = draft.netto;
-      if (!netto.isFinite || netto <= 0) continue;
-      final sub = draft.subRecipe;
-      if (sub != null) {
-        final output = sub.finalOutputWeight;
-        if (!output.isFinite || output <= 0) continue;
-        final ratio = netto / output;
-        if (!ratio.isFinite) continue;
-        final kbju = recipeKbjuPerPortion(sub, recipes, products);
-        kcal += kbju.kcal * ratio;
-        protein += kbju.protein * ratio;
-        fat += kbju.fat * ratio;
-        carbs += kbju.carbs * ratio;
-        continue;
-      }
-      final product = draft.product;
-      if (product == null) continue;
-      final factor = netto / 100;
-      kcal += product.kcal * factor;
-      protein += product.protein * factor;
-      fat += product.fat * factor;
-      carbs += product.carbs * factor;
-    }
-    return (
-      kcal: kcal.isFinite ? kcal : 0,
-      protein: protein.isFinite ? protein : 0,
-      fat: fat.isFinite ? fat : 0,
-      carbs: carbs.isFinite ? carbs : 0,
-    );
+    return recipeKbjuPerPortion(_draftRecipe(recipes), recipes, products);
   }
 
   int get _noPriceCount {

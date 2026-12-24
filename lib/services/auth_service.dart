@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform, SocketException;
+import 'dart:io' show HttpDate, Platform, SocketException;
 import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import '../data/database_service.dart';
 import '../models/auth_models.dart';
+import 'entitlement_service.dart';
 import 'http_retry.dart';
 import 'keys_service.dart';
 
@@ -74,6 +76,7 @@ class AuthService {
     String? supabaseUrl,
     String? supabaseKey,
     String? workerBaseUrl,
+    bool enablePeriodicStatusCheck = false,
     this.trialDays = defaultTrialDays,
   })  : _storage = storage ?? const FlutterSecureStorage(aOptions: AndroidOptions()),
         // Приватный named-параметр нельзя передать из тестов (другая library),
@@ -86,10 +89,13 @@ class AuthService {
         // ignore: prefer_initializing_formals
         _supabaseKey = supabaseKey,
         // ignore: prefer_initializing_formals
-        _workerBaseUrl = workerBaseUrl;
+        _workerBaseUrl = workerBaseUrl,
+        // ignore: prefer_initializing_formals
+        _enablePeriodicStatusCheck = enablePeriodicStatusCheck;
 
   /// Единственный экземпляр для продакшена (см. Этап 4 — main.dart).
-  static final AuthService instance = AuthService();
+  static final AuthService instance =
+      AuthService(enablePeriodicStatusCheck: true);
 
   /// Длительность пробного периода по умолчанию.
   static const int defaultTrialDays = 14;
@@ -118,9 +124,15 @@ class AuthService {
   static const kTokenExpiresAtKey = 'auth_token_expires_at';
   static const kDeviceIdKey = 'auth_device_id';
   static const kSubscriptionKey = 'auth_subscription_json';
+  static const kPendingLocalWipeKey = 'auth_pending_local_wipe';
+  static const kServerTimeAtKey = 'auth_server_time_at';
+  static const kServerTimeLocalAtKey = 'auth_server_time_local_at';
 
   /// Запас до истечения access-токена, после которого нужен refresh.
   static const Duration tokenRefreshLeeway = Duration(seconds: 30);
+
+  /// Интервал фоновой перепроверки триала/анти-чита (если включена).
+  static const Duration statusCheckInterval = Duration(minutes: 5);
 
   final FlutterSecureStorage _storage;
   final http.Client? _client;
@@ -128,6 +140,7 @@ class AuthService {
   final String? _supabaseUrl;
   final String? _supabaseKey;
   final String? _workerBaseUrl;
+  final bool _enablePeriodicStatusCheck;
   final int trialDays;
 
   /// Реактивный статус доступа — слушают AuthGate и UI-карточки.
@@ -153,6 +166,12 @@ class AuthService {
   // Запоминать ли сессию в secure storage (флаг «Запомнить меня»).
   // Действует и для последующих refresh, пока сессия активна.
   bool _rememberSession = true;
+  DateTime? _serverTimeAt;
+  DateTime? _serverTimeLocalAt;
+  bool _localWipePending = false;
+  Future<AuthResult>? _signInInFlight;
+  Future<AuthResult>? _replaceDeviceInFlight;
+  Timer? _statusTimer;
 
   bool get isReady => _ready;
 
@@ -164,9 +183,14 @@ class AuthService {
   /// ID пользователя Supabase (null, если сессии нет или он неизвестен).
   String? get userId => isLoggedIn ? _userId : null;
 
-  int get trialDaysLeft => trialDaysLeftAt(_trialStartedAt, now: _now(), trialDays: trialDays);
+  /// Остаток триала считается по серверному времени, если оно уже известно.
+  int get trialDaysLeft =>
+      trialDaysLeftAt(_trialStartedAt, now: _effectiveNow(), trialDays: trialDays);
 
   String? get userEmail => _userEmail;
+
+  /// Осталась ли незавершённая локальная очистка после удаления аккаунта.
+  bool get hasPendingLocalWipe => _localWipePending;
 
   SubscriptionInfo? get subscription => _subscription;
 
@@ -250,6 +274,7 @@ class AuthService {
       if (isLoggedIn) _offline = true;
       _ready = true;
       _emit();
+      _startPeriodicStatusCheck();
       return;
     }
     // Постоянный ID устройства: генерируем один раз и храним в secure storage.
@@ -260,8 +285,9 @@ class AuthService {
         await _writeSecure(kDeviceIdKey, id);
       } catch (_) {}
     }
-    // Анти-чит: перевод системных часов назад более чем на 10 минут.
-    final now = _now().toUtc();
+    // Анти-чит: перевод системных часов назад более чем на 10 минут
+    // (отсчёт по серверному времени, если оно уже известно).
+    final now = _effectiveNow();
     final lastSeen = _lastSeenAt;
     if (lastSeen != null && lastSeen.difference(now) > clockTolerance) {
       _clockTampered = true;
@@ -277,9 +303,9 @@ class AuthService {
         } catch (_) {}
       }
     }
-    // Авто-старт триала при первом запуске.
+    // Авто-старт триала при первом запуске (по серверному времени, если есть).
     if (_trialStartedAt == null) {
-      _trialStartedAt = _now();
+      _trialStartedAt = _effectiveNow();
       try {
         await _writeSecure(
           kTrialStartedAtKey,
@@ -287,8 +313,100 @@ class AuthService {
         );
       } catch (_) {}
     }
+    // Если прошлая очистка после удаления аккаунта не завершилась — повторяем.
+    if (_localWipePending) {
+      await retryPendingLocalWipe();
+    }
     _ready = true;
     _emit();
+    _startPeriodicStatusCheck();
+  }
+
+  /// Останавливает фоновые таймеры (например, при закрытии приложения/в тестах).
+  void dispose() {
+    _statusTimer?.cancel();
+    _statusTimer = null;
+  }
+
+  void _startPeriodicStatusCheck() {
+    if (!_enablePeriodicStatusCheck || _statusTimer != null) return;
+    _statusTimer = Timer.periodic(statusCheckInterval, (_) {
+      // Перепроверяем актуальность триала/анти-чита без доверия только
+      // локальным часам: используется серверная поправка времени.
+      refreshTrialStatus();
+    });
+  }
+
+  /// Публичная перепроверка статуса (таймер, возврат приложения в фокус).
+  /// Обновляет анти-чит по эффективному (серверному) времени и, при
+  /// необходимости, запускает refresh access-токена.
+  Future<void> refreshTrialStatus() async {
+    final now = _effectiveNow();
+    final lastSeen = _lastSeenAt;
+    if (lastSeen != null && lastSeen.difference(now) > clockTolerance) {
+      if (!_clockTampered) {
+        _clockTampered = true;
+        _emit();
+      }
+      return;
+    }
+    if (lastSeen == null || now.isAfter(lastSeen)) {
+      _lastSeenAt = now;
+      try {
+        await _writeSecure(kLastSeenAtKey, now.toIso8601String());
+      } catch (_) {}
+    }
+    if (_clockTampered) _clockTampered = false;
+    _emit();
+    if (isLoggedIn &&
+        _isAccessTokenExpired() &&
+        (_refreshToken ?? '').isNotEmpty) {
+      await ensureTokenStatus();
+    }
+  }
+
+  /// Эффективное «сейчас» с поправкой на последнее известное серверное время.
+  /// Если серверное время неизвестно — локальные часы.
+  DateTime _effectiveNow() {
+    final serverAt = _serverTimeAt;
+    final localAt = _serverTimeLocalAt;
+    if (serverAt != null && localAt != null) {
+      final elapsed = _now().toUtc().difference(localAt);
+      // Отрицательный сдвиг (часы назад) не откатывает эффективное время.
+      final clamped = elapsed.isNegative ? Duration.zero : elapsed;
+      return serverAt.toUtc().add(clamped);
+    }
+    return _now().toUtc();
+  }
+
+  /// Запоминает серверное время ответа (HTTP Date) и локальный момент его
+  /// получения; перспективно сохраняет в secure storage.
+  Future<void> _recordServerTime(DateTime serverTimeUtc) async {
+    final serverUtc = serverTimeUtc.toUtc();
+    final localNow = _now().toUtc();
+    _serverTimeAt = serverUtc;
+    _serverTimeLocalAt = localNow;
+    try {
+      await _writeSecure(kServerTimeAtKey, serverUtc.toIso8601String());
+      await _writeSecure(
+        kServerTimeLocalAtKey,
+        localNow.toIso8601String(),
+      );
+    } catch (_) {}
+    // Серверное время — эталон анти-чита: last_seen «из будущего» означает
+    // перевод системных часов назад.
+    final lastSeen = _lastSeenAt;
+    if (lastSeen != null && lastSeen.difference(serverUtc) > clockTolerance) {
+      if (!_clockTampered) {
+        _clockTampered = true;
+        _emit();
+      }
+    } else if (lastSeen == null || serverUtc.isAfter(lastSeen)) {
+      _lastSeenAt = serverUtc;
+      try {
+        await _writeSecure(kLastSeenAtKey, serverUtc.toIso8601String());
+      } catch (_) {}
+    }
   }
 
   /// Читает все ключи во временные переменные и применяет только после
@@ -303,6 +421,9 @@ class AuthService {
     final lastSeenRaw = await _readSecure(kLastSeenAtKey);
     final deviceIdRaw = await _readSecure(kDeviceIdKey);
     final subscriptionRaw = await _readSecure(kSubscriptionKey);
+    final pendingWipeRaw = await _readSecure(kPendingLocalWipeKey);
+    final serverTimeRaw = await _readSecure(kServerTimeAtKey);
+    final serverTimeLocalRaw = await _readSecure(kServerTimeLocalAtKey);
     _sessionToken = token;
     _userEmail = email;
     _refreshToken =
@@ -331,6 +452,21 @@ class AuthService {
     _lastSeenAt = (lastSeenRaw != null && lastSeenRaw.isNotEmpty)
         ? DateTime.tryParse(lastSeenRaw)
         : null;
+    _localWipePending = pendingWipeRaw == 'true' || pendingWipeRaw == '1';
+    final parsedServerAt = (serverTimeRaw != null && serverTimeRaw.isNotEmpty)
+        ? DateTime.tryParse(serverTimeRaw)
+        : null;
+    final parsedServerLocal =
+        (serverTimeLocalRaw != null && serverTimeLocalRaw.isNotEmpty)
+            ? DateTime.tryParse(serverTimeLocalRaw)
+            : null;
+    if (parsedServerAt != null && parsedServerLocal != null) {
+      _serverTimeAt = parsedServerAt.toUtc();
+      _serverTimeLocalAt = parsedServerLocal.toUtc();
+    } else {
+      _serverTimeAt = null;
+      _serverTimeLocalAt = null;
+    }
   }
 
   // ---------- Онлайн: Supabase Auth REST ----------
@@ -338,6 +474,24 @@ class AuthService {
   /// Вход по email+паролю через воркер: POST {base}/auth/login.
   /// [rememberMe] == false — сессия не сохраняется в secure storage.
   Future<AuthResult> signIn(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) {
+    // In-flight guard: повторный вызов во время входа возвращает тот же Future
+    // и не создаёт гонку/второй запрос.
+    final inFlight = _signInInFlight;
+    if (inFlight != null) return inFlight;
+    late final Future<AuthResult> future;
+    future = _signInRequest(email, password, rememberMe: rememberMe)
+        .whenComplete(() {
+      if (identical(_signInInFlight, future)) _signInInFlight = null;
+    });
+    _signInInFlight = future;
+    return future;
+  }
+
+  Future<AuthResult> _signInRequest(
     String email,
     String password, {
     bool rememberMe = true,
@@ -383,6 +537,25 @@ class AuthService {
 
   /// Замена устройства: POST {base}/auth/replace-device.
   Future<AuthResult> replaceDevice(
+    String email,
+    String password, {
+    bool rememberMe = true,
+  }) {
+    // In-flight guard, аналогично signIn.
+    final inFlight = _replaceDeviceInFlight;
+    if (inFlight != null) return inFlight;
+    late final Future<AuthResult> future;
+    future = _replaceDeviceRequest(email, password, rememberMe: rememberMe)
+        .whenComplete(() {
+      if (identical(_replaceDeviceInFlight, future)) {
+        _replaceDeviceInFlight = null;
+      }
+    });
+    _replaceDeviceInFlight = future;
+    return future;
+  }
+
+  Future<AuthResult> _replaceDeviceRequest(
     String email,
     String password, {
     bool rememberMe = true,
@@ -546,7 +719,13 @@ class AuthService {
     }
     final refreshToken = _refreshToken;
     if (refreshToken == null || refreshToken.isEmpty) {
-      _markOffline(_sessionEpoch);
+      final epoch = _sessionEpoch;
+      // Без refresh-токена сессию нельзя подтвердить онлайн: если срок
+      // неизвестен (expiresAt == null) или истёк — очищаем её.
+      if (_isTokenExpired()) {
+        return _invalidateSession(epoch);
+      }
+      _markOffline(epoch);
       return Future.value(TokenRefreshStatus.expired);
     }
     final inFlight = _refreshInFlight;
@@ -658,6 +837,14 @@ class AuthService {
     // auth_trial_started_at и auth_last_seen_at не удаляем:
     // выход из аккаунта не должен сбрасывать триал и анти-чит часов.
     await _clearStoredSession();
+    // Чувствительные/сервисные ключи (kitchen_code, sync_worker_url,
+    // supabase_*) очищаем через KeysService, чтобы они не перешли
+    // следующему пользователю на устройстве.
+    try {
+      await KeysService.instance.clearSensitiveKeys();
+    } catch (e) {
+      debugPrint('[AuthService] signOut: ошибка очистки ключей: $e');
+    }
     _emit();
   }
 
@@ -807,13 +994,65 @@ class AuthService {
   }
 
   /// Очистка сессии после подтверждённого удаления аккаунта: без вызова
-  /// /auth/logout, с сохранением триала, last_seen и device_id.
+  /// /auth/logout, с сохранением триала, последнего server/last_seen и
+  /// device_id. Затем централизованный локальный wipe (БД, entitlement-кеш,
+  /// чувствительные ключи) с persist-флагом повтора.
   Future<void> _clearSessionAfterDelete() async {
     _sessionEpoch++;
     _refreshInFlight = null;
     _resetSessionFields();
     await _clearStoredSession();
+    await _wipeLocalData();
     _emit();
+  }
+
+  /// Повтор незавершённой локальной очистки после удаления аккаунта.
+  /// Возвращает true, если очистка завершена полностью.
+  Future<bool> retryPendingLocalWipe() async {
+    if (!_localWipePending) return true;
+    return _wipeLocalData();
+  }
+
+  /// Централизованный локальный wipe: флаг повтора фиксируется в secure
+  /// storage ДО очистки, шаги независимы (сбой одного не отменяет остальные),
+  /// флаг снимается только после успешного выполнения всех шагов.
+  Future<bool> _wipeLocalData() async {
+    _localWipePending = true;
+    try {
+      await _writeSecure(kPendingLocalWipeKey, 'true');
+    } catch (e) {
+      debugPrint('[AuthService] wipe: не удалось сохранить флаг повтора: $e');
+    }
+    var ok = true;
+    try {
+      await DatabaseService.instance.clearAllData();
+    } catch (e) {
+      ok = false;
+      debugPrint('[AuthService] wipe: ошибка очистки БД: $e');
+    }
+    try {
+      await EntitlementService.instance.reset();
+    } catch (e) {
+      ok = false;
+      debugPrint('[AuthService] wipe: ошибка сброса entitlement: $e');
+    }
+    try {
+      final cleared = await KeysService.instance.clearSensitiveKeys();
+      if (!cleared) ok = false;
+    } catch (e) {
+      ok = false;
+      debugPrint('[AuthService] wipe: ошибка очистки ключей: $e');
+    }
+    if (ok) {
+      try {
+        await _deleteSecure(kPendingLocalWipeKey);
+        _localWipePending = false;
+      } catch (e) {
+        ok = false;
+        debugPrint('[AuthService] wipe: не удалось снять флаг повтора: $e');
+      }
+    }
+    return ok && !_localWipePending;
   }
 
   String? _deleteErrorCode(Map<String, dynamic>? data) {
@@ -946,17 +1185,19 @@ class AuthService {
   }
 
   /// Строгая проверка локального срока токена (без запаса) — для офлайн-веток.
+  /// Сессия без срока (`expiresAt == null`) не считается бессрочной: офлайн
+  /// её нельзя подтвердить, поэтому она трактуется как истёкшая.
   bool _isTokenExpired() {
     final expiresAt = _tokenExpiresAt;
-    if (expiresAt == null) return false;
-    return !_now().toUtc().isBefore(expiresAt);
+    if (expiresAt == null) return true;
+    return !_effectiveNow().isBefore(expiresAt);
   }
 
   bool _isAccessTokenExpired() {
     final expiresAt = _tokenExpiresAt;
-    if (expiresAt == null) return false;
+    if (expiresAt == null) return true;
     final threshold = expiresAt.subtract(tokenRefreshLeeway);
-    return !_now().toUtc().isBefore(threshold);
+    return !_effectiveNow().isBefore(threshold);
   }
 
   Future<TokenRefreshStatus> _refreshAccessToken(
@@ -1083,7 +1324,8 @@ class AuthService {
     }
     final expiresIn = data['expires_in'];
     if (expiresIn is num) {
-      return _now().toUtc().add(Duration(milliseconds: (expiresIn * 1000).round()));
+      return _effectiveNow()
+          .add(Duration(milliseconds: (expiresIn * 1000).round()));
     }
     return null;
   }
@@ -1102,7 +1344,7 @@ class AuthService {
   /// Обновляет максимальное видимое время: если часы переведены назад
   /// более чем на 10 минут — помечает статус как подделанный.
   Future<void> _touchLastSeen() async {
-    final now = _now().toUtc();
+    final now = _effectiveNow();
     final lastSeen = _lastSeenAt;
     if (lastSeen != null && lastSeen.difference(now) > clockTolerance) {
       _clockTampered = true;
@@ -1165,6 +1407,15 @@ class AuthService {
       label: label,
       retries: 0,
     );
+    // Серверное время из заголовка Date — привязка триала/анти-чита к серверу.
+    final dateHeader = response.headers['date'];
+    if (dateHeader != null && dateHeader.isNotEmpty) {
+      try {
+        await _recordServerTime(HttpDate.parse(dateHeader));
+      } catch (_) {
+        // Некорректный заголовок Date игнорируем — работаем по локальным часам.
+      }
+    }
     if (notifyOnline &&
         response.statusCode >= 200 &&
         response.statusCode < 300) {

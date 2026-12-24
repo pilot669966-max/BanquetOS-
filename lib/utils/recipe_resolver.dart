@@ -19,7 +19,8 @@ class ResolvedRecipeIngredient {
 
 /// Рекурсивно разворачивает ингредиенты рецепта до базовых продуктов.
 /// Полуфабрикаты умножаются на коэффициент закладки
-/// `requiredSubRecipeGrams / subRecipe.finalOutputWeight`.
+/// `requiredSubRecipeGrams / subRecipe.outputWeightGrams` (выход, который
+/// показывает UI: ручной `yieldGrams` или расчётный `finalOutputWeight`).
 /// [depth] — текущий уровень вложенности (0 для самого блюда),
 /// [visiting] — цепочка id для защиты от циклов.
 List<ResolvedRecipeIngredient> resolveRecipeIngredients(
@@ -50,7 +51,7 @@ List<ResolvedRecipeIngredient> resolveRecipeIngredients(
     if (chain.contains(subId)) continue;
     final sub = recipes[subId];
     if (sub == null) continue;
-    final output = sub.finalOutputWeight;
+    final output = sub.outputWeightGrams;
     if (!output.isFinite || output <= 0) continue;
     final ratio = netto / output;
     if (!ratio.isFinite || ratio <= 0) continue;

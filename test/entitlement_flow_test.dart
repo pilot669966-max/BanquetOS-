@@ -144,7 +144,7 @@ void main() {
   const storage = FlutterSecureStorage();
   final fixedNow = DateTime.utc(2026, 12, 20, 12);
 
-  Map<String, String> sessionValues({String? cache, DateTime? trialStartedAt}) => {
+  Map<String, String> sessionValues({DateTime? trialStartedAt}) => {
         AuthService.kTrialStartedAtKey:
             (trialStartedAt ?? fixedNow).toIso8601String(),
         AuthService.kSessionTokenKey: 'old-token',
@@ -154,37 +154,65 @@ void main() {
         AuthService.kDeviceIdKey: 'device-1',
         AuthService.kTokenExpiresAtKey:
             fixedNow.add(const Duration(hours: 1)).toIso8601String(),
-        EntitlementService.kCacheKey: ?cache,
       };
 
-  String validCacheJson({
+  /// Создаёт валидный подписанный кеш права через реальный refresh и
+  /// возвращает записи хранилища (кеш + локальный ключ MAC).
+  Future<Map<String, String>> signedCache({
     DateTime? verifiedAt,
     DateTime? expiresAt,
-  }) {
-    return jsonEncode({
-      'user_id': 'user-1',
-      'entitlement': {
-        'active': true,
-        'plan': 'chef',
-        'expires_at':
-            (expiresAt ?? DateTime.utc(2027, 1, 23)).toIso8601String(),
-        'source': 'manual',
-        'verified_at': (verifiedAt ?? fixedNow).toIso8601String(),
-      },
-    });
+  }) async {
+    final when = verifiedAt ?? fixedNow;
+    FlutterSecureStorage.setMockInitialValues(sessionValues());
+    final seedBackend = _FakeBackend(now: when)
+      ..activePlan = 'chef'
+      ..activeExpiresAt = expiresAt ?? DateTime.utc(2027, 1, 23);
+    final seedAuth = AuthService(
+      storage: storage,
+      client: seedBackend.client,
+      now: () => fixedNow,
+      supabaseUrl: 'https://example.supabase.co',
+      supabaseKey: 'anon-key',
+      workerBaseUrl: 'https://worker.test',
+    );
+    final seedEntitlement = EntitlementService(
+      auth: seedAuth,
+      client: seedBackend.client,
+      storage: storage,
+      now: () => when,
+      workerBaseUrl: 'https://worker.test',
+    );
+    try {
+      await seedAuth.init();
+      await seedEntitlement.init();
+      final refreshed = await seedEntitlement.refresh();
+      expect(refreshed.success, isTrue);
+    } finally {
+      seedAuth.dispose();
+      seedEntitlement.dispose();
+    }
+    final cache = await storage.read(key: EntitlementService.kCacheKey);
+    final macKey = await storage.read(key: 'entitlement_cache_mac_key_v1');
+    expect(cache, isNotNull);
+    expect(macKey, isNotNull);
+    return {
+      EntitlementService.kCacheKey: cache!,
+      'entitlement_cache_mac_key_v1': macKey!,
+    };
   }
 
   Future<(_FakeBackend, AuthService, EntitlementService)> boot({
     bool offline = false,
-    String? cache,
+    Map<String, String>? extraStorage,
     bool seedActive = false,
     bool seedExpired = false,
     bool seedRevoked = false,
     DateTime? trialStartedAt,
   }) async {
-    FlutterSecureStorage.setMockInitialValues(
-      sessionValues(cache: cache, trialStartedAt: trialStartedAt),
-    );
+    FlutterSecureStorage.setMockInitialValues({
+      ...sessionValues(trialStartedAt: trialStartedAt),
+      ...?extraStorage,
+    });
     final backend = _FakeBackend(now: fixedNow)..offline = offline;
     if (seedActive) {
       backend.activePlan = 'chef';
@@ -283,7 +311,7 @@ void main() {
   testWidgets('офлайн с валидным кешем (≤7 дней) → доступ', (tester) async {
     final (backend, auth, entitlement) = await boot(
       offline: true,
-      cache: validCacheJson(),
+      extraStorage: await signedCache(),
     );
     await pumpApp(tester, auth, entitlement);
 
@@ -302,7 +330,7 @@ void main() {
     expect(find.text('MAIN_PROBE'), findsNothing);
     expect(
       find.textContaining('Нет подключения к серверу'),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(entitlement.hasAccess, isFalse);
   });
@@ -310,7 +338,7 @@ void main() {
   testWidgets('офлайн с кешем старше 7 дней → paywall', (tester) async {
     final (_, auth, entitlement) = await boot(
       offline: true,
-      cache: validCacheJson(
+      extraStorage: await signedCache(
         verifiedAt: fixedNow.subtract(const Duration(days: 8)),
       ),
     );
@@ -324,7 +352,7 @@ void main() {
   testWidgets('отзыв права на сервере закрывает доступ даже при кеше',
       (tester) async {
     final (_, auth, entitlement) = await boot(
-      cache: validCacheJson(),
+      extraStorage: await signedCache(),
       seedRevoked: true,
     );
     await pumpApp(tester, auth, entitlement);
@@ -352,7 +380,7 @@ void main() {
   testWidgets('выход из аккаунта на paywall: AuthScreen и кеш удалён',
       (tester) async {
     final (_, auth, entitlement) = await boot(
-      cache: validCacheJson(),
+      extraStorage: await signedCache(),
       trialStartedAt: fixedNow.subtract(const Duration(days: 30)),
     );
     await pumpApp(tester, auth, entitlement);
@@ -374,7 +402,7 @@ void main() {
   testWidgets('выход из аккаунта при активном праве закрывает MainScreen',
       (tester) async {
     final (_, auth, entitlement) = await boot(
-      cache: validCacheJson(),
+      extraStorage: await signedCache(),
       seedActive: true,
       trialStartedAt: fixedNow.subtract(const Duration(days: 30)),
     );

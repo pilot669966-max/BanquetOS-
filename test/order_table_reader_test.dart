@@ -107,14 +107,14 @@ void main() {
   });
 
   group('readOrderTable XLSX', () {
-    test('первый непустой лист, пустые ячейки и TSV', () async {
+    test('объединяет все непустые листы, пустые ячейки и TSV', () async {
       final bytes = _buildXlsx();
       final data = await readOrderTable(bytes, 'order.xlsx');
       final lines = data.text.split('\n');
       expect(lines.first, 'Блюдо\tПорции\tЦена');
       expect(lines[1], 'Салат Цезарь\t\t25.5');
       expect(lines[2], 'Борщ\t10\t12,5');
-      expect(data.text, isNot(contains('Не должно попасть')));
+      expect(data.text, contains('Не должно попасть'));
     });
 
     test('пустая книга — FormatException', () async {

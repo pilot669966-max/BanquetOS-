@@ -34,7 +34,7 @@ void main() {
       expect(item.name, '');
       expect(item.category, Product.defaultCategory);
       expect(item.unit, ProductUnit.kilogram);
-      expect(item.quantity, 1);
+      expect(item.quantity, 0.0);
       expect(item.pricePerUnit, 0);
       expect(item.totalWeightGrams, isNull);
     });
@@ -44,7 +44,7 @@ void main() {
       expect(item.name, '');
       expect(item.category, Product.defaultCategory);
       expect(item.unit, ProductUnit.kilogram);
-      expect(item.quantity, 1);
+      expect(item.quantity, 0.0);
       expect(item.pricePerUnit, 0);
       expect(item.totalWeightGrams, isNull);
     });

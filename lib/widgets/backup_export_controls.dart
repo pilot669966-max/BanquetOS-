@@ -13,6 +13,37 @@ import '../data/database_service.dart';
 import '../services/backup_export_service.dart';
 import '../theme/app_theme.dart';
 
+/// Проверяет метаданные и структуру файла бэкапа перед импортом.
+/// Возвращает текст ошибки для пользователя или null, если файл подходит.
+String? _validateBackupPayload(Map<String, dynamic> data) {
+  final meta = data['_meta'];
+  if (meta is! Map || meta['app'] != backupAppName) {
+    return 'Файл не является резервной копией BanquetOS';
+  }
+  if (meta['formatVersion'] != backupFormatVersion) {
+    return 'Несовместимая версия формата резервной копии';
+  }
+  for (final key in backupCollectionKeys) {
+    if (data[key] is! List) return 'Некорректная структура резервной копии';
+  }
+  if (data['settings'] is! Map) {
+    return 'Некорректная структура резервной копии';
+  }
+  return null;
+}
+
+/// Копия данных бэкапа без служебного `settings.lastSyncAt`: время последней
+/// синхронизации привязано к устройству и не должно приходить из файла.
+Map<String, dynamic> _stripBackupServiceSettings(Map<String, dynamic> data) {
+  final result = Map<String, dynamic>.of(data);
+  final settings = data['settings'];
+  if (settings is Map) {
+    result['settings'] =
+        Map<String, dynamic>.from(settings)..remove('lastSyncAt');
+  }
+  return result;
+}
+
 /// Кнопки «Экспорт JSON» / «Импорт JSON» с пояснением перед экспортом.
 class BackupExportControls extends StatefulWidget {
   const BackupExportControls({super.key});
@@ -128,6 +159,11 @@ class _BackupExportControlsState extends State<BackupExportControls> {
         _snack('Файл поврежден: не удалось разобрать JSON');
         return;
       }
+      final validationError = _validateBackupPayload(data);
+      if (validationError != null) {
+        _snack(validationError);
+        return;
+      }
       final exportedAt = parseBackupExportedAt(data);
       final copyDateLine = exportedAt == null
           ? ''
@@ -155,7 +191,9 @@ class _BackupExportControlsState extends State<BackupExportControls> {
         ),
       );
       if (confirmed != true || !mounted) return;
-      final applied = await DatabaseService.instance.mergeAll(data);
+      final applied = await DatabaseService.instance.mergeAll(
+        _stripBackupServiceSettings(data),
+      );
       if (!mounted) return;
       _snack('Импорт завершен, применено записей: $applied');
     } catch (_) {

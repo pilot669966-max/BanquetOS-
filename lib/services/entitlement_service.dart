@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -42,6 +43,10 @@ class EntitlementService {
   /// Ключ офлайн-кеша в secure storage.
   static const kCacheKey = 'entitlement_cache_json';
 
+  /// Ключ локального секрета для MAC офлайн-кеша.
+  static const _kCacheMacKey = 'entitlement_cache_mac_key_v1';
+  static const _kCacheMacVersion = 1;
+
   /// Максимальный срок доверия офлайн-кешу (правило M0).
   static const Duration offlineAllowance = Duration(days: 7);
 
@@ -62,6 +67,13 @@ class EntitlementService {
   bool _initialized = false;
   bool _wasLoggedIn = false;
   String? _lastAuthUserId;
+  Future<void> _resetChain = Future<void>.value();
+
+  /// Эпоха сессии: увеличивается при сбросе/смене пользователя,
+  /// чтобы отбрасывать устаревшие ответы сети и кеша.
+  int _epoch = 0;
+  Future<EntitlementResult>? _refreshInFlight;
+  Future<EntitlementResult>? _activateInFlight;
 
   EntitlementSnapshot get snapshot => stateNotifier.value;
 
@@ -78,7 +90,9 @@ class EntitlementService {
     if (_initialized) return;
     _initialized = true;
     if (!_auth.isLoggedIn) return;
+    final epoch = _epoch;
     await _loadCache();
+    if (epoch != _epoch) return;
     final ent = _cached;
     if (ent == null) return;
     final now = _now().toUtc();
@@ -105,7 +119,18 @@ class EntitlementService {
 
   /// Подтверждает статус на сервере. При сетевом сбое/5xx/429 отдаёт
   /// валидный офлайн-кеш (не более 7 дней), иначе закрывает доступ.
-  Future<EntitlementResult> refresh() async {
+  Future<EntitlementResult> refresh() {
+    final existing = _refreshInFlight;
+    if (existing != null) return existing;
+    late final Future<EntitlementResult> future;
+    future = _doRefresh().whenComplete(() {
+      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    });
+    _refreshInFlight = future;
+    return future;
+  }
+
+  Future<EntitlementResult> _doRefresh() async {
     _initialized = true;
     if (!_auth.isLoggedIn) {
       await reset();
@@ -114,19 +139,24 @@ class EntitlementService {
         errorCode: 'UNAUTHORIZED',
       );
     }
+    final epoch = _epoch;
 
     final response = await _authorizedSend(
       label: 'entitlement',
       send: (headers) => _get(Uri.parse('$_workerBase/v1/entitlement'), headers),
     );
+    if (epoch != _epoch) return _staleResult();
 
     if (response.network) {
       return _offlineFallback(
         message: 'Нет подключения к серверу',
         errorCode: 'NETWORK_ERROR',
+        epoch: epoch,
       );
     }
     if (response.unauthorized) {
+      // 401 означает отзыв/истечение сессии: кеш нельзя использовать как офлайн-active.
+      await reset();
       _emit(const EntitlementSnapshot.none(
         errorCode: 'UNAUTHORIZED',
         errorMessage: 'Сессия истекла',
@@ -144,11 +174,13 @@ class EntitlementService {
         return _offlineFallback(
           message: 'Некорректный ответ сервера',
           errorCode: 'SERVER_ERROR',
+          epoch: epoch,
         );
       }
       final now = _now().toUtc();
       final verified = ent.copyWith(verifiedAt: now);
       await _saveCache(verified);
+      if (epoch != _epoch) return _staleResult();
       final status = verified.statusAt(now);
       final snap = EntitlementSnapshot(
         status: status,
@@ -176,12 +208,14 @@ class EntitlementService {
       return _offlineFallback(
         message: parsed.message ?? 'Слишком много запросов, попробуйте позже',
         errorCode: parsed.code ?? 'RATE_LIMITED',
+        epoch: epoch,
       );
     }
     if (res.statusCode >= 500) {
       return _offlineFallback(
         message: parsed.message ?? 'Сервер временно недоступен',
         errorCode: parsed.code ?? 'SERVER_ERROR',
+        epoch: epoch,
       );
     }
     if (res.statusCode == 403) {
@@ -205,7 +239,18 @@ class EntitlementService {
   }
 
   /// Активирует лицензионный ключ через `POST /v1/entitlement/activate`.
-  Future<EntitlementResult> activate(String licenseKey) async {
+  Future<EntitlementResult> activate(String licenseKey) {
+    final existing = _activateInFlight;
+    if (existing != null) return existing;
+    late final Future<EntitlementResult> future;
+    future = _doActivate(licenseKey).whenComplete(() {
+      if (identical(_activateInFlight, future)) _activateInFlight = null;
+    });
+    _activateInFlight = future;
+    return future;
+  }
+
+  Future<EntitlementResult> _doActivate(String licenseKey) async {
     final key = licenseKey.trim();
     if (key.isEmpty) {
       return const EntitlementResult.fail(
@@ -219,6 +264,7 @@ class EntitlementService {
         errorCode: 'UNAUTHORIZED',
       );
     }
+    final epoch = _epoch;
 
     final body = jsonEncode({
       'license_key': key,
@@ -232,6 +278,7 @@ class EntitlementService {
         body,
       ),
     );
+    if (epoch != _epoch) return _staleResult();
 
     if (response.network) {
       return const EntitlementResult.fail(
@@ -258,6 +305,7 @@ class EntitlementService {
       final now = _now().toUtc();
       final verified = ent.copyWith(verifiedAt: now);
       await _saveCache(verified);
+      if (epoch != _epoch) return _staleResult();
       final status = verified.statusAt(now);
       final snap = EntitlementSnapshot(
         status: status,
@@ -287,16 +335,31 @@ class EntitlementService {
   }
 
   /// Сбрасывает память и кеш на устройстве (выход из аккаунта).
-  Future<void> reset() async {
+  /// Вызовы сериализуются, чтобы параллельные delete не перемешивались.
+  Future<void> reset() {
+    _epoch++;
+    _refreshInFlight = null;
+    _activateInFlight = null;
     _cached = null;
-    try {
-      await _storage.delete(key: kCacheKey).timeout(_storageTimeout);
-    } catch (_) {}
     _emit(const EntitlementSnapshot.none());
+    final next = _resetChain.then((_) async {
+      try {
+        await _storage.delete(key: kCacheKey).timeout(_storageTimeout);
+      } catch (_) {}
+    });
+    _resetChain = next;
+    return next;
   }
 
   void dispose() {
     _auth.statusNotifier.removeListener(_handleAuthStatus);
+  }
+
+  EntitlementResult _staleResult() {
+    return const EntitlementResult.fail(
+      'Запрос устарел',
+      errorCode: 'STALE',
+    );
   }
 
   // ---------- Внутреннее ----------
@@ -311,13 +374,13 @@ class EntitlementService {
       _wasLoggedIn = false;
       _lastAuthUserId = null;
       // Выход/инвалидация сессии (в т.ч. лимит устройств) — кеш сбрасывается.
-      reset();
+      unawaited(reset());
       return;
     }
     if (loggedIn && userChanged) {
       _lastAuthUserId = userId;
       _wasLoggedIn = true;
-      reset();
+      unawaited(reset());
       return;
     }
     _wasLoggedIn = loggedIn;
@@ -331,8 +394,11 @@ class EntitlementService {
   Future<EntitlementResult> _offlineFallback({
     required String message,
     String? errorCode,
+    required int epoch,
   }) async {
+    if (epoch != _epoch) return _staleResult();
     if (_cached == null) await _loadCache();
+    if (epoch != _epoch) return _staleResult();
     final ent = _cached;
     final now = _now().toUtc();
     if (ent != null && ent.isUsableAt(now, maxAge: offlineAllowance)) {
@@ -405,9 +471,8 @@ class EntitlementService {
     }
     if (res.statusCode == 401) {
       final refreshed = await _auth.ensureTokenStatus(force: true);
-      if (refreshed == TokenRefreshStatus.networkError) {
-        return const _AuthSendResult.network();
-      }
+      // 401 уже получен от сервера: даже сетевой сбой refresh токена
+      // требует повторного входа, а не офлайн-фолбэка как active.
       if (refreshed != TokenRefreshStatus.fresh) {
         return const _AuthSendResult.unauthorized();
       }
@@ -480,21 +545,41 @@ class EntitlementService {
   }
 
   Future<void> _saveCache(Entitlement ent) async {
+    final userId = _auth.userId;
+    if (userId == null || userId.isEmpty) {
+      _cached = null;
+      return;
+    }
     _cached = ent;
     try {
-      final payload = jsonEncode({
-        'user_id': _auth.userId,
-        'entitlement': ent.toJson(),
+      final entJson = ent.toJson();
+      final key = await _cacheMacKey(create: true);
+      if (key == null) return;
+      final payload = _cacheMacPayload(userId, entJson);
+      final mac = base64Encode(_hmacSha256(key, utf8.encode(payload)));
+      final stored = jsonEncode({
+        'v': _kCacheMacVersion,
+        'user_id': userId,
+        'entitlement': entJson,
+        'mac': mac,
       });
-      await _storage
-          .write(key: kCacheKey, value: payload)
-          .timeout(_storageTimeout);
+      await _storage.write(key: kCacheKey, value: stored).timeout(_storageTimeout);
     } catch (_) {}
   }
 
   Future<void> _loadCache() async {
     try {
+      final currentUserId = _auth.userId;
+      if (currentUserId == null || currentUserId.isEmpty) {
+        _cached = null;
+        return;
+      }
       final raw = await _storage.read(key: kCacheKey).timeout(_storageTimeout);
+      // Пользователь мог смениться, пока читали хранилище.
+      if (_auth.userId != currentUserId) {
+        _cached = null;
+        return;
+      }
       if (raw == null || raw.trim().isEmpty) {
         _cached = null;
         return;
@@ -504,23 +589,78 @@ class EntitlementService {
         _cached = null;
         return;
       }
+      if (decoded['v'] != _kCacheMacVersion) {
+        _cached = null;
+        return;
+      }
       final cachedUserId = decoded['user_id'];
-      final currentUserId = _auth.userId;
-      if (currentUserId != null &&
-          cachedUserId is String &&
-          cachedUserId.isNotEmpty &&
+      if (cachedUserId is! String ||
+          cachedUserId.isEmpty ||
           cachedUserId != currentUserId) {
         _cached = null;
         return;
       }
+      final mac = decoded['mac'];
       final entRaw = decoded['entitlement'];
-      if (entRaw is! Map) {
+      if (mac is! String || mac.isEmpty || entRaw is! Map) {
         _cached = null;
         return;
       }
-      _cached = Entitlement.fromJson(Map<String, dynamic>.from(entRaw));
+      final key = await _cacheMacKey(create: false);
+      if (key == null) {
+        _cached = null;
+        return;
+      }
+      final entJson = Map<String, dynamic>.from(entRaw);
+      final payload = _cacheMacPayload(cachedUserId, entJson);
+      final expected = _hmacSha256(key, utf8.encode(payload));
+      final provided = base64Decode(mac);
+      if (!_constantTimeEquals(expected, provided)) {
+        _cached = null;
+        return;
+      }
+      _cached = Entitlement.fromJson(entJson);
     } catch (_) {
       _cached = null;
+    }
+  }
+
+  /// Каноническое тело для MAC: версия, пользователь и право.
+  String _cacheMacPayload(String userId, Map<String, dynamic> entJson) {
+    return jsonEncode({
+      'v': _kCacheMacVersion,
+      'user_id': userId,
+      'entitlement': entJson,
+    });
+  }
+
+  /// Локальный секрет MAC в secure storage (создаётся при первой записи).
+  Future<List<int>?> _cacheMacKey({required bool create}) async {
+    try {
+      String? raw;
+      try {
+        raw = await _storage.read(key: _kCacheMacKey).timeout(_storageTimeout);
+      } catch (_) {
+        raw = null;
+      }
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final decoded = base64Decode(raw);
+          if (decoded.length >= 32) return decoded;
+        } catch (_) {}
+      }
+      if (!create) return null;
+      final rng = Random.secure();
+      final key = Uint8List(32);
+      for (var i = 0; i < key.length; i++) {
+        key[i] = rng.nextInt(256);
+      }
+      await _storage
+          .write(key: _kCacheMacKey, value: base64Encode(key))
+          .timeout(_storageTimeout);
+      return key;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -561,4 +701,137 @@ class _AuthSendResult {
   final http.Response? response;
   final bool network;
   final bool unauthorized;
+}
+
+// ---------- HMAC-SHA256 (без внешних зависимостей) ----------
+
+const List<int> _kSha256 = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+  0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+  0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+  0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+  0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+int _rotr(int x, int n) => ((x >>> n) | (x << (32 - n))) & 0xffffffff;
+
+Uint8List _sha256(List<int> data) {
+  final bitLen = data.length * 8;
+  final paddedLen = ((data.length + 9 + 63) ~/ 64) * 64;
+  final msg = Uint8List(paddedLen);
+  msg.setRange(0, data.length, data);
+  msg[data.length] = 0x80;
+  final lenHi = (bitLen ~/ 0x100000000) & 0xffffffff;
+  final lenLo = bitLen & 0xffffffff;
+  for (var i = 0; i < 4; i++) {
+    msg[paddedLen - 8 + i] = (lenHi >>> (24 - i * 8)) & 0xff;
+    msg[paddedLen - 4 + i] = (lenLo >>> (24 - i * 8)) & 0xff;
+  }
+
+  var h0 = 0x6a09e667;
+  var h1 = 0xbb67ae85;
+  var h2 = 0x3c6ef372;
+  var h3 = 0xa54ff53a;
+  var h4 = 0x510e527f;
+  var h5 = 0x9b05688c;
+  var h6 = 0x1f83d9ab;
+  var h7 = 0x5be0cd19;
+  final w = List<int>.filled(64, 0);
+
+  for (var offset = 0; offset < paddedLen; offset += 64) {
+    for (var i = 0; i < 16; i++) {
+      final j = offset + i * 4;
+      w[i] = (msg[j] << 24) |
+          (msg[j + 1] << 16) |
+          (msg[j + 2] << 8) |
+          msg[j + 3];
+    }
+    for (var i = 16; i < 64; i++) {
+      final s0 = _rotr(w[i - 15], 7) ^ _rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      final s1 = _rotr(w[i - 2], 17) ^ _rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+    }
+
+    var a = h0;
+    var b = h1;
+    var c = h2;
+    var d = h3;
+    var e = h4;
+    var f = h5;
+    var g = h6;
+    var h = h7;
+
+    for (var i = 0; i < 64; i++) {
+      final s1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
+      final ch = (e & f) ^ ((~e & 0xffffffff) & g);
+      final temp1 = (h + s1 + ch + _kSha256[i] + w[i]) & 0xffffffff;
+      final s0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
+      final maj = (a & b) ^ (a & c) ^ (b & c);
+      final temp2 = (s0 + maj) & 0xffffffff;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) & 0xffffffff;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) & 0xffffffff;
+    }
+
+    h0 = (h0 + a) & 0xffffffff;
+    h1 = (h1 + b) & 0xffffffff;
+    h2 = (h2 + c) & 0xffffffff;
+    h3 = (h3 + d) & 0xffffffff;
+    h4 = (h4 + e) & 0xffffffff;
+    h5 = (h5 + f) & 0xffffffff;
+    h6 = (h6 + g) & 0xffffffff;
+    h7 = (h7 + h) & 0xffffffff;
+  }
+
+  final out = Uint8List(32);
+  final hs = [h0, h1, h2, h3, h4, h5, h6, h7];
+  for (var i = 0; i < 8; i++) {
+    final v = hs[i];
+    out[i * 4] = (v >>> 24) & 0xff;
+    out[i * 4 + 1] = (v >>> 16) & 0xff;
+    out[i * 4 + 2] = (v >>> 8) & 0xff;
+    out[i * 4 + 3] = v & 0xff;
+  }
+  return out;
+}
+
+Uint8List _hmacSha256(List<int> key, List<int> message) {
+  const blockSize = 64;
+  final normKey = key.length > blockSize ? _sha256(key) : key;
+  final ipad = Uint8List(blockSize);
+  final opad = Uint8List(blockSize);
+  for (var i = 0; i < blockSize; i++) {
+    final b = i < normKey.length ? normKey[i] : 0;
+    ipad[i] = b ^ 0x36;
+    opad[i] = b ^ 0x5c;
+  }
+  final innerInput = Uint8List(blockSize + message.length);
+  innerInput.setRange(0, blockSize, ipad);
+  innerInput.setRange(blockSize, innerInput.length, message);
+  final inner = _sha256(innerInput);
+  final outerInput = Uint8List(blockSize + inner.length);
+  outerInput.setRange(0, blockSize, opad);
+  outerInput.setRange(blockSize, outerInput.length, inner);
+  return _sha256(outerInput);
+}
+
+bool _constantTimeEquals(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff == 0;
 }

@@ -60,10 +60,21 @@ void main() {
   });
 
   setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
     await DatabaseService.instance.clearAllData();
   });
 
-  Widget cardApp(AuthService service, {Future<void> Function()? clearLocalData}) {
+  /// Свежий оркестратор на тест: изолирует состояние от синглтона и
+  /// не зависит от реального secure storage/сети в шагах очистки ключей.
+  LocalWipeOrchestrator testOrchestrator() => LocalWipeOrchestrator(
+        clearKeys: () async => true,
+        resetEntitlement: () async {},
+      );
+
+  Widget cardApp(
+    AuthService service, {
+    Future<void> Function()? clearLocalData,
+  }) {
     return MaterialApp(
       theme: AppTheme.light,
       home: Scaffold(
@@ -72,6 +83,7 @@ void main() {
           child: AuthStatusCard(
             service: service,
             clearLocalData: clearLocalData,
+            orchestrator: testOrchestrator(),
           ),
         ),
       ),
@@ -256,10 +268,14 @@ void main() {
         theme: AppTheme.light,
         home: AuthGate(
           service: fake,
+          enableEntitlementGate: false,
           child: Scaffold(
             body: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
-              child: AuthStatusCard(service: fake),
+              child: AuthStatusCard(
+                service: fake,
+                orchestrator: testOrchestrator(),
+              ),
             ),
           ),
         ),

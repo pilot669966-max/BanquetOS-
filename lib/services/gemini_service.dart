@@ -93,7 +93,11 @@ class GeminiService {
   String get _normalizeBase => '$_workerBase/v1beta/normalize-ingredients';
   /// Единый генеративный маршрут воркера (проксирует Gemini).
   String get _generateBase => '$_workerBase/ai/generate';
-  static const _fallbackModels = ['gemini-3.5-flash-lite'];
+  static const _fallbackModels = [
+    'gemini-3.5-flash-lite',
+    'gemini-3-flash-lite',
+    'gemini-3-flash',
+  ];
   /// Таймаут для фото и лёгких текстовых запросов.
   static const _timeout = Duration(seconds: 25);
   /// Таймаут для тяжёлых PDF/документов.
@@ -129,6 +133,47 @@ class GeminiService {
     return 'Bearer $token';
   }
 
+  /// Обёртка над HttpRetry с единой классификацией сетевых сбоев:
+  /// TimeoutException/SocketException и прочие ошибки соединения
+  /// превращаются в transient GeminiException с понятным текстом.
+  Future<http.Response> _retrySend(
+    Future<http.Response> Function() request, {
+    String? label,
+    String? Function(http.Response response)? retryReason,
+    bool retryable = false,
+  }) async {
+    // HTTP 408 считаем transient локально, не полагаясь на список статусов
+    // в HttpRetry (ветка http_retry.dart может не содержать 408).
+    String? effectiveRetryReason(http.Response response) {
+      if (response.statusCode == 408) return 'HTTP 408';
+      return retryReason?.call(response);
+    }
+
+    try {
+      return await HttpRetry.send(
+        request,
+        label: label,
+        retryReason: effectiveRetryReason,
+        retryable: retryable,
+      );
+    } on GeminiException {
+      rethrow;
+    } on TimeoutException {
+      throw GeminiException(
+        'Превышено время ожидания, попробуйте ещё раз',
+        transient: true,
+      );
+    } on SocketException {
+      throw GeminiException('Нет подключения к интернету.', transient: true);
+    } catch (e) {
+      debugPrint('Gemini request failed: ${e.runtimeType}: $e');
+      throw GeminiException(
+        'Не удалось связаться с Gemini API (таймаут или сеть).',
+        transient: true,
+      );
+    }
+  }
+
   /// Выполняет запрос с актуальным токеном. При 401 один раз выполняет
   /// принудительный refresh и повторяет исходный запрос; при неудаче
   /// возвращает ответ 401 без бесконечного цикла.
@@ -140,7 +185,7 @@ class GeminiService {
   }) async {
     final auth = AuthService.instance;
     final authHeader = await _authorizationHeader();
-    final response = await HttpRetry.send(
+    final response = await _retrySend(
       () => request(authHeader),
       label: label,
       retryReason: retryReason,
@@ -161,7 +206,7 @@ class GeminiService {
         token.isEmpty) {
       return response;
     }
-    return HttpRetry.send(
+    return _retrySend(
       () => request('Bearer $token'),
       label: label == null ? 'retry 401' : '$label (retry 401)',
       retryReason: retryReason,
@@ -210,6 +255,9 @@ class GeminiService {
       }
     } catch (_) {
       // Список моделей не получен — используем fallback.
+      debugPrint(
+        'Gemini models: список недоступен, fallback=${_fallbackModels.join(', ')}',
+      );
     }
 
     // Приоритет: gemini-3.5-flash-lite, затем актуальные flash-модели
@@ -234,6 +282,11 @@ class GeminiService {
     for (final fallback in _fallbackModels) {
       if (!ordered.contains(fallback)) ordered.add(fallback);
     }
+    debugPrint(
+      'Gemini models: найдено=${found.length}, '
+      'используем=${ordered.take(5).join(', ')}'
+      '${ordered.length > 5 ? ', …' : ''}',
+    );
     _cachedModels = ordered;
     return ordered;
   }
@@ -250,6 +303,7 @@ class GeminiService {
           'Извлеки все товарные позиции с количеством и ценами.',
         )),
       ],
+      responseSchema: _itemsSchema,
     );
     return _parseItems(text);
   }
@@ -269,6 +323,7 @@ class GeminiService {
           'все товарные позиции с ценами.',
         )),
       ],
+      responseSchema: _itemsSchema,
       timeout: _documentTimeout,
     );
     return _parseItems(text);
@@ -294,6 +349,7 @@ class GeminiService {
           'и цену в BYN.',
         )),
       ],
+      responseSchema: _itemsSchema,
       timeout: _documentTimeout,
     );
     return _parseItems(text);
@@ -308,6 +364,7 @@ class GeminiService {
           'Текст документа:\n"""\n$content\n"""',
         )),
       ],
+      responseSchema: _itemsSchema,
       timeout: _documentTimeout,
     );
     return _parseItems(text);
@@ -326,6 +383,7 @@ class GeminiService {
         )),
       ],
       label: 'Заказ из текста',
+      responseSchema: _orderSchema,
       timeout: _documentTimeout,
     );
     return _parseOrderDraft(response, OrderImportSource.text);
@@ -341,6 +399,7 @@ class GeminiService {
         )),
       ],
       label: 'Заказ с фото',
+      responseSchema: _orderSchema,
     );
     return _parseOrderDraft(response, OrderImportSource.photo);
   }
@@ -368,6 +427,7 @@ class GeminiService {
         )),
       ],
       label: 'Заказ из Excel',
+      responseSchema: _orderSchema,
       timeout: _documentTimeout,
     );
     return _parseOrderDraft(response, OrderImportSource.excel);
@@ -397,6 +457,7 @@ class GeminiService {
         )),
       ],
       label: 'Заказ из PDF',
+      responseSchema: _orderSchema,
       timeout: _documentTimeout,
     );
     return _parseOrderDraft(response, OrderImportSource.pdf);
@@ -429,6 +490,7 @@ class GeminiService {
         ),
       ],
       label: 'Категории продуктов',
+      responseSchema: _categoriesSchema,
       timeout: _documentTimeout,
     );
     final json = _decodeJson(text);
@@ -483,6 +545,7 @@ class GeminiService {
         ),
       ],
       label: 'Колонки таблицы',
+      responseSchema: _tableColumnsSchema,
       timeout: _documentTimeout,
     );
     final json = _decodeJson(text);
@@ -507,6 +570,7 @@ class GeminiService {
         ),
       ],
       retryReason: _kbjuRetryReason,
+      responseSchema: _kbjuSchema,
       label: 'КБЖУ этикетка',
     );
     return _parseKbju(text);
@@ -524,6 +588,7 @@ class GeminiService {
         ),
       ],
       retryReason: _kbjuRetryReason,
+      responseSchema: _kbjuSchema,
       label: 'КБЖУ поиск',
     );
     return _parseKbju(text);
@@ -548,6 +613,8 @@ class GeminiService {
           'числа с десятичной точкой, без единиц измерения в числовых полях.',
         ),
       ],
+      responseSchema: _recipeSchema,
+      label: 'Рецепт',
     );
     try {
       return ScannedRecipe.fromJson(_decodeRecipeJson(text));
@@ -599,35 +666,21 @@ class GeminiService {
       if (steps != null && steps.trim().isNotEmpty) 'steps': steps.trim(),
     });
 
-    http.Response response;
-    try {
-      response = await _authorizedSend(
-        (authHeader) => http
-            .post(
-              Uri.parse(_normalizeBase),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': authHeader,
-              },
-              body: payload,
-            )
-            .timeout(_timeout),
-        label: 'Нормализация ингредиентов',
-      );
-    } on GeminiException {
-      // Ошибки авторизации/сессии уже содержат понятный текст для пользователя.
-      rethrow;
-    } on TimeoutException {
-      throw GeminiException('Превышено время ожидания, попробуйте ещё раз', transient: true);
-    } on SocketException {
-      throw GeminiException('Нет подключения к интернету.', transient: true);
-    } catch (e) {
-      debugPrint('Gemini normalize request failed: ${e.runtimeType}: $e');
-      throw GeminiException(
-        'Не удалось связаться с сервисом нормализации (таймаут или сеть).',
-        transient: true,
-      );
-    }
+    // Сетевые/таймаут-сбои уже классифицированы в _authorizedSend.
+    final response = await _authorizedSend(
+      (authHeader) => http
+          .post(
+            Uri.parse(_normalizeBase),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': authHeader,
+            },
+            body: payload,
+          )
+          .timeout(_timeout),
+      label: 'Нормализация ингредиентов',
+      retryable: true,
+    );
     if (response.statusCode != 200) {
       throw _httpException(response);
     }
@@ -767,17 +820,24 @@ class GeminiService {
       if (body == null) {
         return 'сбой парсинга: неожиданный формат ответа Gemini';
       }
-      final rawCandidates = body['candidates'];
-      if (rawCandidates is! List || rawCandidates.isEmpty) {
-        return 'сбой парсинга: Gemini не вернул результат';
+      // Контракт воркера: либо `{text}`, либо Gemini-совместимый `candidates`.
+      final rawText = body['text'];
+      final String text;
+      if (rawText is String) {
+        text = rawText;
+      } else {
+        final rawCandidates = body['candidates'];
+        if (rawCandidates is! List || rawCandidates.isEmpty) {
+          return 'сбой парсинга: Gemini не вернул результат';
+        }
+        final candidate = _toMap(rawCandidates.first);
+        final content = _toMap(candidate?['content']);
+        text = _toList(content?['parts']).map((part) {
+          final map = _toMap(part);
+          final partText = map?['text'];
+          return partText is String ? partText : '';
+        }).join();
       }
-      final candidate = _toMap(rawCandidates.first);
-      final content = _toMap(candidate?['content']);
-      final text = _toList(content?['parts']).map((part) {
-        final map = _toMap(part);
-        final partText = map?['text'];
-        return partText is String ? partText : '';
-      }).join();
       if (text.trim().isEmpty) {
         return 'сбой парсинга: пустой ответ Gemini';
       }
@@ -807,10 +867,124 @@ class GeminiService {
     return false;
   }
 
+  // ---------- Схемы Structured Outputs (responseSchema) ----------
+
+  static const Map<String, dynamic> _kbjuSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'kcal': {'type': 'NUMBER'},
+      'protein': {'type': 'NUMBER'},
+      'fat': {'type': 'NUMBER'},
+      'carbs': {'type': 'NUMBER'},
+    },
+    'required': ['kcal', 'protein', 'fat', 'carbs'],
+  };
+
+  static const Map<String, dynamic> _itemsSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'items': {
+        'type': 'ARRAY',
+        'items': {
+          'type': 'OBJECT',
+          'properties': {
+            'name': {'type': 'STRING'},
+            'category': {'type': 'STRING'},
+            'unit': {'type': 'STRING'},
+            'quantity': {'type': 'NUMBER', 'nullable': true},
+            'pricePerUnit': {'type': 'NUMBER'},
+            'totalWeightGrams': {'type': 'NUMBER', 'nullable': true},
+          },
+          'required': ['name', 'category', 'unit', 'pricePerUnit'],
+        },
+      },
+    },
+    'required': ['items'],
+  };
+
+  static const Map<String, dynamic> _orderSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'customer': {'type': 'STRING', 'nullable': true},
+      'guestCount': {'type': 'INTEGER', 'nullable': true},
+      'eventDate': {'type': 'STRING', 'nullable': true},
+      'comment': {'type': 'STRING'},
+      'dishes': {
+        'type': 'ARRAY',
+        'items': {
+          'type': 'OBJECT',
+          'properties': {
+            'name': {'type': 'STRING'},
+            'portions': {'type': 'NUMBER', 'nullable': true},
+            'pricePerPortion': {'type': 'NUMBER', 'nullable': true},
+            'yieldGrams': {'type': 'NUMBER', 'nullable': true},
+          },
+          'required': ['name'],
+        },
+      },
+    },
+    'required': ['customer', 'guestCount', 'eventDate', 'comment', 'dishes'],
+  };
+
+  static const Map<String, dynamic> _categoriesSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'items': {
+        'type': 'ARRAY',
+        'items': {
+          'type': 'OBJECT',
+          'properties': {
+            'id': {'type': 'STRING'},
+            'category': {'type': 'STRING'},
+          },
+          'required': ['id', 'category'],
+        },
+      },
+    },
+    'required': ['items'],
+  };
+
+  static const Map<String, dynamic> _tableColumnsSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'name': {'type': 'INTEGER', 'nullable': true},
+      'unit': {'type': 'INTEGER', 'nullable': true},
+      'price': {'type': 'INTEGER', 'nullable': true},
+      'quantity': {'type': 'INTEGER', 'nullable': true},
+      'weight': {'type': 'INTEGER', 'nullable': true},
+      'headerRows': {'type': 'INTEGER'},
+      'weightUnit': {'type': 'STRING', 'nullable': true},
+    },
+    'required': ['name', 'unit', 'price', 'headerRows'],
+  };
+
+  static const Map<String, dynamic> _recipeSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'name': {'type': 'STRING'},
+      'category': {'type': 'STRING'},
+      'yieldGrams': {'type': 'NUMBER'},
+      'ingredients': {
+        'type': 'ARRAY',
+        'items': {
+          'type': 'OBJECT',
+          'properties': {
+            'name': {'type': 'STRING'},
+            'nettoGrams': {'type': 'NUMBER'},
+          },
+          'required': ['name', 'nettoGrams'],
+        },
+      },
+      'description': {'type': 'STRING'},
+    },
+    'required': ['name', 'category', 'yieldGrams', 'ingredients', 'description'],
+  };
+
   /// Мультимодальный запрос generateContent, возвращает текст ответа.
   Future<String> _ask({
     required List<Map<String, dynamic>> parts,
     String? Function(http.Response response)? retryReason,
+    Map<String, dynamic>? responseSchema,
     String? label,
     Duration timeout = _timeout,
   }) async {
@@ -823,45 +997,38 @@ class GeminiService {
       'generationConfig': {
         'temperature': 0.1,
         'responseMimeType': 'application/json',
+        'responseSchema': ?responseSchema,
       },
     };
 
     http.Response? response;
     for (final model in models) {
       final payload = jsonEncode({'model': model, ...basePayload});
-      final http.Response current;
-      try {
-        current = await _authorizedSend(
-          (authHeader) => http
-              .post(
-                Uri.parse(_generateBase),
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': authHeader,
-                },
-                body: payload,
-              )
-              .timeout(timeout),
-          label: label == null ? 'Gemini $model' : '$label / $model',
-          retryReason: retryReason,
-        );
-      } on GeminiException {
-        // Ошибки авторизации/сессии уже содержат понятный текст для пользователя.
-        rethrow;
-      } on TimeoutException {
-        throw GeminiException('Превышено время ожидания, попробуйте ещё раз', transient: true);
-      } on SocketException {
-        throw GeminiException('Нет подключения к интернету.', transient: true);
-      } catch (e) {
-        debugPrint('Gemini request failed: ${e.runtimeType}: $e');
-        throw GeminiException(
-          'Не удалось связаться с Gemini API (таймаут или сеть).',
-          transient: true,
-        );
-      }
+      final current = await _authorizedSend(
+        (authHeader) => http
+            .post(
+              Uri.parse(_generateBase),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': authHeader,
+              },
+              body: payload,
+            )
+            .timeout(timeout),
+        label: label == null ? 'Gemini $model' : '$label / $model',
+        retryReason: retryReason,
+        retryable: true,
+      );
 
-      // 402/429 — нет квоты: пробуем следующую подходящую flash-модель.
-      if (current.statusCode == 402 || current.statusCode == 429) {
+      // 402/429 — нет квоты, 404 — модель недоступна: пробуем следующую
+      // подходящую flash-модель из fallback-списка.
+      if (current.statusCode == 402 ||
+          current.statusCode == 429 ||
+          current.statusCode == 404) {
+        debugPrint(
+          'Gemini fallback: модель $model вернула HTTP ${current.statusCode}, '
+          'пробуем следующую из ${models.length}',
+        );
         response = current;
         continue;
       }
@@ -947,6 +1114,7 @@ class GeminiService {
         _httpError(response),
         transient:
             HttpRetry.retryStatuses.contains(response.statusCode) ||
+            response.statusCode == 408 ||
             response.statusCode >= 500,
       );
 

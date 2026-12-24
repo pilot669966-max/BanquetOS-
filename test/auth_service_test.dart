@@ -887,8 +887,12 @@ void main() {
       expect(service.statusNotifier.value.isOffline, isTrue);
       expect(await service.ensureFreshAccessToken(), isFalse);
       expect(requests, 0);
-      // Локальная сессия сохраняется (офлайн-режим).
-      expect(service.isLoggedIn, isTrue);
+      // Без refresh и с истёкшим токеном подтвердить сессию нельзя —
+      // она инвалидируется, а не остаётся офлайн-аутентифицированной.
+      expect(service.isLoggedIn, isFalse);
+      expect(service.userId, isNull);
+      expect(service.accessToken, isNull);
+      expect(service.statusNotifier.value.state, AuthAccessState.trialActive);
     });
 
     test('старый не-JWT токен «token-123»: userId/срок неизвестны, не ломает',
@@ -911,9 +915,13 @@ void main() {
       expect(service.userId, isNull);
       expect(service.statusNotifier.value.state, AuthAccessState.authenticated);
       expect(service.statusNotifier.value.isOffline, isTrue);
-      // Срок неизвестен → токен считается действительным, сеть не нужна.
-      expect(await service.ensureFreshAccessToken(), isTrue);
+      // Срок неизвестен (expiresAt == null) → сессию нельзя подтвердить:
+      // ensureFreshAccessToken инвалидирует её без сети.
+      expect(await service.ensureFreshAccessToken(), isFalse);
       expect(requests, 0);
+      expect(service.isLoggedIn, isFalse);
+      expect(service.accessToken, isNull);
+      expect(service.statusNotifier.value.state, AuthAccessState.trialActive);
     });
   });
 
@@ -1116,9 +1124,13 @@ void main() {
 
       expect(await service.ensureFreshAccessToken(), isFalse);
       expect(await service.ensureFreshAccessToken(force: true), isFalse);
-      expect(service.statusNotifier.value.isOffline, isTrue);
       expect(requests, 0);
-      expect(service.isLoggedIn, isTrue);
+      // Истёкший токен без refresh не подтверждается офлайн — сессия
+      // очищается, состояние становится unauthenticated.
+      expect(service.isLoggedIn, isFalse);
+      expect(service.accessToken, isNull);
+      expect(service.statusNotifier.value.isOffline, isFalse);
+      expect(service.statusNotifier.value.state, AuthAccessState.trialActive);
     });
 
     test('нет сессии: accessToken == null → ensureFreshAccessToken false',

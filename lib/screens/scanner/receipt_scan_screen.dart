@@ -26,6 +26,7 @@ class ReceiptScanScreen extends StatefulWidget {
 class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
   bool _loading = false;
   bool _saving = false;
+  bool _picking = false;
   bool _cancelRequested = false;
   int _current = 0;
   int _total = 0;
@@ -39,21 +40,27 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
   }
 
   Future<void> _pickAndScan(ImageSource source) async {
-    if (source == ImageSource.camera) {
-      final image = await pickScanImage(context, source);
-      if (image == null || !mounted) return;
-      await _recognize(image);
-      return;
-    }
-    final images = await pickScanImages(context, limit: 10);
-    if (images.isEmpty || !mounted) return;
-    if (images.length == 1) {
-      await _recognize(images.first.file);
-    } else {
-      await _runBatch(
-        [for (final image in images) _BatchEntry(image)],
-        appendItems: false,
-      );
+    if (_picking || _loading) return;
+    _picking = true;
+    try {
+      if (source == ImageSource.camera) {
+        final image = await pickScanImage(context, source);
+        if (image == null || !mounted) return;
+        await _recognize(image);
+        return;
+      }
+      final images = await pickScanImages(context, limit: 10);
+      if (images.isEmpty || !mounted) return;
+      if (images.length == 1) {
+        await _recognize(images.first.file);
+      } else {
+        await _runBatch(
+          [for (final image in images) _BatchEntry(image)],
+          appendItems: false,
+        );
+      }
+    } finally {
+      _picking = false;
     }
   }
 
@@ -177,7 +184,10 @@ class _ReceiptScanScreenState extends State<ReceiptScanScreen> {
       _failures = [];
     });
     try {
-      final items = await GeminiService.instance.scanReceipt(image);
+      final items = await scanFileWithRetry(
+        () => GeminiService.instance.scanReceipt(image),
+        isCancelled: () => _cancelRequested || !mounted,
+      );
       if (!mounted) return;
       setState(() {
         _items = items;

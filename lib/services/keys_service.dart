@@ -80,40 +80,77 @@ class KeysService {
   // ---------- Supabase ----------
 
   String? get supabaseUrl {
-    final raw = _nonEmpty(_supabaseUrl) ??
-        _fromDefine('SUPABASE_URL') ??
-        _fromEnv('SUPABASE_URL');
-    return raw == null ? null : _normalizeUrl(raw);
+    return _firstValidUrl([
+      _nonEmpty(_supabaseUrl),
+      _fromDefine('SUPABASE_URL'),
+      _fromEnv('SUPABASE_URL'),
+    ]);
   }
 
   /// Базовый URL воркера: secure storage → --dart-define WORKER_URL → .env WORKER_URL
   /// → legacy SYNC_WORKER_URL (--dart-define/.env) → дефолт.
+  /// Некорректные значения пропускаются, итог всегда валидный http(s)-URL.
   String get workerBaseUrl {
-    final raw = _nonEmpty(_syncWorkerUrl) ??
-        _fromDefine('WORKER_URL') ??
-        _fromEnv('WORKER_URL') ??
-        _fromDefine('SYNC_WORKER_URL') ??
-        _fromEnv('SYNC_WORKER_URL') ??
-        _defaultWorkerBaseUrl;
-    return _normalizeUrl(raw);
+    return _firstValidUrl([
+          _nonEmpty(_syncWorkerUrl),
+          _fromDefine('WORKER_URL'),
+          _fromEnv('WORKER_URL'),
+          _fromDefine('SYNC_WORKER_URL'),
+          _fromEnv('SYNC_WORKER_URL'),
+        ]) ??
+        _normalizeUrl(_defaultWorkerBaseUrl)!;
   }
 
   /// Алиас для синхронизации (совместимость с `sync_service.dart`).
   String get syncWorkerUrl => workerBaseUrl;
 
-  /// Обрезает пробелы, добавляет https:// при отсутствии схемы и убирает
-  /// завершающие «/».
-  static String _normalizeUrl(String raw) {
+  /// Возвращает первый валидный нормализованный URL из кандидатов.
+  static String? _firstValidUrl(List<String?> candidates) {
+    for (final candidate in candidates) {
+      if (candidate == null) continue;
+      final normalized = _normalizeUrl(candidate);
+      if (normalized != null) return normalized;
+    }
+    return null;
+  }
+
+  /// Приводит URL к виду `scheme://host[:port][/path]` без завершающих «/».
+  /// Поддерживаются только http/https; при некорректном значении — null.
+  static String? _normalizeUrl(String raw) {
     var url = raw.trim();
+    if (url.isEmpty) return null;
     // Типичная опечатка: потерянная «h» в https://.
-    if (url.startsWith('ttps://')) url = 'h$url';
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    if (url.toLowerCase().startsWith('ttps://')) url = 'h$url';
+    final lower = url.toLowerCase();
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      // Схема распознана.
+    } else if (url.contains('://') ||
+        lower.startsWith('http:/') ||
+        lower.startsWith('https:/')) {
+      // Неподдерживаемая схема (ftp://, ws://) или битая запись схемы.
+      return null;
+    } else {
       url = 'https://$url';
     }
-    while (url.endsWith('/')) {
-      url = url.substring(0, url.length - 1);
+    // Пробелы/управляющие символы внутри URL недопустимы.
+    if (url.contains(RegExp(r'\s'))) return null;
+
+    final uri = Uri.tryParse(url);
+    if (uri == null) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+    if (uri.hasQuery || uri.hasFragment) return null;
+    if (uri.hasPort && (uri.port <= 0 || uri.port > 65535)) return null;
+
+    var path = uri.path;
+    while (path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
     }
-    return url;
+    // Хост нормализуем в нижний регистр, порт/путь сохраняем.
+    return uri
+        .replace(scheme: scheme, host: uri.host.toLowerCase(), path: path)
+        .toString();
   }
 
   String? get supabaseKey =>
@@ -133,6 +170,37 @@ class KeysService {
     await _storage.write(key: _kKitchenCode, value: code);
     _kitchenCode = code;
   }
+
+  // ---------- Очистка при logout/delete ----------
+
+  /// Централизованная очистка чувствительных/сервисных ключей
+  /// (`supabase_url`, `supabase_anon_key`, `kitchen_code`, `sync_worker_url`).
+  /// Сбрасывает и память, и secure storage; при ошибке хранилища не бросает,
+  /// а возвращает false, чтобы вызывающий код мог повторить очистку.
+  Future<bool> clearSensitiveKeys() async {
+    _supabaseUrl = null;
+    _supabaseKey = null;
+    _kitchenCode = null;
+    _syncWorkerUrl = null;
+    var success = true;
+    for (final key in const [
+      _kSupabaseUrl,
+      _kSupabaseKey,
+      _kKitchenCode,
+      _kSyncWorkerUrl,
+    ]) {
+      try {
+        await _storage.delete(key: key);
+      } catch (e) {
+        success = false;
+        debugPrint('[KeysService] clearSensitiveKeys: ошибка удаления $key: $e');
+      }
+    }
+    return success;
+  }
+
+  /// Псевдоним [clearSensitiveKeys] для сценариев полного локального wipe.
+  Future<bool> clearAll() => clearSensitiveKeys();
 
   static String? _nonEmpty(String? value) {
     final trimmed = value?.trim();

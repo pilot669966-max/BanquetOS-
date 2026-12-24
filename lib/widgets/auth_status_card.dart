@@ -5,22 +5,136 @@ import '../data/database_service.dart';
 import '../models/auth_models.dart';
 import '../screens/auth/auth_screen.dart';
 import '../services/auth_service.dart';
+import '../services/entitlement_service.dart';
+import '../services/keys_service.dart';
 import '../theme/app_theme.dart';
 import 'auth_status_body.dart';
 import 'delete_account_dialog.dart';
+
+/// Результат локального wipe после удаления аккаунта.
+class LocalWipeResult {
+  const LocalWipeResult({
+    required this.databaseCleared,
+    required this.keysCleared,
+    required this.entitlementReset,
+  });
+
+  /// Основные данные приложения (Hive) удалены.
+  final bool databaseCleared;
+
+  /// Чувствительные ключи (secure storage) удалены.
+  final bool keysCleared;
+
+  /// Кеш права доступа сброшен.
+  final bool entitlementReset;
+
+  bool get isComplete =>
+      databaseCleared && keysCleared && entitlementReset;
+
+  /// Данные удалены, но часть служебных шагов упала — нужен повтор.
+  bool get isPartial => databaseCleared && !isComplete;
+
+  /// Нужно ли повторить очистку.
+  bool get needsRetry => !isComplete;
+}
+
+/// Оркестратор локального wipe: не зависит от жизненного цикла UI,
+/// хранит последний результат и позволяет безопасно повторить очистку.
+class LocalWipeOrchestrator {
+  LocalWipeOrchestrator({
+    Future<void> Function()? clearDatabase,
+    Future<bool> Function()? clearKeys,
+    Future<void> Function()? resetEntitlement,
+  })  : _clearDatabase =
+            clearDatabase ?? DatabaseService.instance.clearAllData,
+        _clearKeys = clearKeys ?? KeysService.instance.clearAll,
+        _resetEntitlement =
+            resetEntitlement ?? EntitlementService.instance.reset;
+
+  static final LocalWipeOrchestrator instance = LocalWipeOrchestrator();
+
+  final Future<void> Function() _clearDatabase;
+  final Future<bool> Function() _clearKeys;
+  final Future<void> Function() _resetEntitlement;
+
+  Future<LocalWipeResult>? _inFlight;
+  LocalWipeResult? _lastResult;
+
+  LocalWipeResult? get lastResult => _lastResult;
+
+  bool get hasPendingRetry => _lastResult?.needsRetry ?? false;
+
+  /// Выполняет полный локальный wipe. Повторный вызов во время выполнения
+  /// возвращает тот же Future; после частичной ошибки запускает все шаги
+  /// заново (они идемпотентны).
+  Future<LocalWipeResult> wipe({
+    Future<void> Function()? clearLocalData,
+  }) {
+    final inFlight = _inFlight;
+    if (inFlight != null) return inFlight;
+    final clearDatabase = clearLocalData ?? _clearDatabase;
+    late final Future<LocalWipeResult> future;
+    future = _run(clearDatabase).whenComplete(() {
+      if (identical(_inFlight, future)) _inFlight = null;
+    });
+    _inFlight = future;
+    return future;
+  }
+
+  Future<LocalWipeResult> _run(Future<void> Function() clearDatabase) async {
+    var databaseCleared = false;
+    try {
+      await clearDatabase();
+      databaseCleared = true;
+    } catch (e) {
+      debugPrint('[LocalWipe] ошибка очистки локальных данных: $e');
+    }
+
+    var keysCleared = false;
+    try {
+      keysCleared = await _clearKeys();
+    } catch (e) {
+      debugPrint('[LocalWipe] ошибка очистки ключей: $e');
+    }
+
+    var entitlementReset = false;
+    try {
+      await _resetEntitlement();
+      entitlementReset = true;
+    } catch (e) {
+      debugPrint('[LocalWipe] ошибка сброса права доступа: $e');
+    }
+
+    final result = LocalWipeResult(
+      databaseCleared: databaseCleared,
+      keysCleared: keysCleared,
+      entitlementReset: entitlementReset,
+    );
+    _lastResult = result;
+    return result;
+  }
+}
 
 /// Карточка статуса аккаунта для экрана «Настройки».
 /// Показывает текущий режим (Триал / Вход выполнен / Офлайн-сессия /
 /// Требуется вход), email и кнопку «Войти» или «Выйти», а для вошедшего
 /// пользователя — destructive-кнопку «Удалить аккаунт».
 class AuthStatusCard extends StatelessWidget {
-  const AuthStatusCard({super.key, this.service, this.clearLocalData});
+  const AuthStatusCard({
+    super.key,
+    this.service,
+    this.clearLocalData,
+    this.orchestrator,
+  });
 
   final AuthService? service;
 
   /// Подмена очистки локальной БД (для тестов); по умолчанию
   /// [DatabaseService.instance.clearAllData].
   final Future<void> Function()? clearLocalData;
+
+  /// Подмена оркестратора локального wipe (для тестов).
+  final LocalWipeOrchestrator? orchestrator;
 
   void _open(BuildContext context, Widget screen) {
     Navigator.of(context).push(
@@ -61,33 +175,78 @@ class AuthStatusCard extends StatelessWidget {
 
   Future<void> _deleteAccount(BuildContext context, AuthService service) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final wipeOrchestrator = orchestrator ?? LocalWipeOrchestrator.instance;
     final deleted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => DeleteAccountDialog(service: service),
     );
     if (deleted != true) return;
-    var cleared = false;
-    try {
-      final clear = clearLocalData;
-      if (clear != null) {
-        await clear();
-      } else {
-        await DatabaseService.instance.clearAllData();
-      }
-      cleared = true;
-    } catch (e) {
-      debugPrint('[AuthStatusCard] ошибка очистки локальных данных: $e');
-    }
+    // Запускаем wipe через оркестратор, а не завязываем очистку на UI:
+    // результат сохраняется даже если карточка уже размонтирована.
+    final result = await wipeOrchestrator.wipe(clearLocalData: clearLocalData);
     if (messenger == null || !messenger.mounted) return;
+    _showWipeResult(messenger, result, wipeOrchestrator);
+  }
+
+  Future<void> _retryWipe(
+    ScaffoldMessengerState messenger,
+    LocalWipeOrchestrator wipeOrchestrator,
+  ) async {
+    final result = await wipeOrchestrator.wipe(clearLocalData: clearLocalData);
+    if (!messenger.mounted) return;
+    messenger.hideCurrentSnackBar();
+    _showWipeResult(messenger, result, wipeOrchestrator);
+  }
+
+  void _showWipeResult(
+    ScaffoldMessengerState messenger,
+    LocalWipeResult result,
+    LocalWipeOrchestrator wipeOrchestrator,
+  ) {
+    if (result.isComplete) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Аккаунт удалён. Локальные данные очищены'),
+        ),
+      );
+      return;
+    }
+    if (result.isPartial) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: const Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Аккаунт удалён. Локальные данные очищены'),
+              SizedBox(height: 4),
+              Text(
+                'Не удалось очистить часть служебных данных. '
+                'Нажмите «Повторить».',
+              ),
+            ],
+          ),
+          action: SnackBarAction(
+            key: const Key('local_wipe_retry'),
+            label: 'Повторить',
+            onPressed: () => _retryWipe(messenger, wipeOrchestrator),
+          ),
+        ),
+      );
+      return;
+    }
     messenger.showSnackBar(
       SnackBar(
-        content: Text(
-          cleared
-              ? 'Аккаунт удалён. Локальные данные очищены'
-              : 'Облачный аккаунт удалён, но локальные данные очистить не '
-                  'удалось. Очистите данные приложения вручную или '
-                  'переустановите его.',
+        content: const Text(
+          'Облачный аккаунт удалён, но локальные данные очистить не '
+          'удалось. Очистите данные приложения вручную или '
+          'переустановите его.',
+        ),
+        action: SnackBarAction(
+          key: const Key('local_wipe_retry'),
+          label: 'Повторить',
+          onPressed: () => _retryWipe(messenger, wipeOrchestrator),
         ),
       ),
     );

@@ -168,6 +168,29 @@ Future<(int, int)> saveScannedItems(List<EditedScanItem> rows) async {
   return (updated, added);
 }
 
+/// Названия продуктов, которые уже встречаются в базе несколькими записями
+/// с одинаковым нормализованным именем (опционально — только среди [onlyNames]).
+List<String> duplicateProductNamesInDatabase({Iterable<String>? onlyNames}) {
+  final filter = onlyNames == null
+      ? null
+      : {for (final name in onlyNames) DatabaseService.normalizeName(name)};
+  final counts = <String, int>{};
+  final labels = <String, String>{};
+  for (final product in DatabaseService.instance.getProducts()) {
+    final key = DatabaseService.normalizeName(product.name);
+    if (key.isEmpty) continue;
+    if (filter != null && !filter.contains(key)) continue;
+    counts[key] = (counts[key] ?? 0) + 1;
+    labels.putIfAbsent(key, () => product.name.trim());
+  }
+  final duplicates = [
+    for (final entry in counts.entries)
+      if (entry.value > 1) labels[entry.key]!,
+  ];
+  duplicates.sort();
+  return duplicates;
+}
+
 /// После обновления закупочных цен предлагает пересчитать продажные цены
 /// рецептов, если включён режим «prompt_on_scan». Возвращает число
 /// пересчитанных рецептов.
@@ -259,16 +282,31 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
   @override
   void initState() {
     super.initState();
-    _rows = [for (final item in widget.items) _Row(item: item)];
+    _rows = [];
+    _appendItems(widget.items);
   }
 
   @override
   void didUpdateWidget(covariant ScanItemsPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.items.length > _rows.length) {
-      for (final item in widget.items.skip(_rows.length)) {
-        _rows.add(_Row(item: item));
-      }
+    if (widget.items.length > oldWidget.items.length) {
+      _appendItems(widget.items.skip(oldWidget.items.length));
+    }
+  }
+
+  /// Добавляет новые позиции пачками, отсекая дубли по нормализованному имени.
+  void _appendItems(Iterable<ScannedItem> items) {
+    final knownKeys = <String>{
+      for (final row in _rows)
+        if (row.nameCtrl.text.trim().isNotEmpty)
+          DatabaseService.normalizeName(row.nameCtrl.text)
+        else
+          DatabaseService.normalizeName(row.item.name),
+    };
+    for (final item in items) {
+      final key = DatabaseService.normalizeName(item.name);
+      if (key.isEmpty || !knownKeys.add(key)) continue;
+      _rows.add(_Row(item: item));
     }
   }
 
@@ -290,16 +328,47 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
     });
   }
 
+  /// Предупреждает о дублях в базе перед сохранением выбранных позиций.
+  Future<bool?> _confirmSaveWithDuplicates(List<String> names) {
+    final preview = names.take(3).join(', ');
+    final suffix = names.length > 3 ? ' и ещё ${names.length - 3}' : '';
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('В базе есть дубли'),
+        content: Text(
+          'Найдено несколько товаров с одинаковым названием: $preview$suffix. '
+          'Будет обновлена только первая запись. Продолжить сохранение?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Продолжить'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _save() async {
     if (_isSaving || widget.saving) return;
     final edited = <EditedScanItem>[];
     var hasInvalidPrice = false;
     for (final row in _rows) {
-      final rawPrice = parseDecimal(row.priceCtrl.text);
-      final price = rawPrice != null && rawPrice.isFinite && rawPrice > 0
+      final rawText = row.priceCtrl.text.trim();
+      final rawPrice = parseDecimal(rawText);
+      // 0 и пустое поле — осознанная бесплатная позиция: не блокируем импорт,
+      // а цену безопасно сохраняем как 0 (существующая цена не затирается).
+      final price = rawPrice != null && rawPrice.isFinite && rawPrice >= 0
           ? rawPrice
           : 0.0;
-      final invalid = row.included && price <= 0;
+      final invalid = row.included &&
+          rawText.isNotEmpty &&
+          (rawPrice == null || !rawPrice.isFinite || rawPrice < 0);
       row.priceInvalid = invalid;
       if (invalid) hasInvalidPrice = true;
       edited.add(EditedScanItem(
@@ -317,10 +386,17 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Укажите цену больше 0 для выбранных позиций'),
+          content: Text('Исправьте некорректную цену у выбранных позиций'),
         ),
       );
       return;
+    }
+    final duplicateNames = duplicateProductNamesInDatabase(
+      onlyNames: edited.where((r) => r.included).map((r) => r.name),
+    );
+    if (duplicateNames.isNotEmpty) {
+      final proceed = await _confirmSaveWithDuplicates(duplicateNames);
+      if (proceed != true || !mounted) return;
     }
     setState(() => _isSaving = true);
     try {
@@ -586,7 +662,7 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
                   decoration: InputDecoration(
                     isDense: true,
                     labelText: 'BYN',
-                    errorText: row.priceInvalid ? 'Укажите цену' : null,
+                    errorText: row.priceInvalid ? 'Некорректная цена' : null,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                     constraints: const BoxConstraints(minHeight: 36),
                   ),
@@ -679,11 +755,15 @@ class _Row {
     }
     weightCtrl.text = AppFormats.number(unitWeightGrams);
     mode = item.priceBase == PriceBase.perUnit ? PriceBase.perUnit : PriceBase.perKg;
-    final initialPrice = item.priceBase == PriceBase.per100g
+    final rawInitialPrice = item.priceBase == PriceBase.per100g
         ? item.priceInBase * 10
         : item.priceInBase;
-    piecePrice =
-        mode == PriceBase.perUnit ? initialPrice : initialPrice * unitWeightGrams / 1000;
+    final initialPrice =
+        rawInitialPrice.isFinite && rawInitialPrice > 0 ? rawInitialPrice : 0.0;
+    final rawPiecePrice = mode == PriceBase.perUnit
+        ? initialPrice
+        : initialPrice * unitWeightGrams / 1000;
+    piecePrice = rawPiecePrice.isFinite && rawPiecePrice >= 0 ? rawPiecePrice : 0;
     priceCtrl.text = _formatPrice(initialPrice);
   }
 
@@ -719,7 +799,7 @@ class _Row {
   }
 
   double _kgPriceFromPiece(double piece) {
-    if (!piece.isFinite) return 0;
+    if (!piece.isFinite || piece < 0) return 0;
     if (unitWeightKg <= 0 || !unitWeightKg.isFinite) return piece;
     final value = piece / unitWeightKg;
     return value.isFinite ? value : 0;
@@ -729,20 +809,20 @@ class _Row {
     if (mode == PriceBase.perUnit) {
       mode = PriceBase.perKg;
       final piece = piecePrice ?? parseDecimal(priceCtrl.text) ?? 0;
-      piecePrice = piece;
-      priceCtrl.text = _formatPrice(_kgPriceFromPiece(piece));
+      piecePrice = piece.isFinite && piece >= 0 ? piece : 0;
+      priceCtrl.text = _formatPrice(_kgPriceFromPiece(piecePrice!));
     } else {
       mode = PriceBase.perUnit;
-      final piece = piecePrice ??
+      final rawPiece = piecePrice ??
           (parseDecimal(priceCtrl.text) ?? 0) * unitWeightGrams / 1000;
-      piecePrice = piece.isFinite ? piece : 0;
+      piecePrice = rawPiece.isFinite && rawPiece >= 0 ? rawPiece : 0;
       priceCtrl.text = _formatPrice(piecePrice!);
     }
   }
 
   void onPriceChanged() {
     final raw = parseDecimal(priceCtrl.text) ?? 0;
-    final value = raw.isFinite ? raw : 0.0;
+    final value = raw.isFinite && raw >= 0 ? raw : 0.0;
     if (mode == PriceBase.perUnit) {
       piecePrice = value;
     } else {

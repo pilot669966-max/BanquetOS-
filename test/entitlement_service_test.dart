@@ -100,6 +100,30 @@ void main() {
     return (auth, service);
   }
 
+  /// Создаёт валидный подписанный кеш через успешный refresh и возвращает
+  /// записи хранилища (кеш + локальный ключ MAC) для повторного использования.
+  Future<Map<String, String>> signedCacheEntries({
+    DateTime? verifiedAt,
+    String userId = 'user-1',
+  }) async {
+    final when = verifiedAt ?? fixedNow;
+    final (_, seedService) = await setUpService(
+      (request) async => entitlementOk(),
+      now: when,
+      stored: sessionValues(userId: userId),
+    );
+    final refreshed = await seedService.refresh();
+    expect(refreshed.success, isTrue);
+    final cache = await storage.read(key: EntitlementService.kCacheKey);
+    final macKey = await storage.read(key: 'entitlement_cache_mac_key_v1');
+    expect(cache, isNotNull);
+    expect(macKey, isNotNull);
+    return {
+      EntitlementService.kCacheKey: cache!,
+      'entitlement_cache_mac_key_v1': macKey!,
+    };
+  }
+
   group('Модель Entitlement', () {
     test('fromJson/toJson и статусы active/expired/none', () {
       final ent = Entitlement.fromJson({
@@ -189,8 +213,8 @@ void main() {
       expect(auth.accessToken, 'access-new');
     });
 
-    test('401 и неудачный refresh → доступа нет', () async {
-      final (_, service) = await setUpService((request) async {
+    test('401 и неудачный refresh → сессия сброшена, доступа нет', () async {
+      final (auth, service) = await setUpService((request) async {
         if (request.url.path == '/auth/refresh') {
           return errorResponse(401, 'invalid_grant');
         }
@@ -199,8 +223,11 @@ void main() {
 
       final result = await service.refresh();
 
+      // Инвалидация сессии поднимает epoch entitlement-сервиса, поэтому
+      // незавершённый запрос возвращает STALE, а доступа нет.
       expect(result.success, isFalse);
-      expect(result.errorCode, 'UNAUTHORIZED');
+      expect(result.errorCode, 'STALE');
+      expect(auth.isLoggedIn, isFalse);
       expect(service.snapshot.status, EntitlementStatus.none);
       expect(service.hasAccess, isFalse);
     });
@@ -229,16 +256,7 @@ void main() {
       expect(service.hasAccess, isFalse);
 
       final storedWithCache = sessionValues()
-        ..[EntitlementService.kCacheKey] = jsonEncode({
-          'user_id': 'user-1',
-          'entitlement': {
-            'active': true,
-            'plan': 'chef',
-            'expires_at': '2027-01-23T00:00:00.000Z',
-            'source': 'manual',
-            'verified_at': fixedNow.toIso8601String(),
-          },
-        });
+        ..addAll(await signedCacheEntries());
       final (_, service2) = await setUpService(
         (request) async => errorResponse(429, 'RATE_LIMITED'),
         stored: storedWithCache,
@@ -267,19 +285,10 @@ void main() {
     });
 
     test('сетевой сбой с валидным кешем → офлайн-доступ ≤ 7 дней', () async {
-      final stored = sessionValues();
-      stored[EntitlementService.kCacheKey] = jsonEncode({
-        'user_id': 'user-1',
-        'entitlement': {
-          'active': true,
-          'plan': 'chef',
-          'expires_at': '2027-01-23T00:00:00.000Z',
-          'source': 'manual',
-          'verified_at': fixedNow
-              .subtract(const Duration(days: 6))
-              .toIso8601String(),
-        },
-      });
+      final stored = sessionValues()
+        ..addAll(await signedCacheEntries(
+          verifiedAt: fixedNow.subtract(const Duration(days: 6)),
+        ));
       final (_, service) = await setUpService(
         (request) async => throw Exception('offline'),
         stored: stored,
@@ -297,19 +306,10 @@ void main() {
     });
 
     test('офлайн-кеш старше 7 дней → доступ закрыт', () async {
-      final stored = sessionValues();
-      stored[EntitlementService.kCacheKey] = jsonEncode({
-        'user_id': 'user-1',
-        'entitlement': {
-          'active': true,
-          'plan': 'chef',
-          'expires_at': '2027-01-23T00:00:00.000Z',
-          'source': 'manual',
-          'verified_at': fixedNow
-              .subtract(const Duration(days: 8))
-              .toIso8601String(),
-        },
-      });
+      final stored = sessionValues()
+        ..addAll(await signedCacheEntries(
+          verifiedAt: fixedNow.subtract(const Duration(days: 8)),
+        ));
       final (_, service) = await setUpService(
         (request) async => throw Exception('offline'),
         stored: stored,
@@ -324,16 +324,8 @@ void main() {
     });
 
     test('кеш другого пользователя игнорируется', () async {
-      final stored = sessionValues(userId: 'user-2');
-      stored[EntitlementService.kCacheKey] = jsonEncode({
-        'user_id': 'user-1',
-        'entitlement': {
-          'active': true,
-          'plan': 'chef',
-          'expires_at': '2027-01-23T00:00:00.000Z',
-          'verified_at': fixedNow.toIso8601String(),
-        },
-      });
+      final stored = sessionValues(userId: 'user-2')
+        ..addAll(await signedCacheEntries(userId: 'user-1'));
       final (_, service) = await setUpService(
         (request) async => throw Exception('offline'),
         stored: stored,

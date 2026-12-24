@@ -161,7 +161,7 @@ void main() {
 
   Widget app(AuthService service) => MaterialApp(
         theme: AppTheme.light,
-        home: AuthGate(service: service),
+        home: AuthGate(service: service, enableEntitlementGate: false),
       );
 
   Widget cardApp(AuthService service) => MaterialApp(
@@ -329,7 +329,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
-        home: AuthGate(service: service, child: const _StateProbe()),
+        home: AuthGate(
+          service: service,
+          enableEntitlementGate: false,
+          child: const _StateProbe(),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -1081,6 +1085,7 @@ void main() {
         theme: AppTheme.light,
         home: AuthGate(
           service: service,
+          enableEntitlementGate: false,
           child: Scaffold(
             body: SingleChildScrollView(
               padding: const EdgeInsets.all(16),

@@ -11,7 +11,7 @@ import 'package:http/http.dart' as http;
 /// не должны повторяться без явной пометки). Чтобы разрешить повторы,
 /// вызывающий передаёт `retryable: true` (идемпотентные GET и т.п.).
 ///
-/// Повторяем только при статусах 429, 500, 502, 503, 504 и сетевых
+/// Повторяем только при статусах 408, 429, 500, 502, 503, 504 и сетевых
 /// тайм-аутах. Ошибки клиента (400, 401, 403, 404 и т.п.) не повторяются.
 /// Максимум 3 повтора (4 попытки всего), пауза 1 -> 2 -> 4 с + jitter;
 /// заголовок `Retry-After` (секунды или HTTP-date) учитывается,
@@ -19,7 +19,7 @@ import 'package:http/http.dart' as http;
 class HttpRetry {
   HttpRetry._();
 
-  static const Set<int> retryStatuses = {429, 500, 502, 503, 504};
+  static const Set<int> retryStatuses = {408, 429, 500, 502, 503, 504};
   static const int maxRetries = 3;
   static const int _baseDelayMs = 1000;
   static const int _maxJitterMs = 300;

@@ -38,6 +38,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
   late final AuthService _auth;
   final TextEditingController _keyCtrl = TextEditingController();
   bool _busy = false;
+  bool _refreshing = false;
   bool _loggingOut = false;
   String? _error;
   String? _success;
@@ -56,7 +57,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
   }
 
   Future<void> _activate() async {
-    if (_busy || _loggingOut) return;
+    if (_busy || _refreshing || _loggingOut) return;
     final key = _keyCtrl.text.trim();
     if (key.isEmpty) {
       setState(() {
@@ -94,8 +95,40 @@ class _PaywallScreenState extends State<PaywallScreen> {
     }
   }
 
+  Future<void> _refreshEntitlement() async {
+    if (_busy || _refreshing || _loggingOut) return;
+    setState(() {
+      _refreshing = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      final result = await _service.refresh();
+      if (!mounted) return;
+      if (result.success) {
+        setState(() {
+          _success = 'Доступ подтверждён.';
+          _error = null;
+        });
+        widget.onActivated?.call();
+      } else {
+        // Показываем причину отказа: ответ сервера или последнее состояние.
+        setState(
+          () => _error = result.errorMessage ??
+              _service.snapshot.errorMessage ??
+              'Не удалось проверить статус доступа',
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = 'Не удалось проверить статус доступа');
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
   Future<void> _logout() async {
-    if (_busy || _loggingOut) return;
+    if (_busy || _refreshing || _loggingOut) return;
     setState(() => _loggingOut = true);
     try {
       await _auth.signOut();
@@ -150,7 +183,7 @@ class _PaywallScreenState extends State<PaywallScreen> {
           TextField(
             key: const ValueKey('paywallKeyField'),
             controller: _keyCtrl,
-            enabled: !_busy && !_loggingOut,
+            enabled: !_busy && !_refreshing && !_loggingOut,
             autocorrect: false,
             textCapitalization: TextCapitalization.characters,
             textInputAction: TextInputAction.done,
@@ -168,10 +201,20 @@ class _PaywallScreenState extends State<PaywallScreen> {
             const SizedBox(height: 8),
             _MessageBox(key: const ValueKey('paywallSuccess'), text: _success!),
           ],
+          if (_error == null &&
+              snapshot.errorMessage != null &&
+              snapshot.errorMessage!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _MessageBox(
+              key: const ValueKey('paywallSnapshotError'),
+              text: snapshot.errorMessage!,
+              isError: true,
+            ),
+          ],
           const SizedBox(height: 16),
           ElevatedButton(
             key: const ValueKey('paywallActivateButton'),
-            onPressed: _busy || _loggingOut ? null : _activate,
+            onPressed: _busy || _refreshing || _loggingOut ? null : _activate,
             child: _busy
                 ? const SizedBox(
                     width: 18,
@@ -182,6 +225,20 @@ class _PaywallScreenState extends State<PaywallScreen> {
                     ),
                   )
                 : const Text('Активировать'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const ValueKey('paywallRefreshButton'),
+            onPressed:
+                _busy || _refreshing || _loggingOut ? null : _refreshEntitlement,
+            icon: _refreshing
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(LucideIcons.refreshCw, size: 16),
+            label: Text(_refreshing ? 'Проверка…' : 'Проверить снова'),
           ),
         ],
       ),
@@ -222,7 +279,8 @@ class _PaywallScreenState extends State<PaywallScreen> {
                   const SizedBox(height: 8),
                   TextButton.icon(
                     key: const ValueKey('paywallLogoutButton'),
-                    onPressed: _busy || _loggingOut ? null : _logout,
+                    onPressed:
+                        _busy || _refreshing || _loggingOut ? null : _logout,
                     icon: const Icon(LucideIcons.logOut, size: 16),
                     label: Text(_loggingOut ? 'Выход…' : 'Выйти из аккаунта'),
                   ),

@@ -62,9 +62,17 @@ class IngredientMapper {
       }
     }
 
-    // 2. Точное совпадение по canonical_name в локальном справочнике.
+    // Нечёткое сопоставление по всей локальной базе продуктов считаем заранее,
+    // чтобы fuzzy-кандидаты не терялись при точном поиске по канону.
     final canonical = ing.canonicalName?.trim() ?? '';
-    if (canonical.isNotEmpty) {
+    final query = canonical.isNotEmpty ? canonical : ing.rawName;
+    final matches = matchProductsByName(query, db.getProducts());
+    final top = matches.isEmpty ? null : matches.first;
+    final workerCandidates = filterCandidates(ing.candidates);
+
+    // 2. Точное совпадение по canonical_name в локальном справочнике.
+    // Принудительное уточнение от нормализатора важнее точного совпадения.
+    if (canonical.isNotEmpty && !ing.needsClarification) {
       final product = db.findProductByCanonicalName(canonical);
       if (product != null) {
         if (!homonym) await db.saveIngredientAlias(rawKey, product.id);
@@ -72,13 +80,10 @@ class IngredientMapper {
       }
     }
 
-    // 3. Нечёткое сопоставление по всей локальной базе продуктов.
-    final query = canonical.isNotEmpty ? canonical : ing.rawName;
-    final matches = matchProductsByName(query, db.getProducts());
-    final top = matches.isEmpty ? null : matches.first;
-    final workerCandidates = filterCandidates(ing.candidates);
-
-    if (top != null && top.score >= kAutoMatchThreshold) {
+    // 3. Автоматическая привязка по нечёткому совпадению.
+    if (!ing.needsClarification &&
+        top != null &&
+        top.score >= kAutoMatchThreshold) {
       // Омонимы (масло/мука/сливки/молоко) не привязываем автоматически,
       // если это не полное совпадение названия.
       if (!homonym || top.score >= 0.999) {
@@ -90,17 +95,9 @@ class IngredientMapper {
     }
 
     if (top != null && top.score >= kClarifyMatchThreshold) {
-      final candidates = <Product>[
-        for (final match in matches) match.product,
-      ];
-      for (final candidate in workerCandidates) {
-        if (candidates.every((p) => p.id != candidate.id)) {
-          candidates.add(candidate);
-        }
-      }
       return IngredientMapping(
         needsClarification: true,
-        candidates: candidates,
+        candidates: _mergeCandidates(matches, workerCandidates),
         score: top.score,
       );
     }
@@ -117,6 +114,22 @@ class IngredientMapper {
       );
     }
     return IngredientMapping(score: top?.score);
+  }
+
+  /// Объединяет fuzzy-кандидатов базы и кандидатов воркера без дублей по id.
+  List<Product> _mergeCandidates(
+    List<ProductNameMatch> matches,
+    List<Product> workerCandidates,
+  ) {
+    final candidates = <Product>[
+      for (final match in matches) match.product,
+    ];
+    for (final candidate in workerCandidates) {
+      if (candidates.every((p) => p.id != candidate.id)) {
+        candidates.add(candidate);
+      }
+    }
+    return candidates;
   }
 
   /// Кандидаты от воркера, отфильтрованные по локальному справочнику.

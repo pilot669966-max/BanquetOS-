@@ -34,6 +34,7 @@ class RecipeScanScreen extends StatefulWidget {
 class _RecipeScanScreenState extends State<RecipeScanScreen> {
   bool _loading = false;
   bool _saving = false;
+  bool _picking = false;
   bool _batchMode = false;
   int _batchCurrent = 0;
   int _batchTotal = 0;
@@ -59,22 +60,35 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   }
 
   Future<void> _pickAndScan(ImageSource source) async {
-    final image = await pickScanImage(context, source);
-    if (image == null || !mounted) return;
-    await _scanSingleFile(image);
+    // Guard до открытия пикера: повторный тап не запускает второй выбор фото.
+    if (_loading || _saving || _picking) return;
+    _picking = true;
+    try {
+      final image = await pickScanImage(context, source);
+      if (image == null || !mounted) return;
+      await _scanSingleFile(image);
+    } finally {
+      _picking = false;
+    }
   }
 
   /// Выбор из галереи: 1 фото — обычный предпросмотр, 2+ — пакетный сценарий.
   Future<void> _pickFromGallery() async {
-    final images = await pickScanImages(context, limit: 10);
-    if (!mounted || images.isEmpty) return;
-    if (images.length == 1) {
-      await _scanSingleFile(images.first.file);
-      return;
+    if (_loading || _saving || _picking) return;
+    _picking = true;
+    try {
+      final images = await pickScanImages(context, limit: 10);
+      if (!mounted || images.isEmpty) return;
+      if (images.length == 1) {
+        await _scanSingleFile(images.first.file);
+        return;
+      }
+      await _scanRecipeBatch([
+        for (final image in images) _BatchEntry(image),
+      ]);
+    } finally {
+      _picking = false;
     }
-    await _scanRecipeBatch([
-      for (final image in images) _BatchEntry(image),
-    ]);
   }
 
   Future<void> _scanSingleFile(File image) async {
@@ -110,7 +124,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   }
 
   Future<void> _retryFailed() async {
-    if (_loading || _failures.isEmpty) return;
+    if (_loading || _saving || _picking || _failures.isEmpty) return;
     final entries = [
       for (final failure in _failures)
         _BatchEntry(failure.image, previousReason: failure.reason),
@@ -129,6 +143,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     if (!mounted || entries.isEmpty) return;
     final total = entries.length;
     var added = 0;
+    var skipped = 0;
     var cancelled = false;
     final failed = <ScanBatchFailure>[];
     _cancelRequested = false;
@@ -210,6 +225,10 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
         try {
           await _persistRecipe();
           added++;
+        } on _DuplicateRecipeException {
+          // Дубль по содержимому (повтор фото/повторный запуск) не пишем и не
+          // считаем ошибкой — иначе повтор создаёт копии рецептов.
+          skipped++;
         } catch (e) {
           debugPrint('Recipe batch save failed: $e');
           if (!mounted) return;
@@ -233,13 +252,14 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       }
     }
     if (!mounted) return;
+    final String dupNote = skipped > 0 ? ' · дублей пропущено: $skipped' : '';
     final String message;
     if (cancelled) {
-      message = 'Добавлено рецептов: $added, отменено';
+      message = 'Добавлено рецептов: $added, отменено$dupNote';
     } else if (failed.isNotEmpty) {
-      message = 'Добавлено рецептов: $added из $total · ошибок: ${failed.length}';
+      message = 'Добавлено рецептов: $added из $total · ошибок: ${failed.length}$dupNote';
     } else {
-      message = 'Добавлено рецептов: $added из $total';
+      message = 'Добавлено рецептов: $added из $total$dupNote';
     }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
@@ -430,6 +450,12 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       Navigator.of(context).pop(created > 0
           ? 'Рецепт добавлен · создано продуктов: $created (без цены)'
           : 'Рецепт добавлен');
+    } on _DuplicateRecipeException {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Такой рецепт уже есть в базе')),
+      );
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -441,13 +467,28 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
 
   /// Сохранение текущих данных формы как отдельного рецепта.
   /// Возвращает число созданных продуктов. При сбое откатывает рецепт и
-  /// созданные продукты и пробрасывает исключение.
+  /// созданные продукты и пробрасывает исключение. Дубль по содержимому
+  /// отклоняется до записи через [_DuplicateRecipeException].
   Future<int> _persistRecipe() async {
     final name = _nameCtrl.text.trim();
     final valid = _ingredients
         .where((d) => d.nameCtrl.text.trim().isNotEmpty)
         .toList();
     final db = DatabaseService.instance;
+    // Проверка дубля по содержимому до создания продуктов и записи рецепта.
+    final contentKey = _recipeContentKey(
+      name: name,
+      ingredients: [
+        for (final draft in valid)
+          (
+            _resolvedProduct(draft)?.name ?? draft.nameCtrl.text.trim(),
+            parseDecimal(draft.gramsCtrl.text) ?? 0,
+          ),
+      ],
+    );
+    if (db.getRecipes().any((recipe) => _recipeKeyFrom(recipe) == contentKey)) {
+      throw const _DuplicateRecipeException();
+    }
     final newProducts = <Product>[];
     final pendingByName = <String, Product>{};
     var created = 0;
@@ -870,6 +911,34 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     );
   }
 }
+
+class _DuplicateRecipeException implements Exception {
+  const _DuplicateRecipeException();
+}
+
+String _normalizeKeyPart(String value) =>
+    value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+/// Ключ содержимого рецепта для дедупликации: название + состав ингредиентов
+/// (название и нетто), без учёта порядка строк и мелких расхождений веса.
+String _recipeContentKey({
+  required String name,
+  required Iterable<(String, double)> ingredients,
+}) {
+  final parts = ingredients.map((entry) {
+    final grams = entry.$2.isFinite ? entry.$2 : 0.0;
+    return '${_normalizeKeyPart(entry.$1)}:${grams.toStringAsFixed(1)}';
+  }).toList()
+    ..sort();
+  return '${_normalizeKeyPart(name)}|${parts.join(',')}';
+}
+
+String _recipeKeyFrom(Recipe recipe) => _recipeContentKey(
+      name: recipe.name,
+      ingredients: [
+        for (final ing in recipe.ingredients) (ing.productName, ing.nettoGrams),
+      ],
+    );
 
 class _BatchEntry {
   const _BatchEntry(this.image, {this.previousReason});

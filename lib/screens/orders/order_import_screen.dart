@@ -24,8 +24,14 @@ class OrderImportScreen extends StatefulWidget {
 }
 
 class _OrderImportScreenState extends State<OrderImportScreen> {
+  // Совпадает с лимитом inline-отправки файлов в Gemini.
+  static const int _maxFileBytes = 15 * 1024 * 1024;
+  static const int _maxTableLines = 500;
+  static const int _maxTableChars = 60000;
+
   final TextEditingController _textCtrl = TextEditingController();
   bool _busy = false;
+  bool _filePickInProgress = false;
   String _busyText = 'Распознаём заказ…';
 
   @override
@@ -112,57 +118,100 @@ class _OrderImportScreenState extends State<OrderImportScreen> {
   }
 
   Future<void> _pickExcel() async {
-    if (_busy) return;
-    final PlatformFile? picked;
+    if (_busy || _filePickInProgress) return;
+    _filePickInProgress = true;
     try {
-      picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['xlsx', 'xls', 'csv', 'pdf'],
-      );
-    } catch (_) {
-      if (mounted) _showError('Не удалось открыть файл');
-      return;
+      final PlatformFile? picked;
+      try {
+        picked = await FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['xlsx', 'xls', 'csv', 'pdf'],
+        );
+      } catch (_) {
+        if (mounted) _showError('Не удалось открыть файл');
+        return;
+      }
+      if (picked == null || !mounted) return;
+      final name = picked.name;
+      // Ограничиваем размер до readAsBytes(), чтобы не переполнить память.
+      int? size = picked.lengthSync();
+      if (size == null) {
+        try {
+          size = await picked.length();
+        } catch (_) {
+          size = null;
+        }
+      }
+      if (!mounted) return;
+      final maxMegabytes = _maxFileBytes ~/ (1024 * 1024);
+      if (size != null && size > _maxFileBytes) {
+        _showError('Файл «$name» больше $maxMegabytes МБ');
+        return;
+      }
+      final Uint8List bytes;
+      try {
+        bytes = await picked.readAsBytes();
+      } catch (_) {
+        if (mounted) _showError('Не удалось прочитать файл «$name»');
+        return;
+      }
+      if (!mounted) return;
+      if (bytes.length > _maxFileBytes) {
+        _showError('Файл «$name» больше $maxMegabytes МБ');
+        return;
+      }
+      if (bytes.isEmpty) {
+        _showError('Файл «$name» пуст');
+        return;
+      }
+      final dot = name.lastIndexOf('.');
+      final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+      final isPdf = ext == 'pdf' ||
+          (bytes.length >= 4 &&
+              bytes[0] == 0x25 &&
+              bytes[1] == 0x50 &&
+              bytes[2] == 0x44 &&
+              bytes[3] == 0x46); // сигнатура %PDF
+      if (isPdf) {
+        await _run(
+          'Распознаём PDF…',
+          () => GeminiService.instance.parseOrderPdf(bytes),
+        );
+      } else if (ext == 'xls') {
+        await _run(
+          'Распознаём таблицу .xls…',
+          () => GeminiService.instance.parseOrderXls(bytes),
+        );
+      } else if (ext == 'xlsx' || ext == 'csv') {
+        await _run('Читаем таблицу…', () async {
+          final table = await readOrderTable(bytes, name);
+          return GeminiService.instance
+              .parseOrderText(_limitTableText(table.text));
+        });
+      } else {
+        _showError('Поддерживаются файлы .xlsx, .xls, .csv и .pdf');
+      }
+    } finally {
+      _filePickInProgress = false;
     }
-    if (picked == null || !mounted) return;
-    final name = picked.name;
-    final Uint8List bytes;
-    try {
-      bytes = await picked.readAsBytes();
-    } catch (_) {
-      if (mounted) _showError('Не удалось прочитать файл «$name»');
-      return;
+  }
+
+  /// Нормализует переводы строк и ограничивает таблицу по строкам и символам,
+  /// чтобы не отправлять в ИИ чрезмерно большой текст.
+  String _limitTableText(String raw) {
+    final normalized = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lines = normalized.split('\n');
+    var limited = lines.length > _maxTableLines
+        ? lines.take(_maxTableLines).join('\n')
+        : normalized;
+    if (limited.length > _maxTableChars) {
+      var end = _maxTableChars;
+      // Не разрезаем суррогатную пару UTF-16 на границе лимита.
+      final lastUnit = limited.codeUnitAt(end - 1);
+      if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF) end--;
+      limited = limited.substring(0, end);
     }
-    if (!mounted) return;
-    if (bytes.isEmpty) {
-      _showError('Файл «$name» пуст');
-      return;
-    }
-    final dot = name.lastIndexOf('.');
-    final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
-    final isPdf = ext == 'pdf' ||
-        (bytes.length >= 4 &&
-            bytes[0] == 0x25 &&
-            bytes[1] == 0x50 &&
-            bytes[2] == 0x44 &&
-            bytes[3] == 0x46); // сигнатура %PDF
-    if (isPdf) {
-      await _run(
-        'Распознаём PDF…',
-        () => GeminiService.instance.parseOrderPdf(bytes),
-      );
-    } else if (ext == 'xls') {
-      await _run(
-        'Распознаём таблицу .xls…',
-        () => GeminiService.instance.parseOrderXls(bytes),
-      );
-    } else if (ext == 'xlsx' || ext == 'csv') {
-      await _run('Читаем таблицу…', () async {
-        final table = await readOrderTable(bytes, name);
-        return GeminiService.instance.parseOrderText(table.text);
-      });
-    } else {
-      _showError('Поддерживаются файлы .xlsx, .xls, .csv и .pdf');
-    }
+    return limited.trimRight();
   }
 
   Widget _card({required String title, required String description, required Widget child}) {

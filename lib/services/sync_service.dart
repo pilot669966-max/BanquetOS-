@@ -259,9 +259,20 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       }
 
       // Серверный LWW-merge через Worker; старый путь — только как fallback.
-      final res = await _workerMerge(db, workerUrl, userId);
+      var res = await _workerMerge(db, workerUrl, userId);
       if (res.rpcMissing) {
         return await _uploadLegacy(db, url, key, userId, syncStartedAt);
+      }
+      if (res.error == null &&
+          res.payload.isEmpty &&
+          db.getSyncCursor() != null &&
+          db.hasLocalData()) {
+        // B9: облако пустое, а курсор остался от прошлой синхронизации —
+        // выгружаем полный экспорт, иначе старые записи не попадут в облако.
+        res = await _workerMerge(db, workerUrl, userId, fullUpload: true);
+        if (res.rpcMissing) {
+          return await _uploadLegacy(db, url, key, userId, syncStartedAt);
+        }
       }
       if (res.error != null) return _fail(res.error!);
 
@@ -298,38 +309,51 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       if (read.error != null) return _fail(read.error!);
       final serverPayload = read.payload;
 
-      // 2. Применяем изменения других устройств (LWW по updatedAt).
-      if (serverPayload.isNotEmpty) {
-        try {
-          await _applyRemote(serverPayload);
-        } catch (_) {
-          return _fail('Не удалось применить данные из облака.');
-        }
-      }
-
-      // 3. Собираем локальную дельту с последнего курсора.
+      // 2. Собираем локальную дельту до применения чужих данных, чтобы в неё
+      // не попали только что скачанные записи.
       final cursor = db.getSyncCursor();
       var delta = db.exportDelta(since: cursor, includeLocalOnly: false);
-      if (serverPayload.isEmpty && !_deltaHasChanges(delta) &&
+      if (serverPayload.isEmpty &&
+          (cursor != null || !_deltaHasChanges(delta)) &&
           db.hasLocalData()) {
-        // B9: облако пустое, а локальные данные есть — выгружаем всё.
+        // B9: облако пустое, а локальные данные есть — выгружаем всё,
+        // даже если курсор остался от прошлой синхронизации.
         delta = db.exportDelta(includeLocalOnly: false);
       }
       final hasLocalChanges = _deltaHasChanges(delta);
 
       if (!hasLocalChanges) {
+        if (serverPayload.isNotEmpty) {
+          try {
+            await _applyRemote(serverPayload);
+          } catch (_) {
+            return _fail('Не удалось применить данные из облака.');
+          }
+        }
         await db.saveSyncCursor(syncStartedAt);
         await _markSynced();
         _auth.reportOnline();
         return const SyncResult(true, 'Данные синхронизированы');
       }
 
-      // 4. Серверное состояние + дельта сливаются построчно (LWW).
+      // 3. Серверное состояние + дельта сливаются построчно (LWW).
       final merged = _mergePayloads(serverPayload, delta);
       merged['syncedAt'] = DateTime.now().toUtc().toIso8601String();
       final writeError =
           await _writePayload(url, key, userId, merged);
       if (writeError != null) return _fail(writeError);
+
+      // 4. Локальные данные меняем только после успешной записи в облако:
+      // при сбое upsert откат не нужен, курсор не сдвигается.
+      if (serverPayload.isNotEmpty) {
+        try {
+          await _applyRemote(serverPayload);
+        } catch (_) {
+          // Облако уже содержит merged; курсор не двигаем, повторный синк
+          // восстановит локальное состояние из облака.
+          return _fail('Не удалось применить данные из облака.');
+        }
+      }
 
       await db.saveSyncCursor(syncStartedAt);
       await _markSynced();
@@ -356,12 +380,24 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
 
       final workerUrl = KeysService.instance.syncWorkerUrl;
       if (workerUrl.isEmpty) {
-        return await _downloadLegacy(db, url, key, userId);
+        return await _downloadLegacy(
+          db,
+          url,
+          key,
+          userId,
+          syncStartedAt,
+        );
       }
 
       final res = await _workerPull(workerUrl, userId);
       if (res.rpcMissing) {
-        return await _downloadLegacy(db, url, key, userId);
+        return await _downloadLegacy(
+          db,
+          url,
+          key,
+          userId,
+          syncStartedAt,
+        );
       }
       if (res.error != null) return _fail(res.error!);
 
@@ -390,9 +426,21 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
         );
       }
       // B9: первичная выгрузка локальных данных тем же POST-merge.
-      final merge = await _workerMerge(db, workerUrl, userId);
+      // Облако пустое — отправляем полный экспорт, а не дельту по курсору.
+      final merge = await _workerMerge(
+        db,
+        workerUrl,
+        userId,
+        fullUpload: true,
+      );
       if (merge.rpcMissing) {
-        return await _downloadLegacy(db, url, key, userId);
+        return await _downloadLegacy(
+          db,
+          url,
+          key,
+          userId,
+          syncStartedAt,
+        );
       }
       if (merge.error != null) return _fail(merge.error!);
       if (merge.payload.isNotEmpty) {
@@ -424,6 +472,7 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
     String url,
     String key,
     String userId,
+    DateTime syncStartedAt,
   ) async {
     try {
       final read = await _readPayload(url: url, key: key, userId: userId);
@@ -439,7 +488,6 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
           );
         }
         // B9: первичная выгрузка локальных данных в пустое облако.
-        final syncStartedAt = DateTime.now().toUtc();
         final payload = db.exportAll(includeLocalOnly: false);
         payload['syncedAt'] = DateTime.now().toUtc().toIso8601String();
         final writeError = await _writePayload(url, key, userId, payload);
@@ -460,6 +508,7 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
       } catch (_) {
         return _fail('Не удалось применить данные из облака.');
       }
+      await db.saveSyncCursor(syncStartedAt);
       await _markSynced();
       _auth.reportOnline();
       return SyncResult(true, 'Скачано из облака, применено записей: $applied');
@@ -473,10 +522,15 @@ grant select, insert, update, delete on table public.chef_sync_data to authentic
   Future<_WorkerResult> _workerMerge(
     DatabaseService db,
     String workerUrl,
-    String userId,
-  ) async {
-    final cursor = db.getSyncCursor();
-    final delta = db.exportDelta(since: cursor, includeLocalOnly: false);
+    String userId, {
+    bool fullUpload = false,
+  }) async {
+    // При первичной выгрузке в пустое облако шлём полный экспорт и нулевой
+    // курсор, иначе записи старше сохранённого курсора не попадут в облако.
+    final cursor = fullUpload ? null : db.getSyncCursor();
+    final delta = fullUpload
+        ? db.exportDelta(includeLocalOnly: false)
+        : db.exportDelta(since: cursor, includeLocalOnly: false);
     final body = jsonEncode({
       'delta': delta,
       'cursor': cursor?.toUtc().toIso8601String(),

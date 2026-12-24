@@ -24,6 +24,7 @@ class AuthGate extends StatefulWidget {
     this.service,
     this.entitlementService,
     this.child,
+    this.enableEntitlementGate = true,
   });
 
   /// Сервис авторизации (по умолчанию [AuthService.instance]); в тестах — фейк.
@@ -34,6 +35,10 @@ class AuthGate extends StatefulWidget {
 
   /// Основной экран приложения (по умолчанию [MainScreen]).
   final Widget? child;
+
+  /// Гейт по серверному праву доступа. В продакшене всегда включён;
+  /// отключать можно только явно в тестах без сервера.
+  final bool enableEntitlementGate;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -57,11 +62,9 @@ class _AuthGateState extends State<AuthGate> {
   bool _lastEntitlementAuth = false;
   int _entitlementEpoch = 0;
 
-  /// Гейт по серверному праву включён всегда для production-singleton.
-  /// Если в тесте подменён только [AuthService] без сервиса права,
-  /// сохраняется прежнее поведение (иначе старые widget-тесты лезли бы в сеть).
-  bool get _gateByEntitlement =>
-      widget.entitlementService != null || widget.service == null;
+  /// Гейт по серверному праву включён по умолчанию; отключается только
+  /// явным флагом [AuthGate.enableEntitlementGate] для тестов.
+  bool get _gateByEntitlement => widget.enableEntitlementGate;
 
   @override
   void initState() {
@@ -126,7 +129,7 @@ class _AuthGateState extends State<AuthGate> {
     }
   }
 
-  void _handleAuthChanged() {
+  Future<void> _handleAuthChanged() async {
     if (_bootstrapping || !_gateByEntitlement) return;
     final loggedIn =
         _service.statusNotifier.value.state == AuthAccessState.authenticated;
@@ -143,7 +146,16 @@ class _AuthGateState extends State<AuthGate> {
       _checkingEntitlement = false;
       _entitlementReady = false;
       // Выход из аккаунта сбрасывает кеш права доступа на устройстве.
-      _entitlement.reset();
+      await _entitlement.reset();
+      if (!mounted) return;
+      // Если за время сброса пользователь снова вошёл — перепроверяем право.
+      if (_service.statusNotifier.value.state ==
+          AuthAccessState.authenticated) {
+        _lastEntitlementAuth = true;
+        _entitlementEpoch++;
+        _checkingEntitlement = false;
+        await _checkEntitlement();
+      }
     }
   }
 

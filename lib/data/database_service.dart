@@ -101,7 +101,8 @@ class DatabaseService extends ChangeNotifier {
       await _migrateWaterPurchaseFlags();
       await _normalizeStoredTimestamps();
       await _normalizeStoredAliasTimestamps();
-      await _cleanupOldTombstones();
+      // Очистка старых tombstone отложена до подтверждённой синхронизации:
+      // до неё нельзя терять удаления, которые ещё не ушли в облако.
       _initialized = true;
     } catch (_) {
       _initialized = false;
@@ -572,6 +573,7 @@ class DatabaseService extends ChangeNotifier {
   /// Удаляет старые tombstone-записи, которые уже не нужны для синхронизации.
   /// Перед удалением сохраняет маркер очистки, чтобы старые устройства
   /// не могли воскресить удалённую запись повторным merge.
+  /// Вызывать только после подтверждённой успешной синхронизации.
   Future<int> cleanupOldTombstones({
     Duration retention = const Duration(days: 30),
     DateTime? now,
@@ -641,14 +643,6 @@ class DatabaseService extends ChangeNotifier {
         }
         return removed;
       });
-
-  Future<void> _cleanupOldTombstones() async {
-    try {
-      await cleanupOldTombstones();
-    } catch (e) {
-      debugPrint('DatabaseService: ошибка очистки старых tombstone: $e');
-    }
-  }
 
   /// Сид эталонного справочника продуктов: добавляет недостающие записи
   /// (по id или каноническому названию), не дублируя уже имеющиеся.
@@ -995,6 +989,42 @@ class DatabaseService extends ChangeNotifier {
 
   Future<void> deleteRecipe(String id) => _synchronized(() async {
         if (!_recipesBox.containsKey(id)) return;
+        if (_isDeletedRaw(_recipesBox.get(id))) return;
+        // Блокируем удаление при наличии ссылок, чтобы вложенные расчёты
+        // не пропускали полуфабрикат молча.
+        final dependentRecipes = getRecipes()
+            .where((r) =>
+                r.id != id &&
+                r.ingredients.any((ing) => ing.subRecipeId == id))
+            .map((r) => '«${r.name}»')
+            .toList();
+        final dependentOrders = getOrders()
+            .where((o) => o.dishes.any((d) => d.recipeId == id))
+            .map((o) => o.customer.trim().isNotEmpty
+                ? '«${o.customer.trim()}»'
+                : '№${o.id}')
+            .toList();
+        final dependentTemplates = getMenuTemplates()
+            .where((t) => t.items.any((item) => item.recipeId == id))
+            .map((t) => '«${t.name}»')
+            .toList();
+        if (dependentRecipes.isNotEmpty ||
+            dependentOrders.isNotEmpty ||
+            dependentTemplates.isNotEmpty) {
+          final usages = <String>[
+            if (dependentRecipes.isNotEmpty)
+              'рецептах: ${dependentRecipes.join(', ')}',
+            if (dependentOrders.isNotEmpty)
+              'заказах: ${dependentOrders.join(', ')}',
+            if (dependentTemplates.isNotEmpty)
+              'шаблонах меню: ${dependentTemplates.join(', ')}',
+          ];
+          final name = getRecipe(id)?.name ?? id;
+          throw StateError(
+            'Нельзя удалить рецепт «$name»: он используется в '
+            '${usages.join('; ')}',
+          );
+        }
         await _recipesBox.put(id, _tombstone(id));
         notifyListeners();
       });
@@ -1216,10 +1246,27 @@ class DatabaseService extends ChangeNotifier {
   /// Слияние данных из облака/резервной копии: запись применяется,
   /// если ее нет локально или удаленная версия новее (по updatedAt).
   /// Возвращает количество примененных записей.
-  Future<int> mergeAll(Map<String, dynamic> data) =>
-      _synchronized(() => _mergeAllLocked(data));
+  /// [respectPurgeMarkers] = false используется при восстановлении бэкапа:
+  /// purge-маркеры не должны блокировать возврат записей из JSON-копии.
+  Future<int> mergeAll(
+    Map<String, dynamic> data, {
+    bool respectPurgeMarkers = true,
+  }) =>
+      _synchronized(
+        () => _mergeAllLocked(
+          data,
+          respectPurgeMarkers: respectPurgeMarkers,
+        ),
+      );
 
-  Future<int> _mergeAllLocked(Map<String, dynamic> data) async {
+  Future<int> _mergeAllLocked(
+    Map<String, dynamic> data, {
+    bool respectPurgeMarkers = true,
+  }) async {
+    // Файл бэкапа несёт `_meta`: для него игнорируем purge-маркеры, даже
+    // если вызывающий код не передал флаг явно.
+    final isBackupRestore = data['_meta'] is Map;
+    final checkPurgedMarkers = respectPurgeMarkers && !isBackupRestore;
     final productsBox = _productsBox;
     final recipesBox = _recipesBox;
     final ordersBox = _ordersBox;
@@ -1232,6 +1279,7 @@ class DatabaseService extends ChangeNotifier {
       data['products'],
       Product.fromJson,
       (product) => product.toJson(),
+      respectPurgeMarkers: checkPurgedMarkers,
     );
     final recipePuts = _collectMerges<Recipe>(
       recipesBox,
@@ -1239,6 +1287,7 @@ class DatabaseService extends ChangeNotifier {
       data['recipes'],
       Recipe.fromJson,
       (recipe) => recipe.toJson(),
+      respectPurgeMarkers: checkPurgedMarkers,
     );
     final orderPuts = _collectMerges<BanquetOrder>(
       ordersBox,
@@ -1246,6 +1295,7 @@ class DatabaseService extends ChangeNotifier {
       data['orders'],
       BanquetOrder.fromJson,
       (order) => order.toJson(),
+      respectPurgeMarkers: checkPurgedMarkers,
     );
     final menuTemplatePuts = _collectMerges<MenuTemplate>(
       menuTemplatesBox,
@@ -1253,10 +1303,12 @@ class DatabaseService extends ChangeNotifier {
       data['menu_templates'],
       MenuTemplate.fromJson,
       (template) => template.toJson(),
+      respectPurgeMarkers: checkPurgedMarkers,
     );
     final aliasPuts = _collectAliasMerges(
       aliasesBox,
       data['ingredient_aliases'],
+      respectPurgeMarkers: checkPurgedMarkers,
     );
 
     Map<String, dynamic>? settingsPut;
@@ -1375,8 +1427,9 @@ class DatabaseService extends ChangeNotifier {
     String storageKey,
     Object? records,
     T Function(Map<String, dynamic>) fromJson,
-    Map<String, dynamic> Function(T) toJson,
-  ) {
+    Map<String, dynamic> Function(T) toJson, {
+    bool respectPurgeMarkers = true,
+  }) {
     final toPut = <String, Map>{};
     if (records is! List) return toPut;
     for (final raw in records) {
@@ -1429,7 +1482,8 @@ class DatabaseService extends ChangeNotifier {
           remoteDeleted: remoteDeleted,
         );
         if (!shouldApply) continue;
-      } else if (_isPurgedNewer(storageKey, id, remoteTs)) {
+      } else if (respectPurgeMarkers &&
+          _isPurgedNewer(storageKey, id, remoteTs)) {
         // Tombstone уже очищен — старые данные не должны воскрешать запись.
         continue;
       }
@@ -1440,8 +1494,9 @@ class DatabaseService extends ChangeNotifier {
 
   Map<String, String> _collectAliasMerges(
     Box<String> box,
-    Object? records,
-  ) {
+    Object? records, {
+    bool respectPurgeMarkers = true,
+  }) {
     final toPut = <String, String>{};
     if (records is! List) return toPut;
     for (final raw in records) {
@@ -1468,7 +1523,8 @@ class DatabaseService extends ChangeNotifier {
           remoteDeleted: deleted,
         );
         if (!shouldApply) continue;
-      } else if (_isPurgedNewer(ingredientAliasesBox, key, ts)) {
+      } else if (respectPurgeMarkers &&
+          _isPurgedNewer(ingredientAliasesBox, key, ts)) {
         continue;
       }
 

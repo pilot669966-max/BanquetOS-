@@ -1,14 +1,43 @@
 import '../models/product.dart';
 import '../models/recipe.dart';
 
-/// Число из JSON ИИ: допускает num и строку («2,5») как запасной вариант.
-double _num(dynamic value) {
-  if (value is num) return value.isFinite ? value.toDouble() : 0;
+/// Верхние границы правдоподобных значений из ответов ИИ.
+const double _maxQuantity = 1000000;
+const double _maxWeightGrams = 1000000;
+const double _maxPricePerUnit = 1000000;
+const double _maxKcalPer100g = 1000;
+const double _maxMacroPer100g = 100;
+
+/// Строгий разбор конечного числа: нечисловой мусор даёт null,
+/// а NaN/бесконечность считаются некорректным значением поля.
+double? _parseFinite(dynamic value, String field) {
+  if (value is num) {
+    if (!value.isFinite) throw FormatException('Некорректное поле "$field"');
+    return value.toDouble();
+  }
   if (value is String) {
     final parsed = double.tryParse(value.trim().replaceAll(',', '.'));
-    return parsed != null && parsed.isFinite ? parsed : 0;
+    if (parsed == null) return null;
+    if (!parsed.isFinite) throw FormatException('Некорректное поле "$field"');
+    return parsed;
   }
-  return 0;
+  return null;
+}
+
+/// Проверенное необязательное число: нечитаемый формат трактуется как 0,
+/// а отрицательные/слишком большие значения отклоняются.
+double _validatedNum(
+  dynamic value,
+  String field, {
+  required double max,
+  double min = 0,
+}) {
+  final parsed = _parseFinite(value, field);
+  if (parsed == null) return 0;
+  if (parsed < min || parsed > max) {
+    throw FormatException('Некорректное поле "$field"');
+  }
+  return parsed;
 }
 
 /// Безопасное чтение строкового/списочного/объектного значения из JSON.
@@ -112,15 +141,28 @@ class ScannedItem {
 
   factory ScannedItem.fromJson(Map<String, dynamic> json) {
     final unit = _unitFromLabel(_string(json['unit']));
-    final weight = _num(json['totalWeightGrams']);
-    final quantity = _num(json['quantity']);
+    final weight = _validatedNum(
+      json['totalWeightGrams'],
+      'totalWeightGrams',
+      max: _maxWeightGrams,
+    );
+    final quantity = _validatedNum(
+      json['quantity'],
+      'quantity',
+      max: _maxQuantity,
+    );
+    final pricePerUnit = _validatedNum(
+      json['pricePerUnit'],
+      'pricePerUnit',
+      max: _maxPricePerUnit,
+    );
     final rawCategory = _string(json['category']).trim();
     return ScannedItem(
       name: _string(json['name']).trim(),
       category: rawCategory.isEmpty ? Product.defaultCategory : rawCategory,
       unit: unit,
-      quantity: quantity > 0 ? quantity : 1,
-      pricePerUnit: _num(json['pricePerUnit']),
+      quantity: quantity,
+      pricePerUnit: pricePerUnit,
       totalWeightGrams: weight > 0 ? weight : null,
     );
   }
@@ -152,10 +194,10 @@ class KbjuResult {
   bool get isEmpty => kcal <= 0 && protein <= 0 && fat <= 0 && carbs <= 0;
 
   factory KbjuResult.fromJson(Map<String, dynamic> json) => KbjuResult(
-        kcal: _num(json['kcal']),
-        protein: _num(json['protein']),
-        fat: _num(json['fat']),
-        carbs: _num(json['carbs']),
+        kcal: _validatedNum(json['kcal'], 'kcal', max: _maxKcalPer100g),
+        protein: _validatedNum(json['protein'], 'protein', max: _maxMacroPer100g),
+        fat: _validatedNum(json['fat'], 'fat', max: _maxMacroPer100g),
+        carbs: _validatedNum(json['carbs'], 'carbs', max: _maxMacroPer100g),
       );
 }
 
@@ -168,7 +210,11 @@ class ScannedIngredient {
 
   factory ScannedIngredient.fromJson(Map<String, dynamic> json) => ScannedIngredient(
         name: _string(json['name']).trim(),
-        nettoGrams: _num(json['nettoGrams']),
+        nettoGrams: _validatedNum(
+          json['nettoGrams'],
+          'nettoGrams',
+          max: _maxWeightGrams,
+        ),
       );
 }
 
@@ -224,7 +270,7 @@ class NormalizedIngredient {
     return NormalizedIngredient(
       rawName: _string(json['raw_name']).trim(),
       canonicalName: rawCanonical is String ? rawCanonical : null,
-      amount: _num(json['amount']),
+      amount: _validatedNum(json['amount'], 'amount', max: _maxQuantity),
       unit: rawUnit is String ? rawUnit.trim() : 'г',
       isHomonym: json['is_homonym'] == true,
       needsClarification: json['needs_clarification'] == true,
@@ -278,7 +324,11 @@ class ScannedRecipe {
     return ScannedRecipe(
       name: _string(json['name']).trim(),
       category: normalizeRecipeCategory(categoryLabel),
-      yieldGrams: _num(json['yieldGrams']),
+      yieldGrams: _validatedNum(
+        json['yieldGrams'],
+        'yieldGrams',
+        max: _maxWeightGrams,
+      ),
       ingredients: ingredients,
       description: _string(json['description']).trim(),
     );

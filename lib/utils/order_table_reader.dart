@@ -8,6 +8,18 @@ import 'text_encoding.dart';
 /// Максимум непустых строк, читаемых из таблицы.
 const int _maxTableRows = 500;
 
+/// Максимальный размер входного файла (10 МБ).
+const int _maxInputBytes = 10 * 1024 * 1024;
+
+/// Максимум колонок в одной строке таблицы.
+const int _maxTableColumns = 200;
+
+/// Максимальная длина одной ячейки в символах.
+const int _maxCellLength = 4096;
+
+/// Сколько символов начала CSV анализировать для выбора разделителя.
+const int _csvDelimiterSampleChars = 64 * 1024;
+
 /// Результат локального чтения таблицы: TSV-текст (ячейки через `\t`,
 /// строки через `\n`) для передачи в `parseOrderText`.
 class OrderTableData {
@@ -29,6 +41,11 @@ Future<OrderTableData> readOrderTable(Uint8List bytes, String fileName) async {
   }
   if (bytes.isEmpty) {
     throw FormatException('Файл «$fileName» пуст.');
+  }
+  if (bytes.length > _maxInputBytes) {
+    throw FormatException(
+      'Файл «$fileName» слишком большой: максимум ${_maxInputBytes ~/ (1024 * 1024)} МБ.',
+    );
   }
 
   List<List<String>> rows;
@@ -62,20 +79,31 @@ String _extensionOf(String fileName) {
 Future<List<List<String>>> _runXlsxRowsInIsolate(Uint8List bytes) =>
     Isolate.run(() => _readXlsxRows(bytes));
 
-/// Чтение `.xlsx` через [SpreadsheetDecoder]: первый непустой лист,
-/// до [_maxTableRows] непустых строк.
+/// Чтение `.xlsx` через [SpreadsheetDecoder]: объединяет все непустые листы
+/// подряд до [_maxTableRows] непустых строк суммарно.
 List<List<String>> _readXlsxRows(Uint8List bytes) {
+  if (bytes.length > _maxInputBytes) {
+    throw FormatException(
+      'Файл Excel слишком большой: максимум ${_maxInputBytes ~/ (1024 * 1024)} МБ.',
+    );
+  }
   try {
     final decoder = SpreadsheetDecoder.decodeBytes(bytes);
+    final rows = <List<String>>[];
     for (final table in decoder.tables.values) {
-      final rows = _cleanRows(
+      if (rows.length >= _maxTableRows) break;
+      final sheetRows = _cleanRows(
         table.rows.map(
-          (row) => row.map((cell) => cell?.toString() ?? '').toList(),
+          (row) => row
+              .take(_maxTableColumns)
+              .map((cell) => cell?.toString() ?? '')
+              .toList(),
         ),
+        limit: _maxTableRows - rows.length,
       );
-      if (rows.isNotEmpty) return rows;
+      if (sheetRows.isNotEmpty) rows.addAll(sheetRows);
     }
-    return const [];
+    return rows;
   } on FormatException {
     rethrow;
   } catch (e) {
@@ -83,14 +111,16 @@ List<List<String>> _readXlsxRows(Uint8List bytes) {
   }
 }
 
-/// Normalises cells, drops trailing empty cells and blank rows, limits rows.
-List<List<String>> _cleanRows(Iterable<List<String>> raw) {
+/// Нормализует ячейки, обрезает длину/колонки, убирает пустые строки и лишние
+/// пустые ячейки справа, ограничивает число строк параметром [limit].
+List<List<String>> _cleanRows(
+  Iterable<List<String>> raw, {
+  int limit = _maxTableRows,
+}) {
   final rows = <List<String>>[];
   for (final rawRow in raw) {
-    if (rows.length >= _maxTableRows) break;
-    final cells = rawRow
-        .map((c) => c.replaceAll(RegExp(r'\s+'), ' ').trim())
-        .toList();
+    if (rows.length >= limit) break;
+    final cells = rawRow.take(_maxTableColumns).map(_normalizeCell).toList();
     while (cells.isNotEmpty && cells.last.isEmpty) {
       cells.removeLast();
     }
@@ -100,9 +130,19 @@ List<List<String>> _cleanRows(Iterable<List<String>> raw) {
   return rows;
 }
 
+String _normalizeCell(String value) {
+  final limited = value.length > _maxCellLength
+      ? value.substring(0, _maxCellLength)
+      : value;
+  return limited.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
 /// Разбор CSV/TSV с поддержкой кавычек и разделителей `,` / `;` / `\t`.
 List<List<String>> _parseCsvRows(String text) {
-  final sampleLines = text
+  final sampleText = text.length > _csvDelimiterSampleChars
+      ? text.substring(0, _csvDelimiterSampleChars)
+      : text;
+  final sampleLines = sampleText
       .split(RegExp(r'\r?\n'))
       .where((l) => l.trim().isNotEmpty)
       .take(20)
@@ -114,11 +154,16 @@ List<List<String>> _parseCsvRows(String text) {
   final field = StringBuffer();
   var inQuotes = false;
 
+  void writeField(String ch) {
+    if (field.length < _maxCellLength) field.write(ch);
+  }
+
   void addRow() {
-    row.add(field.toString());
+    if (rows.length >= _maxTableRows) return;
+    if (row.length < _maxTableColumns) row.add(field.toString());
     field.clear();
     final cells = _cleanRow(row);
-    if (cells.isNotEmpty && rows.length < _maxTableRows) rows.add(cells);
+    if (cells.isNotEmpty) rows.add(cells);
     row = <String>[];
   }
 
@@ -127,26 +172,27 @@ List<List<String>> _parseCsvRows(String text) {
     if (inQuotes) {
       if (ch == '"') {
         if (i + 1 < text.length && text[i + 1] == '"') {
-          field.write('"');
+          writeField('"');
           i++;
         } else {
           inQuotes = false;
         }
       } else {
-        field.write(ch);
+        writeField(ch);
       }
       continue;
     }
     if (ch == '"' && field.isEmpty) {
       inQuotes = true;
     } else if (ch == delimiter) {
-      row.add(field.toString());
+      if (row.length < _maxTableColumns) row.add(field.toString());
       field.clear();
     } else if (ch == '\r' || ch == '\n') {
       if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++;
       addRow();
+      if (rows.length >= _maxTableRows) return rows;
     } else {
-      field.write(ch);
+      writeField(ch);
     }
   }
   if (field.isNotEmpty || row.isNotEmpty) addRow();
@@ -155,9 +201,7 @@ List<List<String>> _parseCsvRows(String text) {
 }
 
 List<String> _cleanRow(List<String> raw) {
-  final cells = raw
-      .map((c) => c.replaceAll(RegExp(r'\s+'), ' ').trim())
-      .toList();
+  final cells = raw.take(_maxTableColumns).map(_normalizeCell).toList();
   while (cells.isNotEmpty && cells.last.isEmpty) {
     cells.removeLast();
   }

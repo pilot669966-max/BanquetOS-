@@ -30,6 +30,10 @@ class FileImportScreen extends StatefulWidget {
 
 class _FileImportScreenState extends State<FileImportScreen> {
   static const _maxTextLength = 60000;
+  /// Лимит на объём файла, который читаем в память целиком.
+  static const _maxFileBytes = 30 * 1024 * 1024;
+  /// Лимит на локальный разбор таблиц и текста (PDF уходит в Gemini).
+  static const _maxLocalParseBytes = 10 * 1024 * 1024;
   /// Максимум непустых строк таблицы, которые разбираем локально.
   static const _maxTableRows = 500;
   /// Сколько первых строк отправляем ИИ для определения колонок.
@@ -37,52 +41,108 @@ class _FileImportScreenState extends State<FileImportScreen> {
 
   bool _loading = false;
   bool _saving = false;
+  bool _picking = false;
   String _loadingText = 'Разбор файла…';
   List<ScannedItem>? _items;
   String? _fileName;
 
+  static String _formatMegabytes(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(1)} МБ';
+
   Future<void> _pickFile() async {
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['pdf', 'xlsx', 'xls', 'txt', 'csv'],
-    );
-    if (file == null || !mounted) return;
-    final Uint8List bytes;
+    if (_loading || _picking) return;
+    _picking = true;
     try {
-      bytes = await file.readAsBytes();
-    } catch (e) {
-      _showError('Не удалось прочитать файл «${file.name}» (${_errorReason(e)}).');
-      return;
-    }
-    if (!mounted) return;
-    if (bytes.isEmpty) {
-      _showError('Файл «${file.name}» пуст.');
-      return;
-    }
-    setState(() {
-      _fileName = file.name;
-      _loading = true;
-      _loadingText = 'Разбор файла…';
-    });
-    try {
-      final items = await _parseFile(file.name, bytes);
+      final PlatformFile? file;
+      try {
+        file = await FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['pdf', 'xlsx', 'xls', 'txt', 'csv'],
+        );
+      } catch (e) {
+        if (mounted) _showError('Не удалось открыть файл (${_errorReason(e)}).');
+        return;
+      }
+      if (file == null || !mounted) return;
+      final picked = file;
+
+      // Проверяем размер до чтения байтов, чтобы не переполнить память.
+      int? size = picked.lengthSync();
+      if (size == null) {
+        try {
+          size = await picked.length();
+        } catch (_) {
+          size = null;
+        }
+      }
+      if (size != null && size > _maxFileBytes) {
+        _showError(
+          'Файл «${picked.name}» слишком большой (${_formatMegabytes(size)}). '
+          'Максимум — ${_formatMegabytes(_maxFileBytes)}.',
+        );
+        return;
+      }
       if (!mounted) return;
+
+      final Uint8List bytes;
+      try {
+        bytes = await picked.readAsBytes();
+      } catch (e) {
+        _showError('Не удалось прочитать файл «${picked.name}» (${_errorReason(e)}).');
+        return;
+      }
+      if (!mounted) return;
+      if (bytes.isEmpty) {
+        _showError('Файл «${picked.name}» пуст.');
+        return;
+      }
+      if (bytes.length > _maxFileBytes) {
+        _showError(
+          'Файл «${picked.name}» слишком большой (${_formatMegabytes(bytes.length)}). '
+          'Максимум — ${_formatMegabytes(_maxFileBytes)}.',
+        );
+        return;
+      }
+      final ext = picked.name.contains('.')
+          ? picked.name.split('.').last.toLowerCase()
+          : '';
+      final isPdf = _startsWith(bytes, const [0x25, 0x50, 0x44, 0x46]) ||
+          ext == 'pdf';
+      if (!isPdf && bytes.length > _maxLocalParseBytes) {
+        _showError(
+          'Файл «${picked.name}» слишком большой для локального разбора '
+          '(${_formatMegabytes(bytes.length)}). '
+          'Максимум — ${_formatMegabytes(_maxLocalParseBytes)}.',
+        );
+        return;
+      }
       setState(() {
-        _items = items;
-        _loading = false;
+        _fileName = picked.name;
+        _loading = true;
+        _loadingText = 'Разбор файла…';
       });
-    } on SpreadsheetFormatException catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      _showError(e.message);
-    } on GeminiException catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      _showError(e.message);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      _showError('Не удалось разобрать «${file.name}» (${_errorReason(e)}).');
+      try {
+        final items = await _parseFile(picked.name, bytes);
+        if (!mounted) return;
+        setState(() {
+          _items = items;
+          _loading = false;
+        });
+      } on SpreadsheetFormatException catch (e) {
+        if (!mounted) return;
+        setState(() => _loading = false);
+        _showError(e.message);
+      } on GeminiException catch (e) {
+        if (!mounted) return;
+        setState(() => _loading = false);
+        _showError(e.message);
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _loading = false);
+        _showError('Не удалось разобрать «${picked.name}» (${_errorReason(e)}).');
+      }
+    } finally {
+      _picking = false;
     }
   }
 
@@ -335,31 +395,94 @@ class _FileImportScreenState extends State<FileImportScreen> {
         headerRows: headerRow + 1,
       );
     }
-    // Заголовки не распознаны: имя — первая колонка, цена — первая
-    // числовая колонка с наибольшим числом положительных значений.
-    var bestCol = -1;
-    var bestCount = 0;
+    // Заголовки распознаны частично или не распознаны: недостающие колонки
+    // подбираем по семантике заголовков и виду значений, а не по «первой
+    // числовой колонке» (иначе можно взять количество, вес или артикул).
+    final fallbackName = name ?? _guessNameColumn(sample);
+    final fallbackPrice = price ?? _guessPriceColumn(sample, fallbackName);
+    return TableColumns(
+      name: fallbackName,
+      unit: unit,
+      price: fallbackPrice,
+      quantity: quantity,
+      weight: weight,
+      headerRows: headerRow + 1,
+    );
+  }
+
+  /// Колонка наименования: первая колонка с преобладанием текстовых значений.
+  static int _guessNameColumn(List<List<String>> sample) {
     var maxCols = 0;
     for (final row in sample) {
       if (row.length > maxCols) maxCols = row.length;
     }
-    for (var c = 1; c < maxCols; c++) {
-      var count = 0;
+    for (var c = 0; c < maxCols; c++) {
+      var textCount = 0;
       for (final row in sample) {
         if (c >= row.length) continue;
-        final v = _parseNumber(row[c]);
-        if (v != null && v > 0) count++;
+        final v = row[c].trim();
+        if (v.isNotEmpty && _parseNumber(v) == null) textCount++;
       }
-      if (count > bestCount) {
-        bestCount = count;
+      if (textCount > 0) return c;
+    }
+    return 0;
+  }
+
+  /// Колонка цены: сначала проверяем заголовок, затем оцениваем значения:
+  /// исключаем количество/вес/артикулы/суммы, дробные значения считаем
+  /// «денежнее» целых.
+  static int? _guessPriceColumn(List<List<String>> sample, int nameCol) {
+    var maxCols = 0;
+    for (final row in sample) {
+      if (row.length > maxCols) maxCols = row.length;
+    }
+    final headers = <int, String>{};
+    for (var c = 0; c < maxCols; c++) {
+      for (final row in sample) {
+        if (c >= row.length) continue;
+        final v = row[c].trim().toLowerCase();
+        if (v.isNotEmpty) {
+          headers[c] = v;
+          break;
+        }
+      }
+    }
+    const banned = [
+      'кол', 'вес', 'масса', 'артикул', 'штрих', 'код', 'номер', '№',
+      'ед', 'упак', 'фасовк', 'тара', 'срок', 'дата', 'ндс', 'скидк',
+      'сумм', 'итого',
+    ];
+    bool isPriceHeader(String header) =>
+        header.contains('цена') ||
+        header.contains('стоим') ||
+        header.contains('price') ||
+        header.contains('прайс');
+
+    int? bestCol;
+    var bestScore = 0;
+    for (var c = 0; c < maxCols; c++) {
+      if (c == nameCol) continue;
+      final header = headers[c] ?? '';
+      if (isPriceHeader(header)) return c;
+      if (header.isNotEmpty && banned.any(header.contains)) continue;
+      var count = 0;
+      var score = 0;
+      for (final row in sample) {
+        if (c >= row.length) continue;
+        final raw = row[c].trim();
+        final v = _parseNumber(raw);
+        if (v != null && v > 0) {
+          count++;
+          score += raw.contains(',') || raw.contains('.') ? 3 : 1;
+        }
+      }
+      if (count == 0) continue;
+      if (score > bestScore) {
+        bestScore = score;
         bestCol = c;
       }
     }
-    return TableColumns(
-      name: 0,
-      price: bestCol > 0 ? bestCol : null,
-      headerRows: 0,
-    );
+    return bestCol;
   }
 
   static bool _isSummaryRow(String lower) {
