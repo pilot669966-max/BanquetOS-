@@ -263,6 +263,16 @@ class _ScanItemsPreviewState extends State<ScanItemsPreview> {
   }
 
   @override
+  void didUpdateWidget(covariant ScanItemsPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.items.length > _rows.length) {
+      for (final item in widget.items.skip(_rows.length)) {
+        _rows.add(_Row(item: item));
+      }
+    }
+  }
+
+  @override
   void dispose() {
     for (final row in _rows) {
       row.dispose();

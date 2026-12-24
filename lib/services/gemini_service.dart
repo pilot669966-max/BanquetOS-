@@ -15,8 +15,11 @@ import 'keys_service.dart';
 
 /// Ошибка ИИ-распознавания с сообщением для пользователя.
 class GeminiException implements Exception {
-  GeminiException(this.message);
+  GeminiException(this.message, {this.transient = false});
   final String message;
+
+  /// Временный сбой (таймаут, сеть, лимит 429 или 5xx): запрос можно повторить.
+  final bool transient;
 
   @override
   String toString() => message;
@@ -547,12 +550,33 @@ class GeminiService {
       ],
     );
     try {
-      return ScannedRecipe.fromJson(_decodeJson(text));
+      return ScannedRecipe.fromJson(_decodeRecipeJson(text));
     } on GeminiException {
       rethrow;
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('Gemini scanRecipe parse failed: ${e.runtimeType}: $e\n$st');
       throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
     }
+  }
+
+  /// JSON рецепта: модель может вернуть как объект, так и массив рецептов
+  /// (например, на фото страница с несколькими закусками) — берём первый.
+  Map<String, dynamic> _decodeRecipeJson(String text) {
+    final cleaned = _stripJsonFence(text);
+    if (cleaned.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(cleaned);
+        if (decoded is List) {
+          for (final item in decoded) {
+            final map = _toMap(item);
+            if (map != null) return map;
+          }
+        }
+      } catch (_) {
+        // Упадём в общий разбор ниже — он даст понятную ошибку.
+      }
+    }
+    return _decodeJson(text);
   }
 
   /// Нормализация списка ингредиентов через Cloudflare Worker (LLM-нормализатор).
@@ -590,17 +614,22 @@ class GeminiService {
             .timeout(_timeout),
         label: 'Нормализация ингредиентов',
       );
+    } on GeminiException {
+      // Ошибки авторизации/сессии уже содержат понятный текст для пользователя.
+      rethrow;
     } on TimeoutException {
-      throw GeminiException('Превышено время ожидания, попробуйте ещё раз');
+      throw GeminiException('Превышено время ожидания, попробуйте ещё раз', transient: true);
     } on SocketException {
-      throw GeminiException('Нет подключения к интернету.');
-    } catch (_) {
+      throw GeminiException('Нет подключения к интернету.', transient: true);
+    } catch (e) {
+      debugPrint('Gemini normalize request failed: ${e.runtimeType}: $e');
       throw GeminiException(
         'Не удалось связаться с сервисом нормализации (таймаут или сеть).',
+        transient: true,
       );
     }
     if (response.statusCode != 200) {
-      throw GeminiException(_httpError(response));
+      throw _httpException(response);
     }
     try {
       final text = utf8.decode(response.bodyBytes);
@@ -816,12 +845,19 @@ class GeminiService {
           label: label == null ? 'Gemini $model' : '$label / $model',
           retryReason: retryReason,
         );
+      } on GeminiException {
+        // Ошибки авторизации/сессии уже содержат понятный текст для пользователя.
+        rethrow;
       } on TimeoutException {
-        throw GeminiException('Превышено время ожидания, попробуйте ещё раз');
+        throw GeminiException('Превышено время ожидания, попробуйте ещё раз', transient: true);
       } on SocketException {
-        throw GeminiException('Нет подключения к интернету.');
-      } catch (_) {
-        throw GeminiException('Не удалось связаться с Gemini API (таймаут или сеть).');
+        throw GeminiException('Нет подключения к интернету.', transient: true);
+      } catch (e) {
+        debugPrint('Gemini request failed: ${e.runtimeType}: $e');
+        throw GeminiException(
+          'Не удалось связаться с Gemini API (таймаут или сеть).',
+          transient: true,
+        );
       }
 
       // 402/429 — нет квоты: пробуем следующую подходящую flash-модель.
@@ -830,7 +866,7 @@ class GeminiService {
         continue;
       }
       if (current.statusCode != 200) {
-        throw GeminiException(_httpError(current));
+        throw _httpException(current);
       }
       // Запоминаем удачную модель как приоритетную для следующих запросов.
       if (models.isNotEmpty && models.first != model) {
@@ -844,7 +880,7 @@ class GeminiService {
       throw GeminiException('Нет доступных моделей Gemini.');
     }
     if (response.statusCode != 200) {
-      throw GeminiException(_httpError(response));
+      throw _httpException(response);
     }
 
     final Map<String, dynamic> body;
@@ -907,6 +943,13 @@ class GeminiService {
     return text;
   }
 
+  GeminiException _httpException(http.Response response) => GeminiException(
+        _httpError(response),
+        transient:
+            HttpRetry.retryStatuses.contains(response.statusCode) ||
+            response.statusCode >= 500,
+      );
+
   String _httpError(http.Response response) {
     String detail = '';
     try {
@@ -955,11 +998,15 @@ class GeminiService {
     final dynamic decoded;
     try {
       decoded = jsonDecode(cleaned);
-    } catch (_) {
+    } catch (e) {
+      final preview = cleaned.length > 4000 ? cleaned.substring(0, 4000) : cleaned;
+      debugPrint('Gemini JSON decode failed: ${e.runtimeType}: $e | raw=$preview');
       throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
     }
     final map = _toMap(decoded);
     if (map == null) {
+      final preview = cleaned.length > 300 ? cleaned.substring(0, 300) : cleaned;
+      debugPrint('Gemini JSON is not object (${decoded.runtimeType}) | raw=$preview');
       throw GeminiException('Не удалось разобрать ответ ИИ. Попробуйте другое фото.');
     }
     return map;

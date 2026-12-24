@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/database_service.dart';
 import '../../models/product.dart';
 import '../../models/recipe.dart';
+import '../../models/scan_batch.dart';
 import '../../models/scan_results.dart';
+import '../../services/batch_scan_retry.dart';
 import '../../services/gemini_service.dart';
 import '../../services/ingredient_mapper.dart';
 import '../../theme/app_theme.dart';
@@ -14,6 +18,7 @@ import '../../utils/image_pick.dart';
 import '../../utils/product_purchase_flags.dart';
 import '../../widgets/banquet_pattern_background.dart';
 import '../../widgets/product_picker.dart';
+import '../../widgets/scan_batch_failures_card.dart';
 import '../../widgets/scan_loading.dart';
 
 /// Сканер рецептов (Этап 5): фото/скриншот рецепта -> Gemini ->
@@ -29,6 +34,11 @@ class RecipeScanScreen extends StatefulWidget {
 class _RecipeScanScreenState extends State<RecipeScanScreen> {
   bool _loading = false;
   bool _saving = false;
+  bool _batchMode = false;
+  int _batchCurrent = 0;
+  int _batchTotal = 0;
+  bool _cancelRequested = false;
+  List<ScanBatchFailure> _failures = [];
 
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _yieldCtrl = TextEditingController();
@@ -38,6 +48,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
 
   @override
   void dispose() {
+    _cancelRequested = true;
     _nameCtrl.dispose();
     _yieldCtrl.dispose();
     _descriptionCtrl.dispose();
@@ -50,7 +61,28 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   Future<void> _pickAndScan(ImageSource source) async {
     final image = await pickScanImage(context, source);
     if (image == null || !mounted) return;
-    setState(() => _loading = true);
+    await _scanSingleFile(image);
+  }
+
+  /// Выбор из галереи: 1 фото — обычный предпросмотр, 2+ — пакетный сценарий.
+  Future<void> _pickFromGallery() async {
+    final images = await pickScanImages(context, limit: 10);
+    if (!mounted || images.isEmpty) return;
+    if (images.length == 1) {
+      await _scanSingleFile(images.first.file);
+      return;
+    }
+    await _scanRecipeBatch([
+      for (final image in images) _BatchEntry(image),
+    ]);
+  }
+
+  Future<void> _scanSingleFile(File image) async {
+    setState(() {
+      _batchMode = false;
+      _loading = true;
+      _failures = [];
+    });
     String? error;
     String? notice;
     try {
@@ -70,6 +102,157 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
     if (message != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+
+  void _requestCancel() {
+    if (!_batchMode) return;
+    _cancelRequested = true;
+  }
+
+  Future<void> _retryFailed() async {
+    if (_loading || _failures.isEmpty) return;
+    final entries = [
+      for (final failure in _failures)
+        _BatchEntry(failure.image, previousReason: failure.reason),
+    ];
+    await _scanRecipeBatch(entries);
+  }
+
+  void _dismissFailures() {
+    if (_failures.isEmpty) return;
+    setState(() => _failures = []);
+  }
+
+  /// Пакетное распознавание: каждый файл — отдельный рецепт без слияния
+  /// и без ручного предпросмотра. Сбой одного фото не прерывает цикл.
+  Future<void> _scanRecipeBatch(List<_BatchEntry> entries) async {
+    if (!mounted || entries.isEmpty) return;
+    final total = entries.length;
+    var added = 0;
+    var cancelled = false;
+    final failed = <ScanBatchFailure>[];
+    _cancelRequested = false;
+    setState(() {
+      _batchMode = true;
+      _loading = true;
+      _batchTotal = total;
+      _batchCurrent = 0;
+      _failures = [];
+    });
+
+    void retainUnprocessed(int start) {
+      for (var j = start; j < entries.length; j++) {
+        final previous = entries[j].previousReason;
+        if (previous != null) {
+          failed.add(ScanBatchFailure(
+            image: entries[j].image,
+            reason: previous,
+          ));
+        }
+      }
+    }
+
+    try {
+      for (var i = 0; i < total; i++) {
+        if (!mounted) return;
+        if (_cancelRequested) {
+          cancelled = true;
+          retainUnprocessed(i);
+          break;
+        }
+        setState(() => _batchCurrent = i + 1);
+        final entry = entries[i];
+        final ScannedRecipe scanned;
+        try {
+          scanned = await scanFileWithRetry(
+            () => GeminiService.instance.scanRecipe(entry.image.file),
+            isCancelled: () => _cancelRequested || !mounted,
+          );
+        } on GeminiException catch (e) {
+          if (!mounted) return;
+          if (_cancelRequested) {
+            cancelled = true;
+            retainUnprocessed(i);
+            break;
+          }
+          failed.add(ScanBatchFailure(image: entry.image, reason: e.message));
+          continue;
+        } catch (e) {
+          debugPrint('Recipe batch scan failed: $e');
+          if (!mounted) return;
+          if (_cancelRequested) {
+            cancelled = true;
+            retainUnprocessed(i);
+            break;
+          }
+          failed.add(ScanBatchFailure(
+            image: entry.image,
+            reason: 'Не удалось распознать рецепт. Попробуйте другое фото.',
+          ));
+          continue;
+        }
+        if (!mounted) return;
+        _fillFrom(scanned);
+        await _applyNormalization(scanned);
+        if (!mounted) return;
+        final name = _nameCtrl.text.trim();
+        final valid = _ingredients
+            .where((d) => d.nameCtrl.text.trim().isNotEmpty)
+            .toList();
+        if (name.isEmpty || valid.isEmpty) {
+          failed.add(ScanBatchFailure(
+            image: entry.image,
+            reason: 'Не удалось распознать название или ингредиенты. '
+                'Попробуйте другое фото.',
+          ));
+          continue;
+        }
+        try {
+          await _persistRecipe();
+          added++;
+        } catch (e) {
+          debugPrint('Recipe batch save failed: $e');
+          if (!mounted) return;
+          failed.add(ScanBatchFailure(
+            image: entry.image,
+            reason: 'Не удалось сохранить рецепт.',
+          ));
+        }
+      }
+    } finally {
+      if (mounted) {
+        _resetForm();
+        setState(() {
+          _loading = false;
+          _batchMode = false;
+          _batchCurrent = 0;
+          _batchTotal = 0;
+          _cancelRequested = false;
+          _failures = failed;
+        });
+      }
+    }
+    if (!mounted) return;
+    final String message;
+    if (cancelled) {
+      message = 'Добавлено рецептов: $added, отменено';
+    } else if (failed.isNotEmpty) {
+      message = 'Добавлено рецептов: $added из $total · ошибок: ${failed.length}';
+    } else {
+      message = 'Добавлено рецептов: $added из $total';
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _resetForm() {
+    _nameCtrl.clear();
+    _yieldCtrl.clear();
+    _descriptionCtrl.clear();
+    _category = kDefaultRecipeCategory;
+    for (final draft in _ingredients) {
+      draft.dispose();
+    }
+    _ingredients.clear();
   }
 
   /// Нормализация распознанных ингредиентов через воркер и маппинг на базу.
@@ -240,6 +423,30 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       return;
     }
     setState(() => _saving = true);
+    try {
+      final created = await _persistRecipe();
+      if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      Navigator.of(context).pop(created > 0
+          ? 'Рецепт добавлен · создано продуктов: $created (без цены)'
+          : 'Рецепт добавлен');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить рецепт')),
+      );
+    }
+  }
+
+  /// Сохранение текущих данных формы как отдельного рецепта.
+  /// Возвращает число созданных продуктов. При сбое откатывает рецепт и
+  /// созданные продукты и пробрасывает исключение.
+  Future<int> _persistRecipe() async {
+    final name = _nameCtrl.text.trim();
+    final valid = _ingredients
+        .where((d) => d.nameCtrl.text.trim().isNotEmpty)
+        .toList();
     final db = DatabaseService.instance;
     final newProducts = <Product>[];
     final pendingByName = <String, Product>{};
@@ -298,11 +505,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       recipeSaved = true;
       // Новые продукты сохраняем пакетно после рецепта; при сбое откатываем оба.
       await db.saveProducts(newProducts);
-      if (!mounted) return;
-      FocusManager.instance.primaryFocus?.unfocus();
-      Navigator.of(context).pop(created > 0
-          ? 'Рецепт добавлен · создано продуктов: $created (без цены)'
-          : 'Рецепт добавлен');
+      return created;
     } catch (_) {
       if (recipeSaved) {
         try {
@@ -314,11 +517,7 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
           await db.deleteProduct(product.id);
         } catch (_) {}
       }
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось сохранить рецепт')),
-      );
+      rethrow;
     }
   }
 
@@ -331,7 +530,12 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(title: const Text('Сканер рецепта')),
         body: _loading
-            ? const ScanLoading(text: 'Распознавание рецепта…')
+            ? ScanLoading(
+                text: _batchMode
+                    ? 'Распознавание $_batchCurrent из $_batchTotal…'
+                    : 'Распознавание рецепта…',
+                onCancel: _batchMode ? _requestCancel : null,
+              )
             : scanned
                 ? _buildPreview(theme)
                 : _buildSourcePicker(theme),
@@ -340,39 +544,55 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
   }
 
   Widget _buildSourcePicker(ThemeData theme) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+    return Column(
       children: [
-        Container(
-          decoration: cardDecoration(),
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        if (_failures.isNotEmpty)
+          ScanBatchFailuresCard(
+            failures: _failures,
+            onRetry: _retryFailed,
+            onDismiss: _dismissFailures,
+            note: 'Повторятся только упавшие файлы — уже сохранённые '
+                'рецепты не изменятся.',
+          ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
             children: [
-              Text('Как это работает', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 6),
-              Text(
-                '1. Сфотографируйте страницу рецепта или выберите скриншот.\n'
-                '2. ИИ распознает название, категорию, ингредиенты с граммовками '
-                'нетто и технологию приготовления.\n'
-                '3. Проверьте карточку и сохраните. Продукты, которых нет в базе, '
-                'будут созданы со статусом «Не указана цена».',
-                style: theme.textTheme.bodyMedium!.copyWith(height: 1.4),
+              Container(
+                decoration: cardDecoration(),
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Как это работает', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 6),
+                    Text(
+                      '1. Сфотографируйте страницу рецепта или выберите скриншот.\n'
+                      '2. ИИ распознает название, категорию, ингредиенты с граммовками '
+                      'нетто и технологию приготовления.\n'
+                      '3. Проверьте карточку и сохраните. Продукты, которых нет в базе, '
+                      'будут созданы со статусом «Не указана цена».\n'
+                      '4. Из галереи можно выбрать сразу до 10 фото — каждый файл '
+                      'распознается как отдельный рецепт.',
+                      style: theme.textTheme.bodyMedium!.copyWith(height: 1.4),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                onPressed: () => _pickAndScan(ImageSource.camera),
+                icon: const Icon(LucideIcons.camera, size: 18),
+                label: const Text('Сфотографировать рецепт'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _pickFromGallery,
+                icon: const Icon(LucideIcons.image, size: 17),
+                label: const Text('Выбрать из галереи'),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 12),
-        ElevatedButton.icon(
-          onPressed: () => _pickAndScan(ImageSource.camera),
-          icon: const Icon(LucideIcons.camera, size: 18),
-          label: const Text('Сфотографировать рецепт'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: () => _pickAndScan(ImageSource.gallery),
-          icon: const Icon(LucideIcons.image, size: 17),
-          label: const Text('Выбрать из галереи'),
         ),
       ],
     );
@@ -649,6 +869,13 @@ class _RecipeScanScreenState extends State<RecipeScanScreen> {
       ),
     );
   }
+}
+
+class _BatchEntry {
+  const _BatchEntry(this.image, {this.previousReason});
+
+  final ScanImage image;
+  final String? previousReason;
 }
 
 class _IngredientDraft {

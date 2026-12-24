@@ -8,9 +8,10 @@ import '../theme/app_theme.dart';
 /// Во время повторов запроса спиннер продолжает вращаться; при задержке
 /// показывается нейтральный статус «Уточняем данные…».
 class ScanLoading extends StatefulWidget {
-  const ScanLoading({super.key, required this.text});
+  const ScanLoading({super.key, required this.text, this.onCancel});
 
   final String text;
+  final VoidCallback? onCancel;
 
   @override
   State<ScanLoading> createState() => _ScanLoadingState();
@@ -50,6 +51,13 @@ class _ScanLoadingState extends State<ScanLoading> {
             _slow ? 'Уточняем данные…' : 'Обычно занимает 10–30 секунд',
             style: Theme.of(context).textTheme.bodySmall,
           ),
+          if (widget.onCancel != null) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: widget.onCancel,
+              child: const Text('Отменить'),
+            ),
+          ],
         ],
       ),
     );
