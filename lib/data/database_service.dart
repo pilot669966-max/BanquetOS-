@@ -1300,7 +1300,10 @@ class DatabaseService extends ChangeNotifier {
             if (remoteJson['productCategories'] is List) {
               merged.productCategories = List.of(remote.productCategories);
             }
-            settingsPut = merged.toJson();
+            // Совпадающие настройки не считаем применённой записью.
+            if (jsonEncode(merged.toJson()) != jsonEncode(local.toJson())) {
+              settingsPut = merged.toJson();
+            }
           } else if (merged.lastSyncAt != localSync) {
             settingsPut = merged.toJson();
           }

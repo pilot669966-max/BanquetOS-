@@ -56,7 +56,7 @@ void main() {
 
   setUpAll(() async {
     final dir = await Directory.systemTemp.createTemp('chefbook_delete_test');
-    await DatabaseService.instance.init(path: dir.path);
+    await DatabaseService.instance.init(path: dir.path, inMemory: true);
   });
 
   setUp(() async {

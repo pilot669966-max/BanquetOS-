@@ -109,7 +109,11 @@ void main() {
       final applied = await db.mergeAll(payload);
 
       expect(applied, 0);
-      expect(db.exportAll()['products'], isEmpty);
+      // В свежей БД есть только справочные продукты, не пришедшие из _meta.
+      expect(
+        db.exportAll()['products'],
+        everyElement(containsPair('id', startsWith('ref_'))),
+      );
       expect(db.exportAll().containsKey('_meta'), isFalse);
     });
   });
